@@ -56,9 +56,9 @@ function loadDemoFiles() {
     const bytes = enc.encode(s.text)
     return { name: s.fileName, size: bytes.length, bytes }
   })
-  form.batchName = '乡镇F交通建设办王某海资金核查批次'
+  form.batchName = '雷集镇交通建设办王某海资金核查批次'
   form.subjectName = '王某海'
-  form.subjectUnit = '乡镇F交通建设办'
+  form.subjectUnit = '雷集镇交通建设办'
   toast('已载入建设银行与邮储银行 2 份示例明细（含重复行与多格式日期），可直接执行解析清洗')
 }
 
@@ -132,7 +132,7 @@ const fieldLabels: Record<string, string> = {
       <div class="form-grid">
         <div>
           <label class="label" for="bf-batch-name">核查批次名称</label>
-          <input id="bf-batch-name" v-model="form.batchName" class="input" placeholder="例如：乡镇G农建办资金初核批次" />
+          <input id="bf-batch-name" v-model="form.batchName" class="input" placeholder="例如：东李镇农建办资金初核批次" />
         </div>
         <div>
           <label class="label" for="bf-subject">被核查对象姓名</label>
@@ -140,7 +140,7 @@ const fieldLabels: Record<string, string> = {
         </div>
         <div>
           <label class="label" for="bf-unit">所属单位 / 职务</label>
-          <input id="bf-unit" v-model="form.subjectUnit" class="input" placeholder="例如：乡镇G农建办" />
+          <input id="bf-unit" v-model="form.subjectUnit" class="input" placeholder="例如：东李镇农建办" />
         </div>
       </div>
 

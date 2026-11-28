@@ -7,11 +7,12 @@ import type { ModuleKey } from '@/types'
 
 const routes: RouteRecordRaw[] = [
   { path: '/login', name: 'login', component: () => import('./Login.vue'), meta: { title: '账号登录' } },
+  { path: '/cockpit', name: 'cockpit', component: () => import('@/modules/home/Cockpit.vue'), meta: { title: '监督态势驾驶舱' } },
   {
     path: '/',
     component: () => import('./AppShell.vue'),
     children: [
-      { path: '', redirect: '/home/dashboard' },
+      { path: '', redirect: '/cockpit' },
       { path: 'outreach/opinion', redirect: '/opinion/overview' },
       { path: 'outreach/materials', redirect: '/archive/materials' },
       { path: 'outreach', redirect: '/opinion/overview' },
@@ -35,10 +36,10 @@ export const router = createRouter({
 router.beforeEach(async to => {
   const session = useSessionStore()
   const signedIn = await session.checkSession()
-  if (to.name === 'login') return signedIn ? { name: 'home.dashboard' } : true
+  if (to.name === 'login') return signedIn ? { name: 'cockpit' } : true
   if (!signedIn) return {
     name: 'login',
-    query: to.fullPath === '/home/dashboard' ? {} : { redirect: to.fullPath },
+    query: to.fullPath === '/cockpit' ? {} : { redirect: to.fullPath },
     replace: true,
   }
   const module = to.meta.module as ModuleKey | undefined

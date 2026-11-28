@@ -267,7 +267,7 @@ export function seedBankBatches(): BankBatch[] {
     tx(b2, 8, {
       bank: '农业银行', sourceFile: '农业银行明细_周某军_2026.csv',
       time: '2026-09-15 09:05:00', direction: 'in', amount: 4200, balance: 83000,
-      counterparty: '乡镇G财政所补贴专户', counterpartyAccount: '3701****2201',
+      counterparty: '东李镇财政所补贴专户', counterpartyAccount: '3701****2201',
       counterpartyRelation: '常规机构', summary: '村干部月度报酬', channel: '批量代发',
     }),
     tx(b2, 9, {
@@ -287,9 +287,9 @@ export function seedBankBatches(): BankBatch[] {
   return [
     {
       id: b1,
-      name: '乡镇G农建办原负责人赵某明资金初核批次',
+      name: '东李镇农建办原负责人赵某明资金初核批次',
       subjectName: '赵某明',
-      subjectUnit: '乡镇G农建办（原负责人）',
+      subjectUnit: '东李镇农建办（原负责人）',
       importedAt: '2026-11-05 16:20',
       periodStart: '2026-02-11',
       periodEnd: '2026-10-21',
@@ -334,7 +334,7 @@ export function seedBankBatches(): BankBatch[] {
       id: b2,
       name: '和盛村村级工程款专项穿透核查批次',
       subjectName: '周某军',
-      subjectUnit: '乡镇G和盛村村委会',
+      subjectUnit: '东李镇和盛村村委会',
       importedAt: '2026-10-29 11:05',
       periodStart: '2026-07-22',
       periodEnd: '2026-10-01',
@@ -382,7 +382,7 @@ export function seedBankDecisions(): Record<string, ReviewDecision> {
   return {
     'PC-202611-01-0001': {
       status: 'focus',
-      note: '夏润建设为乡镇G排水项目施工方，转入 18 万元当日即拆转关联人，需结合工程验收凭证谈话核实。',
+      note: '夏润建设为东李镇排水项目施工方，转入 18 万元当日即拆转关联人，需结合工程验收凭证谈话核实。',
       by: '监督专员',
       time: '2026-11-06 10:15',
     },

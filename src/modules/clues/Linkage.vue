@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { Send, Building2, Hourglass, AlarmClock, CircleCheck, BellRing, Check, Forward } from 'lucide-vue-next'
 import { UiCard, UiStat, UiTag, RiskBadge, UiButton, UiEmpty, AiNotice } from '@/design/ui'
+import TownStrip from '@/charts/TownStrip.vue'
 import ClueDrawer from './parts/ClueDrawer.vue'
 import { useCluesStore } from '@/stores/clues'
 import { useSystemStore } from '@/stores/system'
@@ -9,6 +10,7 @@ import { useRecordQuery } from '@/app/useRecordQuery'
 import { towns } from '@/mock/geo'
 import { nowText, persisted } from '@/stores/persist'
 import { toast } from '@/app/toast'
+import type { RiskLevel } from '@/types'
 
 const clues = useCluesStore(), system = useSystemStore()
 const openId = useRecordQuery()
@@ -23,6 +25,20 @@ const rank = computed(() => towns.map(t => {
   const done = list.filter(c => c.state.done).length
   return { id: t.id, name: t.name, total: list.length, assigned: list.filter(c => c.state.node >= 1).length, done, overdue: list.filter(c => c.dl.state === '已超期').length, rate: list.length ? done / list.length : 0 }
 }).filter(t => t.total).sort((a, b) => b.overdue - a.overdue || a.rate - b.rate))
+
+// 供 14 乡镇联动体感带渲染的乡镇压力等级（有超期为红色、办理中较多为橙色、正常在办为黄色）
+const stripData = computed(() => {
+  const out: Record<string, { count: number; level: RiskLevel | null }> = {}
+  for (const t of towns) {
+    const list = active.value.filter(c => c.town === t.id)
+    const pending = list.filter(c => !c.state.done).length
+    const overdue = list.filter(c => c.dl.state === '已超期').length
+    const level: RiskLevel | null = overdue > 0 ? 'high' : pending >= 2 ? 'mid' : pending > 0 ? 'low' : null
+    out[t.id] = { count: list.length, level }
+  }
+  return out
+})
+
 const rows = computed(() => active.value.filter(c => !town.value || c.town === town.value).sort((a, b) => Number(a.state.done) - Number(b.state.done) || a.dl.left - b.dl.left))
 const pct = (n: number) => `${Math.round(n * 100)}%`
 function urge(c: typeof active.value[number]) {
@@ -32,6 +48,7 @@ function urge(c: typeof active.value[number]) {
 }
 function assign(c: typeof active.value[number]) { clues.advance(c.id, `交办${c.townName}纪委核查`); toast(`已交办${c.townName}纪委`, 'ok') }
 </script>
+
 <template>
   <div class="page">
     <div class="stats">
@@ -40,10 +57,14 @@ function assign(c: typeof active.value[number]) { clues.advance(c.id, `交办${c
       <UiStat label="超期未反馈" :value="active.filter(c => c.dl.state === '已超期').length" unit="件" :icon="AlarmClock" tone="red" />
       <UiStat label="已反馈办结" :value="active.filter(c => c.state.done).length" unit="件" :icon="CircleCheck" tone="green" />
     </div>
+
+    <!-- 14 乡镇县乡联动督办体感带：一键筛选目标乡镇 -->
+    <TownStrip :data="stripData" :selected="town" @select="id => town = id" />
+
     <div class="grid">
-      <UiCard :icon="Building2" title="乡镇联动情况" subtitle="按超期件数、办结率排序，点击筛选" flush>
+      <UiCard :icon="Building2" title="镇街（经开区）联动情况" subtitle="覆盖 10 镇 2 乡 2 个街道 1 个省级经开区，按超期件数、办结率排序" flush>
         <div class="tbl-wrap"><table class="tbl">
-          <thead><tr><th>乡镇街道</th><th style="text-align:right">线索</th><th style="text-align:right">超期</th><th style="width:130px">办结率</th></tr></thead>
+          <thead><tr><th>乡镇 / 街道 / 经开区</th><th style="text-align:right">线索</th><th style="text-align:right">超期</th><th style="width:130px">办结率</th></tr></thead>
           <tbody>
             <tr :class="{ active: !town }" style="cursor:pointer" @click="town = ''"><td><strong>全县</strong></td><td class="num" style="text-align:right">{{ active.length }}</td><td class="num" style="text-align:right">{{ active.filter(c => c.dl.state === '已超期').length }}</td><td /></tr>
             <tr v-for="t in rank" :key="t.id" :class="{ active: town === t.id }" style="cursor:pointer" @click="town = town === t.id ? '' : t.id">
@@ -82,6 +103,7 @@ function assign(c: typeof active.value[number]) { clues.advance(c.id, `交办${c
     <ClueDrawer :id="openId" @close="openId = null" />
   </div>
 </template>
+
 <style scoped>
 .page{display:flex;flex-direction:column;gap:16px}
 .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
@@ -106,5 +128,5 @@ small{font-size:12px;color:var(--text-3)}
 .mini li.done i{background:var(--ok);color:#fff}
 .mini li.cur{color:var(--red-600);background:var(--red-25);font-weight:600}
 .mini li.cur i{background:var(--red);color:#fff}
-@media(max-width:1300px){.grid{grid-template-columns:1fr}}
+@media(max-width:1300px){.stats{grid-template-columns:repeat(2,1fr)}.grid{grid-template-columns:1fr}}
 </style>

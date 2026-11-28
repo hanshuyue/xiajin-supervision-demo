@@ -1,44 +1,60 @@
-/* 夏津纪检监察 v2 · 党建红设计令牌
- * 主色 #C91519 · 浅红 #FDE9E9 · 暖米 #FFF6E6 · 文字 #333333；金色只用于细线和重点数字。
- * 风险分级红/橙/黄始终配图标与文字，不单靠颜色。 */
+/* 夏津纪检监察 v2.5 · 党建红 · 宣瓷墨印设计令牌
+ * 吸收政务美学精粹：温润宣瓷底面 + 朱红印章主色 + 鎏金礼仪细线 + 墨韵层级。
+ * 风险分级红/橙/黄始终配图标与文字，不单靠颜色；公文红头与业务风险色不随主题偏移。 */
 :root{
-  --red:#C91519;--red-600:#A80F13;--red-700:#860B0F;--red-50:#FDE9E9;--red-25:#FEF5F4;--red-line:#F2C4C2;
-  --cream:#FFF6E6;--cream-2:#FBEFD9;--gold:#C8962E;--gold-soft:#F6E7C8;--gold-line:#E8D3A6;
-  --text:#333333;--text-2:#5B5550;--text-3:#6B655F;--text-4:#746B60;
-  --bg:#F8F5F0;--surface:#FFFFFF;--surface-2:#FCFAF7;--surface-3:#F4EFE8;
-  --line:#EEE7DD;--line-2:#E2D9CC;
+  --red:#B81C28;--red-600:#99141F;--red-700:#7A0D16;--red-50:#FDECEC;--red-25:#FEF6F6;--red-line:#F0C2C5;
+  --cream:#FBF4E6;--cream-2:#F5E8D0;--gold:#B58D42;--gold-soft:#F5EBD6;--gold-line:#E3D0A8;
+  --text:#1D1A18;--text-2:#4E4946;--text-3:#6B645F;--text-4:#7D756F;
+  --bg:#F3F0EB;--surface:#FCFBF9;--surface-2:#F6F3EE;--surface-3:#EEEAE3;
+  --line:#E6E0D6;--line-2:#D6CEC2;
   --risk-high:#C91519;--risk-high-bg:#FDE9E9;--risk-high-line:#F2C4C2;
   --risk-mid:#C8601A;--risk-mid-bg:#FCEDE0;
   --risk-low:#A57A0C;--risk-low-bg:#FBF3D8;
-  --focus:#C91519;--card-bg:var(--surface);--card-border:var(--line);
-  --ok:#2C7A57;--ok-bg:#E5F2EA;--ok-line:#B9DAC7;
-  --info:#3A68A3;--info-bg:#E9EFF7;
-  --ai:#4C55A6;--ai-bg:#EEEFF9;--ai-line:#C6CAEA;
-  --shadow-1:0 1px 2px rgba(60,30,20,.05),0 1px 6px rgba(60,30,20,.04);
-  --shadow-2:0 6px 16px rgba(60,30,20,.07),0 20px 48px rgba(60,30,20,.10);
-  --shadow-red:0 6px 18px rgba(201,21,25,.22);
-  --r-xs:6px;--r-sm:8px;--r-md:12px;--r-lg:16px;
-  --font:"PingFang SC","HarmonyOS Sans SC","Source Han Sans SC","Microsoft YaHei",system-ui,sans-serif;
+  --focus:#B81C28;--card-bg:linear-gradient(180deg,#FFFFFF 0%,#FCFBF9 100%);--card-border:var(--line);
+  --card-edge:inset 0 1px 0 rgba(255,255,255,.88);
+  --accent-dot:#B58D42;--accent-dot-soft:rgba(181,141,66,.22);
+  --table-head-rule:1.5px solid #2A2523;
+  --grain-opacity:.012;
+  --cta-bg:linear-gradient(135deg,#211E1D 0%,#2E2524 62%,#3A1C1F 100%);
+  --cta-ink:#FAF6F0;--cta-muted:rgba(250,246,240,.78);--cta-border:rgba(232,204,154,.24);
+  --ok:#237853;--ok-bg:#E6F4EC;--ok-line:#B4DBC6;
+  --info:#2E62A1;--info-bg:#E9F0F9;
+  --ai:#4B54A4;--ai-bg:#EEF0FA;--ai-line:#C5C9EB;
+  --shadow-1:0 1px 2px rgba(45,28,22,.05),0 2px 8px rgba(45,28,22,.04);
+  --shadow-2:0 8px 22px rgba(45,28,22,.08),0 20px 48px rgba(45,28,22,.11);
+  --shadow-red:0 6px 18px rgba(184,28,40,.22);
+  --r-xs:5px;--r-sm:8px;--r-md:10px;--r-lg:14px;
+  --font:-apple-system,BlinkMacSystemFont,"PingFang SC","HarmonyOS Sans SC","Source Han Sans SC","Microsoft YaHei",system-ui,sans-serif;
   --font-num:"DIN Alternate","Bahnschrift","Roboto Condensed","PingFang SC",sans-serif;
-  --font-serif:"Songti SC","Noto Serif SC","Source Han Serif SC",serif;
+  --font-serif:"Source Han Serif SC","Noto Serif SC","Songti SC","STZhongsong",serif;
   --ease:cubic-bezier(.2,.8,.2,1);--dur:220ms;
-  --header-h:56px;--nav-w:220px;
-  /* ── 主题可替换的外壳与装饰令牌（党建红默认值）。风险红/橙/黄、公文红头不随主题变化 ── */
-  --on-brand:#fff;--brand-accent-ink:#FFE6B8;--brand-grad:linear-gradient(140deg,var(--red),var(--red-700));
-  --accent-ink:#8A6418;--accent-ink-2:#6E4E12;--soft-hover:#FAD9D8;
-  --bg-image:none;--scrim:rgba(40,16,14,.3);--toast-bg:#2B2321;--stop-bg:#3A2A27;
-  --topbar-bg:linear-gradient(100deg,#9E0E12 0%,#C91519 48%,#B71317 100%);
-  --topbar-glow:radial-gradient(circle at 78% -60%,rgba(255,214,150,.22),transparent 45%);
-  --topbar-ink:#fff;--topbar-ink-2:rgba(255,255,255,.85);--topbar-shadow:0 1px 0 rgba(232,194,122,.55),0 4px 14px rgba(120,10,12,.18);
-  --topbar-chip:rgba(255,255,255,.14);--topbar-chip-hover:rgba(255,255,255,.2);--topbar-chip-line:rgba(255,255,255,.18);--topbar-kbd:rgba(0,0,0,.16);
+  --header-h:58px;--nav-w:234px;
+  /* ── 主题可替换的外壳与装饰令牌（党建红·宣瓷墨印默认值） ── */
+  --on-brand:#fff;--brand-accent-ink:#FFE6B8;--brand-grad:linear-gradient(138deg,#B81C28 0%,#8C101A 100%);
+  --accent-ink:#87621A;--accent-ink-2:#684910;--soft-hover:#F9D8DA;
+  --bg-image:radial-gradient(1100px 560px at 88% -8%,rgba(255,248,236,.8),transparent 62%);
+  --scrim:rgba(32,16,16,.34);--toast-bg:#221D1C;--stop-bg:#2A201F;
+  --topbar-bg:linear-gradient(100deg,#8C0F19 0%,#B81C28 48%,#A11420 100%);
+  --topbar-glow:radial-gradient(circle at 78% -60%,rgba(255,216,156,.24),transparent 46%);
+  --topbar-rim:linear-gradient(90deg,rgba(242,207,141,.85) 0%,rgba(242,207,141,.42) 45%,transparent 92%);
+  --topbar-ink:#fff;--topbar-ink-2:rgba(255,255,255,.86);--topbar-shadow:0 1px 0 rgba(232,194,122,.52),0 4px 16px rgba(96,12,18,.18);
+  --topbar-chip:rgba(255,255,255,.14);--topbar-chip-hover:rgba(255,255,255,.22);--topbar-chip-line:rgba(255,255,255,.2);--topbar-kbd:rgba(0,0,0,.16);
   --topbar-blur:none;
-  --ai-btn-bg:linear-gradient(180deg,#F6DDA6,#E9C47C);--ai-btn-ink:#6A3E06;--ai-btn-shadow:0 2px 8px rgba(80,30,0,.2);
-  --badge-bg:#FFD27A;--badge-ink:#7A1A0B;--avatar-bg:#FFF6E6;
-  --mark-fill:rgba(255,255,255,.12);--mark-rim:rgba(243,213,155,.55);--mark-shield:#F3D59B;--mark-check:#fff;
-  --nav-bg:var(--surface);--nav-blur:none;
-  --hero-bg:linear-gradient(110deg,#FFFBF3 0%,#FFFFFF 58%,#FEF5F4 100%);--hero-ring:rgba(201,21,25,.04);
-  --panel-head:linear-gradient(120deg,#FFF6E6,#FDE9E9);
-  --chart-1:#C91519;--chart-2:#C8962E;
-  --map-base:#8E1B13;--map-edge:#7A1A0B;--map-dots:#E8D9C2;--map-none-1:#FFF8EA;--map-none-2:#F3E6CC;--map-none-side:#D9C6A3;--map-none-ink:#5B4A2E;
-  --card-edge:none;
+  --ai-btn-bg:linear-gradient(180deg,#F7DFA9,#E9C37B);--ai-btn-ink:#5C3505;--ai-btn-shadow:0 2px 8px rgba(72,28,0,.22);
+  --badge-bg:#FFD27A;--badge-ink:#74160A;--avatar-bg:#FFF6E6;
+  --mark-fill:rgba(255,255,255,.13);--mark-rim:rgba(243,213,155,.6);--mark-shield:#F3D59B;--mark-check:#fff;
+  --nav-bg:#FAF8F4;--nav-blur:none;
+  --hero-bg:linear-gradient(115deg,#FFFBF3 0%,#FFFFFF 56%,#FEF5F5 100%);--hero-ring:rgba(184,28,40,.05);
+  --panel-head:linear-gradient(120deg,#FBF4E6,#FDECEC);
+  --chart-1:#B81C28;--chart-2:#B58D42;
+  /* ── 地图与驾驶舱专用令牌 ── */
+  --map-stage-bg:radial-gradient(ellipse 72% 66% at 50% 48%,#FAF6F0 0%,#EEE7DC 58%,#E2D8CA 100%);
+  --map-grid-dot:rgba(120,96,82,.13);
+  --map-base:#6E1818;--map-edge:#99141F;--map-dots:#DFD4C2;
+  --map-water:#8BB6CC;--map-road:#C9B69A;
+  --map-none-1:#FDF9F1;--map-none-2:#EFE5D3;--map-none-side:#D5C5AA;--map-none-ink:#4D4132;
+  --map-hud-bg:rgba(252,251,249,.94);--map-hud-border:rgba(42,30,32,.14);--map-hud-ink:#1D1A18;
+  --ck-frame:#F1EEE9;--ck-stage-bg:#EBE6DF;--ck-panel:linear-gradient(180deg,rgba(255,255,255,.97) 0%,rgba(252,250,247,.95) 100%);
+  --ck-panel-solid:#FCFBF9;--ck-border:rgba(42,30,32,.12);--ck-plaque-start:#B81C28;--ck-plaque-end:#7C1019;--ck-plaque-rim:rgba(242,207,141,.68);
+  --wm-ink:#5A3A3C;--wm-opacity:.055;
 }

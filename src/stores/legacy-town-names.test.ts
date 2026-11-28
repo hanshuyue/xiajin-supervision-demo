@@ -1,15 +1,19 @@
 import { expect, it } from 'vitest'
-import { towns } from '@/mock/geo'
+import { townName } from '@/mock/geo'
 import { replaceLegacyTownNames } from './legacy-town-names'
 
-it('converts all former town names in saved keys and text without losing record links or notes', () => {
-  const former = ['银城街道', '北城街道', '南城镇', '新盛店镇', '苏留庄镇', '雷集镇', '东李官屯镇',
-    '香赵庄镇', '宋楼镇', '双庙镇', '郑保屯镇', '白马湖镇', '渡口驿乡', '田庄乡']
-  const records = (names: string[]) => Object.fromEntries(names.map((name, i) => [
-    `部门-${name}纪委`, { town: towns[i]!.id, text: `核对${name}乡镇台账，保留人工备注`, status: '已完成' },
+it('migrates legacy anonymized town labels (乡镇A-N) in saved records to official Xiajin township names without losing data', () => {
+  const legacyOrder = [
+    ['乡镇A', 'chengxi'], ['乡镇B', 'beichen'], ['乡镇C', 'chengdong'], ['乡镇D', 'xilin'],
+    ['乡镇E', 'sangyuan'], ['乡镇F', 'donghe'], ['乡镇G', 'qinghe'], ['乡镇H', 'maixiang'],
+    ['乡镇I', 'baita'], ['乡镇J', 'xinqiao'], ['乡镇K', 'qingyuan'], ['乡镇L', 'baimahu'],
+    ['乡镇M', 'liuwan'], ['乡镇N', 'tianzhuang'],
+  ] as const
+  const records = (pairs: readonly (readonly [string, string])[]) => Object.fromEntries(pairs.map(([name, id]) => [
+    `部门-${name}纪委`, { town: id, text: `核对${name}台账，保留人工备注`, status: '已完成' },
   ]))
-  const expected = records(towns.map(t => t.name))
-  const migrated = replaceLegacyTownNames(JSON.stringify(records(former)))
+  const expected = records(legacyOrder.map(([, id]) => [townName(id), id] as const))
+  const migrated = replaceLegacyTownNames(JSON.stringify(records(legacyOrder)))
   expect(JSON.parse(migrated)).toEqual(expected)
   expect(replaceLegacyTownNames(migrated)).toBe(migrated)
 })

@@ -31,7 +31,7 @@ function save() { const c = store.list.find(x => x.id === pick.value)!; store.ad
     <AiNotice text="标签只陈述可核验的客观事实，用于任前廉政审核与廉政意见出具辅助。" />
     <UiModal v-model="open" title="任前廉政审核 · 辅助材料" :width="720">
       <label class="label" for="post">拟任职务</label>
-      <div class="row"><input id="post" v-model="post" class="input" placeholder="例如：乡镇G农业综合服务站站长" /><UiButton variant="secondary" @click="gen">生成</UiButton></div>
+      <div class="row"><input id="post" v-model="post" class="input" placeholder="例如：东李镇农业综合服务站站长" /><UiButton variant="secondary" @click="gen">生成</UiButton></div>
       <DocEditor v-if="text" v-model="text" class="op" />
       <template #footer><UiButton @click="open = false">取消</UiButton><UiButton variant="primary" :icon="Download" :disabled="!text" @click="save">保存并导出</UiButton></template>
     </UiModal>

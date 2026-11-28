@@ -33,21 +33,24 @@ input::placeholder,textarea::placeholder{color:var(--text-4)}
 .label{font-size:13px;color:var(--text-2);margin-bottom:6px;display:block}
 .hl{background:var(--gold-soft);color:var(--text);border-radius:3px;padding:0 2px}
 .hl-risk{background:var(--risk-high-bg);color:var(--risk-high);border-bottom:1.5px solid var(--risk-high);padding:0 2px}
+/* 权威政务台账表格风格：顶部强墨线 + 柔和表头底色 */
 table.tbl{width:100%;border-collapse:collapse;font-size:14px}
-.tbl th{font-weight:500;font-size:13px;color:var(--text-3);text-align:left;padding:10px 14px;background:var(--surface-2);border-bottom:1px solid var(--line);white-space:nowrap}
+.tbl thead th{font-weight:600;font-size:12.5px;letter-spacing:.02em;color:var(--text-2);text-align:left;padding:10px 14px;background:var(--surface-2);border-top:var(--table-head-rule);border-bottom:1px solid var(--line-2);white-space:nowrap}
 .tbl th.r,.tbl td.r{text-align:right}
-.tbl td{padding:12px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+.tbl td{padding:11px 14px;border-bottom:1px solid var(--line);vertical-align:top}
 .tbl tbody tr{transition:background var(--dur)}
 .tbl tbody tr:hover{background:var(--red-25)}
 .tbl tbody tr.active{background:var(--red-25);box-shadow:inset 3px 0 0 var(--red)}
 .tbl tbody tr:last-child td{border-bottom:0}
 .tbl-wrap{overflow:auto}
 .scroll-thin{scrollbar-width:thin;scrollbar-color:var(--line-2) transparent}
+/* 宣纸肌理微层（参考宣瓷墨印工艺，不干扰文字清晰度） */
+.paper-grain{position:fixed;inset:0;z-index:35;pointer-events:none;opacity:var(--grain-opacity);background-size:180px 180px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E")}
 @keyframes fade{from{opacity:0}to{opacity:1}}
 @keyframes rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 @keyframes slide-l{from{opacity:.4;transform:translateX(28px)}to{opacity:1;transform:none}}
 @keyframes spin{to{transform:rotate(360deg)}}
 .rise{animation:rise var(--dur) var(--ease) both}
-@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:1ms!important;animation-delay:0ms!important;transition-duration:1ms!important}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:1ms!important;animation-delay:0ms!important;transition-duration:1ms!important}.paper-grain{display:none}}
 @media(min-width:1700px){body{font-size:15px}.page-head h1{font-size:24px}}
 .w120{width:120px}.w130{width:130px}.w180{width:180px}

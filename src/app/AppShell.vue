@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Bell, ChevronDown, ChevronRight, Lock, LogOut, RotateCcw, Search, Sparkles, Check, ServerCog, Clock3, PanelLeftClose, PanelLeftOpen, Database, Bot, FileCheck2, UserCheck } from 'lucide-vue-next'
+import { Bell, ChevronDown, ChevronRight, Lock, LogOut, RotateCcw, Search, Sparkles, Check, ServerCog, Clock3, PanelLeftClose, PanelLeftOpen, Database, Bot, FileCheck2, UserCheck, MonitorPlay, Palette } from 'lucide-vue-next'
 import BrandMark from './BrandMark.vue'
 import CommandPalette from './CommandPalette.vue'
 import AssistantPanel from './AssistantPanel.vue'
@@ -33,12 +33,13 @@ const opinion = useOpinionStore()
 useCluesStore(); useSupervisionStore(); useBankFlowStore(); useInspectionStore(); useCasesStore(); useArchiveStore()
 const activeModule = computed(() => moduleOf(String(route.meta.module || '')))
 const activeFeature = computed(() => featureOf(String(route.meta.module || ''), String(route.meta.feature || '')))
-const cmdOpen = ref(false), menu = ref<'' | 'role' | 'bell'>(''), resetOpen = ref(false), aiOpen = ref(false)
+const cmdOpen = ref(false), menu = ref<'' | 'role' | 'bell' | 'theme'>(''), resetOpen = ref(false), aiOpen = ref(false)
 watch(dossierRequest, v => { if (v) aiOpen.value = true })
 watch(aiOpen, open => notifyAssistantOpen(open))
 watch(closeAssistantAt, v => { if (v && aiOpen.value) aiOpen.value = false })
 watch(() => route.fullPath, () => { if (presenting.value && route.meta.module !== 'opinion') setPresenting(false) })
 const pending = computed(() => system.tasks.filter(t => t.status === '处理中').length)
+const currentTheme = computed(() => themes.find(t => t.key === theme.value) || themes[0]!)
 // 侧栏引擎状态：只显示在线/离线，便于讲解前确认网络
 const aiState = computed(() => assistant.engine === 'deepseek' && assistant.configured ? (assistant.status === 'offline' ? 'off' : assistant.status === 'online' ? 'on' : 'wait') : 'local')
 const aiStateText = computed(() => ({ on: '纪检大模型在线', off: '离线引擎运行中', wait: '纪检大模型就绪', local: '离线引擎运行中' })[aiState.value])
@@ -54,7 +55,7 @@ watch(collapsed, v => writePref('navCollapsed', v ? '1' : '0'))
 const flowLabels = ['输入', '智能处理', '产出', '人工把关']
 const flowIcons = [Database, Bot, FileCheck2, UserCheck]
 
-function toggle(which: 'role' | 'bell') { menu.value = menu.value === which ? '' : which }
+function toggle(which: 'role' | 'bell' | 'theme') { menu.value = menu.value === which ? '' : which }
 function pickRole(role: RoleKey) {
   system.setRole(role); menu.value = ''
   const m = route.meta.module as any
@@ -92,10 +93,25 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); document.r
         </template>
       </nav>
       <div class="top-actions">
-        <button class="icon-btn" aria-label="全局搜索" title="搜索功能、线索、合同、案卷" @click="cmdOpen = true"><Search :size="18" /></button>
-        <button class="ai-btn" :class="{ on: aiOpen || activeModule?.key === 'assistant' }" @click="aiOpen = !aiOpen"><Sparkles :size="16" />智能助手</button>
+        <button class="icon-btn" aria-label="全局搜索" title="搜索功能、线索、合同、案卷 (Ctrl+K)" @click="cmdOpen = true"><Search :size="17" /></button>
         <div class="pop-anchor">
-          <button class="icon-btn" aria-label="提醒" @click="toggle('bell')"><Bell :size="18" /><i v-if="system.overdue.length" class="badge num">{{ system.overdue.length }}</i></button>
+          <button class="theme-chip" aria-label="切换页面配色" :title="`当前配色：${currentTheme.name}`" @click="toggle('theme')">
+            <i class="tc-dot" :style="{ background: `linear-gradient(135deg, ${currentTheme.swatch[0]} 0 55%, ${currentTheme.swatch[1]} 55%)` }" />
+            <span class="tc-name">{{ currentTheme.short }}</span>
+          </button>
+          <div v-if="menu === 'theme'" class="pop theme-pop">
+            <h4><Palette :size="13" />页面配色 · 6 套政务主题</h4>
+            <div class="themes">
+              <button v-for="t in themes" :key="t.key" class="theme" :class="{ on: theme === t.key }" :aria-pressed="theme === t.key" @click="applyTheme(t.key); menu = ''">
+                <i :style="{ background: `linear-gradient(135deg, ${t.swatch[0]} 0 55%, ${t.swatch[1]} 55%)` }" />
+                <span>{{ t.name }}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+        <button class="ai-btn" :class="{ on: aiOpen || activeModule?.key === 'assistant' }" @click="aiOpen = !aiOpen"><Sparkles :size="15" />智能助手</button>
+        <div class="pop-anchor">
+          <button class="icon-btn" aria-label="提醒" @click="toggle('bell')"><Bell :size="17" /><i v-if="system.overdue.length" class="badge num">{{ system.overdue.length }}</i></button>
           <div v-if="menu === 'bell'" class="pop bell-pop">
             <h4>超期提醒 <span class="num">{{ system.overdue.length }}</span></h4>
             <RouterLink v-for="t in system.overdue" :key="t.id" :to="{ path: '/home/tasks', query: { id: t.id } }" class="pop-item" @click="menu = ''"><Clock3 :size="14" /><div><strong>{{ t.title }}</strong><small>{{ t.id }} · 期限 {{ t.deadline }}</small></div></RouterLink>
@@ -120,13 +136,27 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); document.r
     </header>
 
     <aside class="nav scroll-thin" :class="{ rail: collapsed }" :aria-label="`${navModule.title}功能`">
+      <RouterLink to="/cockpit" class="cockpit-entry" :title="collapsed ? '监督态势驾驶舱大屏' : '进入全屏汇报驾驶舱'">
+        <template v-if="!collapsed">
+          <div class="ce-top">
+            <span class="ce-title"><MonitorPlay :size="15" />监督态势驾驶舱</span>
+            <i class="ce-pulse" aria-hidden="true" />
+          </div>
+          <small>10镇2乡2街道 · 1省级经开区大屏</small>
+        </template>
+        <template v-else>
+          <MonitorPlay :size="18" />
+          <i class="ce-pulse mini" aria-hidden="true" />
+        </template>
+      </RouterLink>
+
       <div class="nav-head" :title="navModule.title">
-        <span class="nh-icon"><component :is="navModule.icon" :size="18" /></span>
+        <span class="nh-icon"><component :is="navModule.icon" :size="17" /></span>
         <div v-if="!collapsed"><strong>{{ navModule.title }}</strong><small class="num">{{ navModule.features.length }} 项功能</small></div>
       </div>
       <nav>
         <RouterLink v-for="f in navModule.features" :key="f.key" :to="`/${navModule.key}/${f.key}`" class="nav-item" active-class="active" :title="collapsed ? f.title : f.desc">
-          <span class="nav-icon"><component :is="f.icon" :size="17" /></span><span v-if="!collapsed" class="nav-text">{{ f.title }}</span>
+          <span class="nav-icon"><component :is="f.icon" :size="16" /></span><span v-if="!collapsed" class="nav-text">{{ f.title }}</span>
         </RouterLink>
       </nav>
       <div class="nav-foot">
@@ -168,28 +198,33 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); document.r
 
 <style scoped>
 .shell{min-height:100vh;display:grid;grid-template-columns:var(--nav-w) minmax(0,1fr);transition:grid-template-columns var(--dur) var(--ease);grid-template-rows:var(--header-h) 1fr}
-.topbar{grid-column:1/-1;position:sticky;top:0;z-index:200;display:flex;align-items:center;gap:12px;padding:0 20px 0 16px;color:var(--topbar-ink);background:var(--topbar-bg);box-shadow:var(--topbar-shadow);backdrop-filter:var(--topbar-blur);-webkit-backdrop-filter:var(--topbar-blur)}
+.topbar{grid-column:1/-1;position:sticky;top:0;z-index:200;display:flex;align-items:center;gap:10px;padding:0 18px 0 16px;color:var(--topbar-ink);background:var(--topbar-bg);box-shadow:var(--topbar-shadow);backdrop-filter:var(--topbar-blur);-webkit-backdrop-filter:var(--topbar-blur)}
+.topbar::before{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;background:var(--topbar-rim,transparent);pointer-events:none;z-index:2}
 .topbar::after{content:"";position:absolute;inset:0;pointer-events:none;background:var(--topbar-glow)}
 .shell.nav-rail{--nav-w:68px}
-.brand{display:flex;align-items:center;gap:10px;min-width:0;flex:none;margin-right:8px}
+.brand{display:flex;align-items:center;gap:10px;min-width:0;flex:none;margin-right:6px;position:relative;z-index:1}
 .brand strong{display:block;font-size:16px;font-weight:700;letter-spacing:.06em;line-height:1.25}
-.brand span{display:block;font-size:12px;opacity:.94;letter-spacing:.02em;white-space:nowrap}
-.top-actions{margin-left:auto;flex:none;display:flex;align-items:center;gap:8px;position:relative;z-index:1}
-.ai-btn{display:flex;align-items:center;gap:6px;height:34px;padding:0 14px;white-space:nowrap;flex:none;border-radius:9px;background:var(--ai-btn-bg);color:var(--ai-btn-ink);font-weight:600;font-size:14px;box-shadow:var(--ai-btn-shadow)}
+.brand span{display:block;font-size:11.5px;opacity:.92;letter-spacing:.02em;white-space:nowrap}
+.top-actions{margin-left:auto;flex:none;display:flex;align-items:center;gap:7px;position:relative;z-index:1}
+.theme-chip{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 10px 0 7px;border-radius:9px;background:var(--topbar-chip);border:1px solid var(--topbar-chip-line);color:var(--topbar-ink);font-size:12.5px;font-weight:500;transition:background var(--dur)}
+.theme-chip:hover{background:var(--topbar-chip-hover)}
+.tc-dot{width:16px;height:16px;border-radius:50%;box-shadow:0 0 0 1.5px rgba(255,255,255,.55);flex:none}
+.ai-btn{display:flex;align-items:center;gap:6px;height:34px;padding:0 13px;white-space:nowrap;flex:none;border-radius:9px;background:var(--ai-btn-bg);color:var(--ai-btn-ink);font-weight:600;font-size:13.5px;box-shadow:var(--ai-btn-shadow)}
 .ai-btn:hover,.ai-btn.on{filter:brightness(1.05);box-shadow:0 0 0 2px var(--topbar-chip-line)}
-.icon-btn{position:relative;width:36px;height:36px;border-radius:9px;display:flex;align-items:center;justify-content:center;color:var(--topbar-ink)}
+.icon-btn{position:relative;width:34px;height:34px;border-radius:9px;display:flex;align-items:center;justify-content:center;color:var(--topbar-ink)}
 .icon-btn:hover{background:var(--topbar-chip)}
-.badge{position:absolute;top:3px;right:2px;min-width:16px;height:16px;border-radius:8px;background:var(--badge-bg);color:var(--badge-ink);font-size:11px;font-style:normal;font-weight:700;display:flex;align-items:center;justify-content:center;padding:0 4px}
+.badge{position:absolute;top:2px;right:2px;min-width:16px;height:16px;border-radius:8px;background:var(--badge-bg);color:var(--badge-ink);font-size:11px;font-style:normal;font-weight:700;display:flex;align-items:center;justify-content:center;padding:0 4px}
 .user{display:flex;align-items:center;gap:8px;height:40px;padding:0 8px 0 4px;border-radius:10px;color:var(--topbar-ink)}
 .user:hover{background:var(--topbar-chip)}
 .avatar{width:30px;height:30px;border-radius:50%;background:var(--avatar-bg);color:var(--red);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:13px;flex:none}
 .avatar.sm{width:26px;height:26px;font-size:12px;background:var(--red-50)}
 .user-copy{text-align:left;line-height:1.25}
 .user-copy strong{display:block;font-size:13px;font-weight:600}
-.user-copy small{font-size:12px;opacity:.94}
+.user-copy small{font-size:11.5px;opacity:.92}
 .pop-anchor{position:relative}
-.pop{position:absolute;right:0;top:46px;width:320px;background:var(--surface);color:var(--text);border-radius:var(--r-md);box-shadow:var(--shadow-2);padding:10px;animation:rise var(--dur) var(--ease);border:1px solid var(--line)}
-.pop h4{font-size:12px;color:var(--text-3);font-weight:500;padding:6px 8px;display:flex;gap:6px}
+.pop{position:absolute;right:0;top:44px;width:320px;background:var(--surface);color:var(--text);border-radius:var(--r-md);box-shadow:var(--shadow-2);padding:10px;animation:rise var(--dur) var(--ease);border:1px solid var(--line)}
+.theme-pop{width:276px}
+.pop h4{font-size:12px;color:var(--text-3);font-weight:600;padding:6px 8px;display:flex;align-items:center;gap:6px}
 .pop-item{width:100%;display:flex;align-items:center;gap:10px;padding:8px;border-radius:8px;text-align:left}
 .pop-item:hover{background:var(--red-25)}
 .pop-item>div{flex:1;min-width:0}
@@ -197,11 +232,11 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); document.r
 .pop-item small{display:block;font-size:12px;color:var(--text-3)}
 .pop-item>svg{color:var(--risk-mid)}
 .pop-item .ok{color:var(--red)}
-.themes{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:2px 8px 8px}
-.theme{display:flex;flex-direction:column;align-items:center;gap:5px;padding:8px 4px;border-radius:8px;font-size:12px;color:var(--text-2);border:1px solid var(--line)}
-.theme:hover{border-color:var(--red-line)}
-.theme.on{border-color:var(--red);color:var(--red);font-weight:600;box-shadow:inset 0 0 0 1px var(--red)}
-.theme i{width:28px;height:28px;border-radius:50%;box-shadow:0 0 0 1px rgba(0,0,0,.08) inset}
+.themes{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:2px 6px 8px}
+.theme{display:flex;flex-direction:column;align-items:center;gap:5px;padding:8px 4px;border-radius:8px;font-size:12px;color:var(--text-2);border:1px solid var(--line);background:var(--surface-2);transition:border-color var(--dur),transform .15s}
+.theme:hover{border-color:var(--red-line);transform:translateY(-1px)}
+.theme.on{border-color:var(--red);color:var(--red);font-weight:600;background:var(--red-25);box-shadow:inset 0 0 0 1px var(--red)}
+.theme i{width:24px;height:24px;border-radius:50%;box-shadow:0 0 0 1px rgba(0,0,0,.1) inset}
 .pop-item.danger{border-top:1px solid var(--line);border-radius:0 0 8px 8px;margin-top:4px;color:var(--risk-high)}
 .pop-item.danger>svg{color:var(--risk-high)}
 .pop-empty{font-size:13px;color:var(--text-3);padding:4px 8px 8px}
@@ -213,54 +248,66 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); document.r
 
 .topnav{display:flex;align-items:center;gap:2px;min-width:0;overflow-x:auto;scrollbar-width:none;position:relative;z-index:1}
 .topnav::-webkit-scrollbar{display:none}
-.tn{position:relative;display:flex;align-items:center;gap:5px;height:36px;padding:0 10px;flex:none;border-radius:9px;font-size:14px;white-space:nowrap;color:var(--topbar-ink-2);transition:background var(--dur),color var(--dur)}
+.tn{position:relative;display:flex;align-items:center;gap:5px;height:36px;padding:0 10px;flex:none;border-radius:9px;font-size:13.5px;white-space:nowrap;color:var(--topbar-ink-2);transition:background var(--dur),color var(--dur)}
 .tn:hover{background:var(--topbar-chip);color:var(--topbar-ink)}
 .tn.on{background:var(--topbar-chip-hover);color:var(--topbar-ink);font-weight:600;box-shadow:inset 0 0 0 1px var(--topbar-chip-line)}
-.tn.on::after{content:"";position:absolute;left:12px;right:12px;bottom:-10px;height:3px;border-radius:3px 3px 0 0;background:var(--badge-bg)}
+.tn.on::after{content:"";position:absolute;left:12px;right:12px;bottom:-11px;height:3px;border-radius:3px 3px 0 0;background:var(--badge-bg)}
 .tn.locked{opacity:.55}
 .tn-dot{font-style:normal;min-width:17px;height:17px;padding:0 5px;border-radius:9px;background:var(--badge-bg);color:var(--badge-ink);font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center}
-.nav{position:sticky;top:var(--header-h);height:calc(100vh - var(--header-h));overflow-y:auto;background:var(--nav-bg);backdrop-filter:var(--nav-blur);-webkit-backdrop-filter:var(--nav-blur);border-right:1px solid var(--line);padding:14px 12px 12px;display:flex;flex-direction:column}
-.nav-head{display:flex;align-items:center;gap:10px;padding:2px 6px 14px;margin-bottom:8px;border-bottom:1px solid var(--line)}
-.nh-icon{width:34px;height:34px;border-radius:10px;background:var(--red);color:var(--on-brand);display:flex;align-items:center;justify-content:center;flex:none;box-shadow:var(--shadow-red)}
+
+.nav{position:sticky;top:var(--header-h);height:calc(100vh - var(--header-h));overflow-y:auto;background:var(--nav-bg);backdrop-filter:var(--nav-blur);-webkit-backdrop-filter:var(--nav-blur);border-right:1px solid var(--line);padding:12px 12px 12px;display:flex;flex-direction:column}
+/* 深墨朱红驾驶舱快捷入口卡（对标长河侧栏顶部礼仪牌匾） */
+.cockpit-entry{position:relative;display:flex;flex-direction:column;gap:3px;padding:11px 12px;margin-bottom:12px;border-radius:var(--r-md);background:var(--cta-bg);color:var(--cta-ink);border:1px solid var(--cta-border);box-shadow:0 6px 16px rgba(24,14,14,.18);transition:transform var(--dur) var(--ease),box-shadow var(--dur),filter var(--dur)}
+.cockpit-entry:hover{transform:translateY(-1px);filter:brightness(1.06);box-shadow:0 8px 20px rgba(24,14,14,.26)}
+.ce-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.ce-title{display:inline-flex;align-items:center;gap:6px;font-size:13.5px;font-weight:700;letter-spacing:.03em;color:#fff}
+.cockpit-entry small{font-size:11.5px;color:var(--cta-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ce-pulse{width:8px;height:8px;border-radius:50%;background:#F87171;box-shadow:0 0 0 0 rgba(248,113,113,.65);animation:cePulse 2s ease-out infinite;flex:none}
+.ce-pulse.mini{position:absolute;top:7px;right:7px;width:6px;height:6px}
+@keyframes cePulse{0%{box-shadow:0 0 0 0 rgba(248,113,113,.7)}70%{box-shadow:0 0 0 7px rgba(248,113,113,0)}100%{box-shadow:0 0 0 0 rgba(248,113,113,0)}}
+
+.nav-head{display:flex;align-items:center;gap:10px;padding:2px 6px 12px;margin-bottom:8px;border-bottom:1px solid var(--line)}
+.nh-icon{width:32px;height:32px;border-radius:9px;background:var(--red);color:var(--on-brand);display:flex;align-items:center;justify-content:center;flex:none;box-shadow:var(--shadow-red)}
 .nav-head>div{min-width:0}
-.nav-head strong{display:block;font-size:15px;font-weight:700;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nav-head strong{display:block;font-size:14.5px;font-weight:700;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .nav-head small{font-size:12px;color:var(--text-3)}
 .nav nav{display:flex;flex-direction:column;gap:3px}
-.nav-item{position:relative;display:flex;align-items:center;gap:10px;height:42px;padding:0 10px;border-radius:10px;color:var(--text-2);font-size:14px;transition:background var(--dur),color var(--dur)}
+.nav-item{position:relative;display:flex;align-items:center;gap:10px;height:40px;padding:0 10px;border-radius:var(--r-sm);color:var(--text-2);font-size:13.5px;transition:background var(--dur),color var(--dur)}
 .nav-item:hover{background:var(--surface-3);color:var(--text)}
-.nav-icon{width:28px;height:28px;border-radius:8px;display:flex;align-items:center;justify-content:center;color:var(--text-3);background:var(--surface-2);flex:none;transition:background var(--dur),color var(--dur)}
+.nav-icon{width:27px;height:27px;border-radius:7px;display:flex;align-items:center;justify-content:center;color:var(--text-3);background:var(--surface-2);flex:none;transition:background var(--dur),color var(--dur)}
 .nav-text{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .nav-item.active{background:var(--red-50);color:var(--red-600);font-weight:600}
-.nav-item.active::before{content:"";position:absolute;left:-12px;top:9px;bottom:9px;width:3px;border-radius:0 3px 3px 0;background:var(--red)}
+.nav-item.active::before{content:"";position:absolute;left:-12px;top:8px;bottom:8px;width:3px;border-radius:0 3px 3px 0;background:var(--red)}
 .nav-item.active .nav-icon{background:var(--red);color:var(--on-brand)}
 .nav-foot{margin-top:auto;padding-top:12px;display:flex;align-items:flex-end;gap:6px}
-.engine{flex:1;min-width:0;display:flex;gap:8px;padding:10px;border-radius:10px;background:var(--cream);color:var(--accent-ink);font-size:12px;line-height:1.5;box-shadow:inset 0 0 0 1px var(--gold-line)}
+.engine{flex:1;min-width:0;display:flex;gap:8px;padding:10px;border-radius:var(--r-sm);background:var(--cream);color:var(--accent-ink);font-size:12px;line-height:1.5;box-shadow:inset 0 0 0 1px var(--gold-line)}
 .engine svg{margin-top:2px;flex:none}
-.engine strong{display:block;font-size:13px;color:var(--accent-ink-2)}
+.engine strong{display:block;font-size:12.5px;color:var(--accent-ink-2)}
 .engine span{display:flex;align-items:center;gap:6px;white-space:nowrap}
 .nav-fold{width:32px;height:32px;border-radius:8px;display:flex;align-items:center;justify-content:center;color:var(--text-3);flex:none}
 .nav-fold:hover{background:var(--surface-3);color:var(--text)}
 .dot{width:7px;height:7px;border-radius:50%;background:var(--gold);flex:none}
 .dot.on{background:var(--ok)}
 .dot.off,.dot.local{background:var(--text-4)}
-.nav.rail{padding:14px 10px 12px;overflow-x:hidden}
-.nav.rail .nav-head{justify-content:center;padding:2px 0 14px}
+.nav.rail{padding:12px 10px 12px;overflow-x:hidden}
+.nav.rail .cockpit-entry{align-items:center;justify-content:center;padding:10px 0;height:44px}
+.nav.rail .nav-head{justify-content:center;padding:2px 0 12px}
 .nav.rail .nav-item{justify-content:center;padding:0}
 .nav.rail .nav-item.active::before{left:-10px}
 .nav.rail .nav-foot{flex-direction:column;align-items:center;gap:10px}
 
 .main{min-width:0;padding:20px 28px 16px;transition:padding-right var(--dur) var(--ease)}
-/* 宽屏时为 智能面板让出位置；1680 以下面板浮在内容上方，避免内容被挤压变形 */
+/* 宽屏时为智能面板让出位置；1680 以下面板浮在内容上方，避免内容被挤压变形 */
 @media(min-width:1680px){.main.with-ai{padding-right:452px}}
 .module-head{display:flex;flex-direction:column;align-items:stretch;gap:12px;margin-bottom:18px}
 .module-title{display:flex;align-items:center;gap:12px;min-width:0}
-.module-icon{width:46px;height:46px;border-radius:12px;background:var(--surface);color:var(--red);display:flex;align-items:center;justify-content:center;box-shadow:var(--shadow-1);border:1px solid var(--line);flex:none}
+.module-icon{width:46px;height:46px;border-radius:var(--r-md);background:var(--card-bg,var(--surface));color:var(--red);display:flex;align-items:center;justify-content:center;box-shadow:var(--card-edge,none),var(--shadow-1);border:1px solid var(--card-border,var(--line));flex:none}
 .crumb{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--text-4);line-height:1.4}
 .crumb a{color:var(--text-3)}
 .crumb a:hover{color:var(--red)}
 .module-title h1{font-size:20px;font-weight:700;line-height:1.3}
 .module-title p:not(.crumb){font-size:13px;color:var(--text-3)}
-.flow{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:var(--surface);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow-1);overflow:hidden}
+.flow{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:var(--surface);border:1px solid var(--line);border-radius:var(--r-md);box-shadow:var(--shadow-1);overflow:hidden}
 .flow li{position:relative;display:flex;align-items:center;gap:10px;padding:9px 16px;min-width:0}
 .flow li+li{padding-left:24px}
 .flow li+li::before{content:"";position:absolute;left:-8px;top:50%;width:16px;height:16px;border-top:1px solid var(--line-2);border-right:1px solid var(--line-2);transform:translateY(-50%) rotate(45deg);background:inherit}
@@ -275,8 +322,8 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); document.r
 .flow li span:not(.fi){display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:13px;line-height:1.45;color:var(--text)}
 .main-foot{margin-top:24px;padding-top:12px;border-top:1px solid var(--line);font-size:12px;color:var(--text-3);text-align:center}
 @media(max-width:1600px){.user-copy{display:none}}
-@media(max-width:1520px){.tn{padding:0 8px;gap:4px;font-size:13.5px}}
-@media(max-width:1460px){.tn>svg{display:none}.tn{padding:0 9px}}
+@media(max-width:1520px){.tn{padding:0 8px;gap:4px;font-size:13px}.tc-name{display:none}.theme-chip{padding:0 8px}}
+@media(max-width:1460px){.tn>svg{display:none}.tn{padding:0 8px}}
 @media(min-width:1700px){.main{padding:24px 36px 18px}}
 .shell.is-presenting{grid-template-columns:minmax(0,1fr);grid-template-rows:1fr}
 .shell.is-presenting .topbar,.shell.is-presenting .nav,.shell.is-presenting .main-foot{display:none}
@@ -288,4 +335,5 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); document.r
   .topbar,.nav,.module-head,.main-foot,.exit-present{display:none !important}
   .main{padding:0 !important}
 }
+@media(prefers-reduced-motion:reduce){.ce-pulse{animation:none}}
 </style>

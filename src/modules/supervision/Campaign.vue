@@ -73,7 +73,7 @@ const statusText = { open: '待研判', confirmed: '已转核查', dismissed: '�
         </table></div>
       </UiCard>
       <div class="side">
-        <UiCard title="乡镇分布" subtitle="未排除的问题数">
+        <UiCard title="镇街（经开区）分布" subtitle="10 镇 2 乡 2 街道 1 经开区未排除问题数">
           <ol class="rank"><li v-for="(t, i) in byTown" :key="t.id" @click="router.push({ path: '/supervision/riskmap', query: { town: t.name } })"><span class="no num">{{ i + 1 }}</span><span class="nm">{{ t.name }}</span><i :style="{ width: `${(t.n / (byTown[0]?.n || 1)) * 100}%` }" /><b class="num">{{ t.n }}</b></li></ol>
         </UiCard>
         <UiCard :icon="Megaphone" title="以案促改" subtitle="典型问题转化为警示教育素材">
@@ -87,21 +87,25 @@ const statusText = { open: '待研判', confirmed: '已转核查', dismissed: '�
 </template>
 <style scoped>
 .page{display:flex;flex-direction:column;gap:16px}
-.banner{display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:16px 22px;border-radius:var(--r-lg);background:var(--brand-grad);color:var(--on-brand);box-shadow:var(--shadow-red)}
-.flag{width:46px;height:46px;border-radius:12px;background:rgba(255,255,255,.14);display:flex;align-items:center;justify-content:center;color:var(--brand-accent-ink);flex:none}
+.banner{position:relative;overflow:hidden;display:flex;align-items:center;gap:16px;flex-wrap:wrap;padding:18px 22px;border-radius:var(--r-lg);background:var(--cta-bg);color:var(--cta-ink);border:1px solid var(--cta-border);box-shadow:0 10px 26px rgba(28,16,16,.16)}
+.banner::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;background:linear-gradient(90deg,var(--red) 0%,#E8C484 52%,transparent 92%)}
+.flag{width:46px;height:46px;border-radius:12px;background:rgba(242,207,141,.16);border:1px solid rgba(242,207,141,.35);display:flex;align-items:center;justify-content:center;color:#F7D998;flex:none}
 .bt{flex:1;min-width:280px}
-.bt h2{font-size:18px;font-weight:700;letter-spacing:.04em}
-.bt p{font-size:13px;opacity:.94;margin-top:2px}
+.bt h2{font-size:18px;font-weight:700;letter-spacing:.04em;color:#fff}
+.bt p{font-size:13px;opacity:.88;margin-top:3px}
 .bp{width:260px}
 .bpn{display:flex;align-items:baseline;justify-content:space-between}
-.bpn span{font-size:12px;opacity:.94}
-.bpn strong{font-size:24px;color:var(--brand-accent-ink)}
-.bpn small{font-size:14px;opacity:.94}
-.banner .bar{height:7px;border-radius:4px;background:rgba(255,255,255,.2);overflow:hidden;margin-top:6px}
-.banner .bar i{display:block;height:100%;background:var(--brand-accent-ink);border-radius:4px}
+.bpn span{font-size:12px;opacity:.88}
+.bpn strong{font-size:24px;color:#F7D998}
+.bpn small{font-size:14px;opacity:.88}
+.banner .bar{height:7px;border-radius:4px;background:rgba(255,255,255,.16);overflow:hidden;margin-top:6px}
+.banner .bar i{display:block;height:100%;background:linear-gradient(90deg,#E8C484,#F7D998);border-radius:4px}
 .fields{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
-.field{position:relative;display:flex;align-items:flex-start;gap:12px;padding:14px 16px;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:var(--r-md);box-shadow:var(--shadow-1);transition:border-color var(--dur),box-shadow var(--dur)}
-.field:hover{border-color:var(--red-line)}
+.field{position:relative;overflow:hidden;display:flex;align-items:flex-start;gap:12px;padding:16px 16px 14px;text-align:left;background:var(--card-bg,var(--surface));border:1px solid var(--card-border,var(--line));border-radius:var(--r-md);box-shadow:var(--card-edge,none),var(--shadow-1);transition:border-color var(--dur),box-shadow var(--dur),transform var(--dur)}
+.field::before{content:"";position:absolute;left:0;right:0;top:0;height:3px;background:var(--red)}
+.field:nth-child(2)::before{background:var(--risk-mid)}
+.field:nth-child(3)::before{background:var(--ok)}
+.field:hover{border-color:var(--red-line);transform:translateY(-1px)}
 .field.on{border-color:var(--red);box-shadow:0 0 0 1px var(--red)}
 .fi{width:40px;height:40px;border-radius:10px;background:var(--red-50);color:var(--red);display:flex;align-items:center;justify-content:center;flex:none}
 .fb{flex:1;min-width:0}

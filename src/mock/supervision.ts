@@ -98,39 +98,44 @@ export interface Company { name: string; legalRep: string; phone: string; addres
 export interface Bid { company: string; price: number; score: number; days: number; doc: string }
 export interface Project { id: string; name: string; town: string; owner: string; budget: number; date: string; winner: string; bids: Bid[] }
 export const companies: Company[] = [
-  { name: '鑫路建设工程有限公司', legalRep: '秦某', phone: '138****6621', address: '乡镇C运河路 18 号' },
-  { name: '通达路桥有限公司', legalRep: '尤某', phone: '139****0457', address: '乡镇A纺织路 66 号' },
-  { name: '恒基市政工程有限公司', legalRep: '秦某', phone: '138****6621', address: '乡镇C运河路 18 号 2 楼' },
-  { name: '远航建筑有限公司', legalRep: '许某', phone: '137****8812', address: '乡镇B花园路 9 号' },
-  { name: '绿森园林公司', legalRep: '冯某勇', phone: '136****2203', address: '乡镇B建设路 3 号' },
-  { name: '佳景园林工程有限公司', legalRep: '何某', phone: '135****7750', address: '乡镇C新华路 21 号' },
-  { name: '明德建设有限公司', legalRep: '吕某', phone: '133****1196', address: '乡镇I工业园 5 号' },
+  { name: '鑫路建设工程有限公司', legalRep: '秦某', phone: '138****6621', address: '南城镇运河路 18 号' },
+  { name: '通达路桥有限公司', legalRep: '尤某', phone: '139****0457', address: '银城街道纺织路 66 号' },
+  { name: '恒基市政工程有限公司', legalRep: '秦某', phone: '138****6621', address: '南城镇运河路 18 号 2 楼' },
+  { name: '远航建筑有限公司', legalRep: '许某', phone: '137****8812', address: '北城街道花园路 9 号' },
+  { name: '绿森园林公司', legalRep: '冯某勇', phone: '136****2203', address: '北城街道建设路 3 号' },
+  { name: '佳景园林工程有限公司', legalRep: '何某', phone: '135****7750', address: '南城镇新华路 21 号' },
+  { name: '明德建设有限公司', legalRep: '吕某', phone: '133****1196', address: '宋楼镇工业园 5 号' },
 ]
 const docA = '本项目施工组织设计遵循安全第一、质量为本的原则，路基采用分层压实工艺，每层厚度不超过三十厘米，压实度不低于百分之九十六。混凝土面层采用商品混凝土，养护期不少于七天。'
 export const projects: Project[] = [
-  { id: 'XQ-GC-2026-07', name: '新桥村道路硬化工程', town: 'xinqiao', owner: '乡镇J新桥村', budget: 520000, date: '2026-05-10', winner: '鑫路建设工程有限公司', bids: [
+  { id: 'XQ-GC-2026-07', name: '新桥村道路硬化工程', town: 'xinqiao', owner: '双庙镇新桥村', budget: 520000, date: '2026-05-10', winner: '鑫路建设工程有限公司', bids: [
     { company: '鑫路建设工程有限公司', price: 498600, score: 92.5, days: 60, doc: docA },
     { company: '恒基市政工程有限公司', price: 501200, score: 84.0, days: 60, doc: docA.replace('三十厘米', '30厘米') },
     { company: '通达路桥有限公司', price: 503500, score: 81.5, days: 60, doc: docA.replace('商品混凝土', '自拌混凝土') },
   ] },
-  { id: 'XQ-GC-2026-11', name: '石桥村排水沟工程', town: 'xinqiao', owner: '乡镇J石桥村', budget: 310000, date: '2026-07-22', winner: '鑫路建设工程有限公司', bids: [
+  { id: 'XQ-GC-2026-11', name: '石桥村排水沟工程', town: 'xinqiao', owner: '双庙镇石桥村', budget: 310000, date: '2026-07-22', winner: '鑫路建设工程有限公司', bids: [
     { company: '鑫路建设工程有限公司', price: 296800, score: 90.0, days: 45, doc: '排水沟采用 C25 混凝土现浇，沟底纵坡不小于千分之三，伸缩缝间距十米，施工期间设置临时导流。' },
     { company: '恒基市政工程有限公司', price: 298900, score: 83.0, days: 45, doc: '排水沟采用 C25 混凝土现浇，沟底纵坡不小于千分之三，伸缩缝间距十米，施工期间设置临时导流措施。' },
     { company: '远航建筑有限公司', price: 299500, score: 80.5, days: 45, doc: '沟体为现浇混凝土结构，按设计坡度施工，并做好雨季施工准备与围挡。' },
   ] },
-  { id: 'MX-GC-2026-03', name: '麦香村文化广场工程', town: 'maixiang', owner: '乡镇H麦香村', budget: 135000, date: '2026-06-18', winner: '鑫路建设工程有限公司', bids: [
+  { id: 'MX-GC-2026-03', name: '麦香村文化广场工程', town: 'maixiang', owner: '香赵庄镇麦香村', budget: 135000, date: '2026-06-18', winner: '鑫路建设工程有限公司', bids: [
     { company: '鑫路建设工程有限公司', price: 120000, score: 95.0, days: 20, doc: '广场铺装采用透水砖，设置健身器材区与宣传栏。' },
     { company: '明德建设有限公司', price: 131000, score: 71.0, days: 50, doc: '广场整体采用花岗岩铺装，设置休闲座椅与绿化带。' },
     { company: '远航建筑有限公司', price: 128500, score: 74.0, days: 48, doc: '广场铺装以混凝土彩砖为主，配套照明与排水。' },
   ] },
-  { id: 'BC-GC-2026-05', name: '花园社区老旧小区绿化工程', town: 'beichen', owner: '乡镇B花园社区', budget: 90000, date: '2026-04-02', winner: '绿森园林公司', bids: [
+  { id: 'BC-GC-2026-05', name: '花园社区老旧小区绿化工程', town: 'beichen', owner: '北城街道花园社区', budget: 90000, date: '2026-04-02', winner: '绿森园林公司', bids: [
     { company: '绿森园林公司', price: 86000, score: 88.0, days: 30, doc: '选用乡土树种，乔灌草结合，种植后养护一年。' },
     { company: '佳景园林工程有限公司', price: 72000, score: 79.0, days: 32, doc: '采用乔木与地被组合，配套滴灌设施，养护期一年。' },
   ] },
-  { id: 'BT-CG-2026-02', name: '乡镇I便民服务中心设备采购', town: 'baita', owner: '乡镇I人民政府', budget: 260000, date: '2026-03-15', winner: '明德建设有限公司', bids: [
+  { id: 'BT-CG-2026-02', name: '宋楼镇便民服务中心设备采购', town: 'baita', owner: '宋楼镇人民政府', budget: 260000, date: '2026-03-15', winner: '明德建设有限公司', bids: [
     { company: '明德建设有限公司', price: 238000, score: 86.0, days: 30, doc: '提供叫号系统、自助终端与办公桌椅，含三年质保。' },
     { company: '远航建筑有限公司', price: 251000, score: 82.0, days: 35, doc: '供货含排队叫号设备、自助查询机，质保两年。' },
     { company: '通达路桥有限公司', price: 245000, score: 80.0, days: 40, doc: '设备清单：自助终端两台、叫号系统一套、桌椅若干。' },
+  ] },
+  { id: 'KFQ-GC-2026-04', name: '经济开发区标准厂房雨污管网配套工程', town: 'kaifaqu', owner: '夏津经济开发区管委会', budget: 680000, date: '2026-08-12', winner: '通达路桥有限公司', bids: [
+    { company: '通达路桥有限公司', price: 668000, score: 94.0, days: 25, doc: '雨污分流管网采用双壁波纹管，接口橡胶圈密封并分段闭水试验。' },
+    { company: '远航建筑有限公司', price: 622000, score: 74.0, days: 58, doc: '采用高密度聚乙烯管材，按设计坡度开槽铺设并做闭水检测。' },
+    { company: '明德建设有限公司', price: 641000, score: 76.5, days: 55, doc: '按园区规划实施雨污管网改造，含检查井砌筑与路面恢复。' },
   ] },
 ]
 
@@ -141,32 +146,32 @@ export interface MealInvoice { id: string; dept: string; town?: string; date: st
 export interface CarTrip { id: string; dept: string; town?: string; plate: string; date: string; weekend: boolean; route: string; km: number; purpose: string }
 export const approvedAllowances = ['乡镇工作补贴', '交通补贴', '通讯补贴', '取暖补贴']
 export const allowances: Allowance[] = [
-  { id: 'JB-01', dept: '乡镇G人民政府', town: 'qinghe', person: '全体干部（38人）', item: '节日慰问金', amount: 30400, month: '2026-09', basis: '镇党委会议纪要' },
-  { id: 'JB-02', dept: '乡镇G人民政府', town: 'qinghe', person: '全体干部（38人）', item: '乡镇工作补贴', amount: 19000, month: '2026-09', basis: '县统一标准' },
+  { id: 'JB-01', dept: '东李镇人民政府', town: 'qinghe', person: '全体干部（38人）', item: '节日慰问金', amount: 30400, month: '2026-09', basis: '镇党委会议纪要' },
+  { id: 'JB-02', dept: '东李镇人民政府', town: 'qinghe', person: '全体干部（38人）', item: '乡镇工作补贴', amount: 19000, month: '2026-09', basis: '县统一标准' },
   { id: 'JB-03', dept: '县农业农村局', person: '项目组（12人）', item: '加班补助', amount: 14400, month: '2026-08', basis: '无' },
-  { id: 'JB-04', dept: '乡镇I人民政府', town: 'baita', person: '全体干部（41人）', item: '交通补贴', amount: 12300, month: '2026-09', basis: '县统一标准' },
-  { id: 'JB-05', dept: '乡镇F人民政府', town: 'donghe', person: '班子成员（7人）', item: '考核奖励', amount: 21000, month: '2026-07', basis: '镇自定' },
+  { id: 'JB-04', dept: '宋楼镇人民政府', town: 'baita', person: '全体干部（41人）', item: '交通补贴', amount: 12300, month: '2026-09', basis: '县统一标准' },
+  { id: 'JB-05', dept: '雷集镇人民政府', town: 'donghe', person: '班子成员（7人）', item: '考核奖励', amount: 21000, month: '2026-07', basis: '镇自定' },
   { id: 'JB-06', dept: '县住建局', person: '全体干部（26人）', item: '通讯补贴', amount: 5200, month: '2026-09', basis: '县统一标准' },
 ]
 export const receptions: Reception[] = [
-  { id: 'JD-01', dept: '乡镇F人民政府', town: 'donghe', date: '2026-09-03', guest: '县直部门调研', local: true, people: 8, amount: 1960, letter: false },
-  { id: 'JD-02', dept: '乡镇F人民政府', town: 'donghe', date: '2026-09-11', guest: '县直部门检查', local: true, people: 10, amount: 2480, letter: false },
-  { id: 'JD-03', dept: '乡镇F人民政府', town: 'donghe', date: '2026-09-19', guest: '县直部门座谈', local: true, people: 9, amount: 2310, letter: true },
-  { id: 'JD-04', dept: '乡镇F人民政府', town: 'donghe', date: '2026-09-26', guest: '县直部门督导', local: true, people: 11, amount: 2860, letter: false },
+  { id: 'JD-01', dept: '雷集镇人民政府', town: 'donghe', date: '2026-09-03', guest: '县直部门调研', local: true, people: 8, amount: 1960, letter: false },
+  { id: 'JD-02', dept: '雷集镇人民政府', town: 'donghe', date: '2026-09-11', guest: '县直部门检查', local: true, people: 10, amount: 2480, letter: false },
+  { id: 'JD-03', dept: '雷集镇人民政府', town: 'donghe', date: '2026-09-19', guest: '县直部门座谈', local: true, people: 9, amount: 2310, letter: true },
+  { id: 'JD-04', dept: '雷集镇人民政府', town: 'donghe', date: '2026-09-26', guest: '县直部门督导', local: true, people: 11, amount: 2860, letter: false },
   { id: 'JD-05', dept: '县农业农村局', date: '2026-10-15', guest: '市局检查组', local: false, people: 6, amount: 780, letter: true },
-  { id: 'JD-06', dept: '乡镇D人民政府', town: 'xilin', date: '2026-10-09', guest: '外县考察团', local: false, people: 15, amount: 3900, letter: true },
+  { id: 'JD-06', dept: '新盛店镇人民政府', town: 'xilin', date: '2026-10-09', guest: '外县考察团', local: false, people: 15, amount: 3900, letter: true },
 ]
 export const meals: MealInvoice[] = [
   { id: 'CY-01', dept: '县住建局', date: '2026-10-03', time: '20:40', vendor: '运河人家酒楼', amount: 3280, weekend: true },
   { id: 'CY-02', dept: '县住建局', date: '2026-10-17', time: '22:30', vendor: '运河人家酒楼', amount: 980, weekend: false },
   { id: 'CY-03', dept: '县住建局', date: '2026-10-17', time: '22:35', vendor: '运河人家酒楼', amount: 990, weekend: false },
   { id: 'CY-04', dept: '县住建局', date: '2026-10-17', time: '22:41', vendor: '运河人家酒楼', amount: 960, weekend: false },
-  { id: 'CY-05', dept: '乡镇I人民政府', town: 'baita', date: '2026-09-22', time: '12:10', vendor: '镇机关食堂', amount: 420, weekend: false },
-  { id: 'CY-06', dept: '乡镇J人民政府', town: 'xinqiao', date: '2026-09-28', time: '19:50', vendor: '桥头农家院', amount: 2600, weekend: true },
+  { id: 'CY-05', dept: '宋楼镇人民政府', town: 'baita', date: '2026-09-22', time: '12:10', vendor: '镇机关食堂', amount: 420, weekend: false },
+  { id: 'CY-06', dept: '双庙镇人民政府', town: 'xinqiao', date: '2026-09-28', time: '19:50', vendor: '桥头农家院', amount: 2600, weekend: true },
 ]
 export const carTrips: CarTrip[] = [
   { id: 'GC-01', dept: '县农业农村局', plate: '鲁N·G0215', date: '2026-10-04', weekend: true, route: '县城—外省景区', km: 486, purpose: '未登记' },
-  { id: 'GC-02', dept: '乡镇J人民政府', town: 'xinqiao', plate: '鲁N·G1306', date: '2026-10-12', weekend: false, route: '镇政府—各村', km: 62, purpose: '巡查秸秆禁烧' },
-  { id: 'GC-03', dept: '乡镇J人民政府', town: 'xinqiao', plate: '鲁N·G1306', date: '2026-10-18', weekend: true, route: '镇政府—市区商场', km: 138, purpose: '办事' },
-  { id: 'GC-04', dept: '乡镇F人民政府', town: 'donghe', plate: '鲁N·G2287', date: '2026-10-21', weekend: false, route: '镇政府—县城', km: 54, purpose: '送报材料' },
+  { id: 'GC-02', dept: '双庙镇人民政府', town: 'xinqiao', plate: '鲁N·G1306', date: '2026-10-12', weekend: false, route: '镇政府—各村', km: 62, purpose: '巡查秸秆禁烧' },
+  { id: 'GC-03', dept: '双庙镇人民政府', town: 'xinqiao', plate: '鲁N·G1306', date: '2026-10-18', weekend: true, route: '镇政府—市区商场', km: 138, purpose: '办事' },
+  { id: 'GC-04', dept: '雷集镇人民政府', town: 'donghe', plate: '鲁N·G2287', date: '2026-10-21', weekend: false, route: '镇政府—县城', km: 54, purpose: '送报材料' },
 ]

@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { computed, onActivated, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
-import { Map, FileBarChart, Download, Printer, History, ArrowUpRight } from 'lucide-vue-next'
-import { UiCard, UiTabs, UiTag, RiskBadge, UiButton, UiModal, UiEmpty, AiNotice, UiSelect } from '@/design/ui'
-import TownHeatMap from '@/charts/TownHeatMap.vue'
+import { useRoute, useRouter } from 'vue-router'
+import { Map, FileBarChart, Download, Printer, History, ArrowUpRight, MonitorPlay, Siren, ShieldAlert, Building2, Coins } from 'lucide-vue-next'
+import { UiCard, UiStat, UiTabs, UiTag, RiskBadge, UiButton, UiModal, UiEmpty, AiNotice, UiSelect } from '@/design/ui'
+import TownHeatMap, { type TownMetaInfo } from '@/charts/TownHeatMap.vue'
+import TownStrip from '@/charts/TownStrip.vue'
 import DonutChart from '@/charts/DonutChart.vue'
 import BarList from '@/charts/BarList.vue'
 import { useRiskStore, domainColors } from '@/stores/risk'
 import { useSupervisionStore } from '@/stores/supervision'
+import { useCluesStore } from '@/stores/clues'
 import { useSystemStore } from '@/stores/system'
 import { useQueryTab } from '@/app/useQueryTab'
 import { towns, townName } from '@/mock/geo'
@@ -16,26 +18,49 @@ import { buildReport, renderReportHtml } from '@/engines/report'
 import { downloadText, printHtml, reportDocument } from '@/app/download'
 import { toast } from '@/app/toast'
 
-const risk = useRiskStore(), sup = useSupervisionStore(), system = useSystemStore()
+const risk = useRiskStore(), sup = useSupervisionStore(), clues = useCluesStore(), system = useSystemStore()
 const dim = useQueryTab('dim', 'town')
 const domains = ref<string[]>([])
-const route = useRoute()
+const route = useRoute(), router = useRouter()
 const town = ref('qinghe')
-// 从工作台点击乡镇进入时定位到该乡镇（页面被缓存时同样生效）
+
 const syncTown = () => {
   const selected = towns.find(t => t.name === route.query.town || t.id === route.query.town)
   if (selected) { town.value = selected.id; dim.value = 'town' }
 }
 watch(() => route.query.town, () => { if (route.path === '/supervision/riskmap') syncTown() })
 onActivated(syncTown)
+
 const scoped = computed(() => risk.active.filter(i => !domains.value.length || domains.value.includes(i.domain)))
 const heat = computed(() => aggregateByTown(scoped.value))
+const townObj = computed(() => towns.find(t => t.id === town.value))
 const townItems = computed(() => scoped.value.filter(i => i.town === town.value).sort((a, b) => ({ high: 0, mid: 1, low: 2 }[a.level] - { high: 0, mid: 1, low: 2 }[b.level])))
 const ranking = computed(() => towns.map(t => ({ label: t.name, value: heat.value[t.id]?.count || 0, color: heat.value[t.id]?.level === 'high' ? 'var(--risk-high)' : heat.value[t.id]?.level === 'mid' ? '#E07B2A' : '#E5B53A' })).filter(x => x.value).sort((a, b) => b.value - a.value))
 const domainLevels = computed(() => Object.keys(domainColors).map(d => ({ d, items: scoped.value.filter(i => i.domain === d) })).filter(x => x.items.length))
 const depts = computed(() => { const m: Record<string, typeof scoped.value> = {}; scoped.value.forEach(i => { (m[i.dept] = m[i.dept] || []).push(i) }); return Object.entries(m).map(([dept, items]) => ({ dept, items, high: items.filter(i => i.level === 'high').length })).sort((a, b) => b.high - a.high || b.items.length - a.items.length) })
+
+const highTownCount = computed(() => Object.values(heat.value).filter(x => x.level === 'high').length)
+const highItemCount = computed(() => scoped.value.filter(i => i.level === 'high').length)
+const totalAmount = computed(() => scoped.value.reduce((s, i) => s + (i.amount || 0), 0))
+const townMeta = computed<Record<string, TownMetaInfo>>(() => {
+  const out: Record<string, TownMetaInfo> = {}
+  for (const t of towns) {
+    const list = scoped.value.filter(i => i.town === t.id)
+    const countMap: Record<string, number> = {}
+    list.forEach(x => { countMap[x.domain] = (countMap[x.domain] || 0) + 1 })
+    const topDomain = Object.entries(countMap).sort((a, b) => b[1] - a[1])[0]?.[0]
+    const overdue = clues.list.filter(c => c.town === t.id && !c.state.done && !c.state.invalid && c.dl.state === '已超期').length
+    out[t.id] = { topDomain, overdue, pending: list.filter(x => x.status === 'open').length }
+  }
+  return out
+})
+
 function toggle(d: string) { domains.value = domains.value.includes(d) ? domains.value.filter(x => x !== d) : [...domains.value, d] }
-function pickTown(id: string) { town.value = id; system.log('supervision', '查看', townName(id), '查看乡镇风险详情') }
+function pickTown(id: string) {
+  if (!id) return
+  town.value = id
+  system.log('supervision', '查看', townName(id), '查看乡镇风险详情')
+}
 
 const reportOpen = ref(false), scope = ref<'领域' | '乡镇'>('领域'), focus = ref(''), month = ref('2026-10')
 const report = computed(() => buildReport(risk.active.map(i => ({ domain: i.domain, townName: i.town ? townName(i.town) : '县直部门', level: i.level, title: i.title, status: i.status, amount: i.amount })), { month: month.value, scope: scope.value, focus: focus.value || undefined }))
@@ -44,28 +69,51 @@ function openReport() { reportOpen.value = true; system.log('supervision', '生�
 function exportHtml() { downloadText(`${report.value.title}.html`, reportDocument(report.value.title, renderReportHtml(report.value)), 'text/html;charset=utf-8'); sup.addReport(report.value.title, scope.value); system.log('supervision', '导出', report.value.title, 'HTML 导出'); toast('月报已导出') }
 function print() { printHtml(report.value.title, renderReportHtml(report.value)); sup.addReport(report.value.title, scope.value); system.log('supervision', '导出', report.value.title, '打印 / 另存为电子文档') }
 </script>
+
 <template>
   <div class="page">
+    <!-- 顶部四项态势指标（带语义顶色条） -->
+    <div class="stats">
+      <UiStat label="全县有效疑点线索" :value="scoped.length" unit="条" :icon="Siren" tone="red" :hint="domains.length ? `已按 ${domains.length} 个领域筛选` : '汇总全领域未排除疑点'" />
+      <UiStat label="红色高危预警" :value="highItemCount" unit="条" :icon="ShieldAlert" tone="orange" :hint="`橙色预警 ${scoped.filter(i => i.level === 'mid').length} 条`" />
+      <UiStat label="重点预警镇街/区" :value="highTownCount" unit="个" :icon="Building2" tone="blue" :hint="`橙色 ${Object.values(heat).filter(x => x.level === 'mid').length} 个 · 10镇2乡2街1经开区`" />
+      <UiStat label="疑点涉及金额" :value="(totalAmount / 10000).toFixed(1)" unit="万元" :icon="Coins" tone="gold" hint="仅为待核查台账口径" />
+    </div>
+
     <div class="row toolbar">
-      <UiTabs v-model="dim" :items="[{ value: 'town', label: '按乡镇' }, { value: 'domain', label: '按领域' }, { value: 'dept', label: '按部门' }]" />
+      <UiTabs v-model="dim" :items="[{ value: 'town', label: '按镇街/经开区' }, { value: 'domain', label: '按监督领域' }, { value: 'dept', label: '按部门单位' }]" />
       <div class="domains"><button v-for="(c, d) in domainColors" :key="d" :class="{ on: domains.includes(String(d)) }" @click="toggle(String(d))"><i :style="{ background: c }" />{{ d }}</button></div>
       <span class="spacer" />
+      <UiButton variant="secondary" :icon="MonitorPlay" @click="router.push('/cockpit')">全屏驾驶舱</UiButton>
       <UiButton variant="primary" :icon="FileBarChart" @click="openReport">生成监督分析月报</UiButton>
     </div>
 
-    <div v-if="dim === 'town'" class="map-grid">
-      <UiCard :icon="Map" title="县域风险一张图" subtitle="红橙黄分级预警，点击乡镇查看疑点">
-        <TownHeatMap :data="heat" :selected="town" @select="pickTown" />
-      </UiCard>
-      <div class="side">
-        <UiCard :title="townName(town)" :subtitle="`${townItems.length} 条疑点线索`">
-          <template #extra><RiskBadge v-if="heat[town]?.level" :level="heat[town]!.level!" /></template>
-          <UiEmpty v-if="!townItems.length" title="该乡镇暂无疑点" />
-          <ul class="items"><li v-for="i in townItems.slice(0, 8)" :key="i.id"><RouterLink :to="i.to"><i :style="{ background: domainColors[i.domain] }" /><div><strong>{{ i.title }}</strong><small>{{ i.domain }}{{ i.status === 'confirmed' ? ' · 已转核查' : '' }}</small></div><ArrowUpRight :size="14" /></RouterLink></li></ul>
+    <template v-if="dim === 'town'">
+      <div class="map-grid">
+        <UiCard :icon="Map" title="夏津县域风险立体一张图" subtitle="覆盖 10 镇 2 乡 2 个街道与 1 个省级经济开发区，点击任意单元地图直接飞转定位">
+          <div class="map-stack">
+            <TownHeatMap :data="heat" :selected="town" :town-meta="townMeta" :min-height="420" @select="pickTown" />
+            <TownStrip :data="heat" :selected="town" :show-all="false" compact @select="pickTown" />
+          </div>
         </UiCard>
-        <UiCard title="乡镇风险排行"><BarList :items="ranking.slice(0, 6)" unit="条" @select="l => pickTown(towns.find(t => t.name === l)!.id)" /></UiCard>
+        <div class="side">
+          <UiCard :title="townName(town)" :subtitle="`${townItems.length} 条疑点线索 · 样例片区：${townObj?.villages.join('、') || ''}`">
+            <template #extra><RiskBadge v-if="heat[town]?.level" :level="heat[town]!.level!" /></template>
+            <UiEmpty v-if="!townItems.length" title="该属地暂无疑点" />
+            <ul v-else class="items">
+              <li v-for="i in townItems.slice(0, 8)" :key="i.id">
+                <RouterLink :to="i.to">
+                  <i :style="{ background: domainColors[i.domain] }" />
+                  <div><strong>{{ i.title }}</strong><small>{{ i.domain }}{{ i.status === 'confirmed' ? ' · 已转核查' : ' · 待研判' }}</small></div>
+                  <ArrowUpRight :size="14" />
+                </RouterLink>
+              </li>
+            </ul>
+          </UiCard>
+          <UiCard title="镇街（经开区）风险排行" subtitle="点击任意名称地图立即飞转定位"><BarList :items="ranking.slice(0, 6)" unit="条" @select="l => pickTown(towns.find(t => t.name === l)!.id)" /></UiCard>
+        </div>
       </div>
-    </div>
+    </template>
 
     <div v-else-if="dim === 'domain'" class="dom-grid">
       <UiCard title="风险领域分布"><DonutChart :items="risk.byDomain.filter(d => !domains.length || domains.includes(d.label))" center-label="疑点总数" @select="toggle" /></UiCard>
@@ -84,7 +132,7 @@ function print() { printHtml(report.value.title, renderReportHtml(report.value))
     <UiCard :icon="History" title="月报记录" flush>
       <div class="tbl-wrap"><table class="tbl"><thead><tr><th>编号</th><th>标题</th><th>维度</th><th>生成时间</th></tr></thead><tbody><tr v-for="r in sup.reports" :key="r.id"><td class="num">{{ r.id }}</td><td>{{ r.title }}</td><td>{{ r.scope }}</td><td class="num">{{ r.time }}</td></tr></tbody></table></div>
     </UiCard>
-    <AiNotice text="热力图与月报使用样例数据，乡镇名称与分区均为演示示意。" />
+    <AiNotice text="夏津县界及 10 镇 2 乡 2 个街道、1 个省级经济开发区依据夏津县人民政府官网公开行政区划展示；监督疑点、人员与金额均为本地演示样例。" />
 
     <UiModal v-model="reportOpen" title="监督分析月报（初稿预览）" :width="860">
       <div class="report-opts">
@@ -97,20 +145,24 @@ function print() { printHtml(report.value.title, renderReportHtml(report.value))
     </UiModal>
   </div>
 </template>
+
 <style scoped>
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
 .toolbar{flex-wrap:wrap}
 .domains{display:flex;flex-wrap:wrap;gap:6px}
-.domains button{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:16px;background:var(--surface);border:1px solid var(--line);font-size:13px}
+.domains button{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:16px;background:var(--surface);border:1px solid var(--line);font-size:13px;transition:border-color var(--dur)}
+.domains button:hover{border-color:var(--red-line)}
 .domains button i{width:8px;height:8px;border-radius:50%}
-.domains button.on{border-color:var(--text);box-shadow:inset 0 0 0 1px var(--text);font-weight:600}
-.map-grid{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(320px,1fr);gap:16px;align-items:start}
+.domains button.on{border-color:var(--red);background:var(--red-25);color:var(--red);font-weight:600}
+.map-grid{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(320px,1fr);gap:16px;align-items:start}
+.map-stack{display:flex;flex-direction:column;gap:12px}
 .side{display:flex;flex-direction:column;gap:16px}
 .items{display:flex;flex-direction:column;gap:2px}
-.items a{display:flex;align-items:center;gap:10px;padding:8px;border-radius:8px}
+.items a{display:flex;align-items:center;gap:10px;padding:8px;border-radius:8px;transition:background var(--dur)}
 .items a:hover{background:var(--red-25)}
 .items i{width:8px;height:8px;border-radius:50%;flex:none}
 .items div{flex:1;min-width:0}
-.items strong{display:block;font-size:14px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.items strong{display:block;font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .items small{font-size:12px;color:var(--text-3)}
 .dom-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:16px;align-items:start}
 .dl{display:inline-flex;align-items:center;gap:6px}
@@ -127,5 +179,5 @@ function print() { printHtml(report.value.title, renderReportHtml(report.value))
 .report :deep(h3){font-family:'KaiTi','STKaiti',serif;font-size:16px;margin:10px 0 2px}
 .report :deep(table){margin:6px 0}
 .report :deep(th){background:var(--cream)}
-@media(max-width:1200px){.map-grid,.dom-grid{grid-template-columns:1fr}}
+@media(max-width:1280px){.stats{grid-template-columns:repeat(2,1fr)}.map-grid,.dom-grid{grid-template-columns:1fr}}
 </style>

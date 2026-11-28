@@ -14,8 +14,8 @@ import {
 
 const mockPool: CrossSourcePool = {
   clues: [
-    { id: 'XF-2026-0102', content: '反映乡镇G和盛村村委会主任张某军出租集体场地 SZ-HT-2026-018', town: 'qinghe', village: '和盛村', accused: '张某军', issue: '农村三资', codes: ['SZ-HT-2026-018'], receivedAt: '2026-10-12', level: 'high' },
-    { id: 'XF-2026-0104', content: '乡镇K清源村会计李某华虚报农业设施补助', town: 'qingyuan', village: '清源村', accused: '李某华', issue: '惠民资金', codes: [], receivedAt: '2026-10-08', level: 'high' },
+    { id: 'XF-2026-0102', content: '反映东李镇和盛村村委会主任张某军出租集体场地 SZ-HT-2026-018', town: 'qinghe', village: '和盛村', accused: '张某军', issue: '农村三资', codes: ['SZ-HT-2026-018'], receivedAt: '2026-10-12', level: 'high' },
+    { id: 'XF-2026-0104', content: '郑保屯镇清源村会计李某华虚报农业设施补助', town: 'qingyuan', village: '清源村', accused: '李某华', issue: '惠民资金', codes: [], receivedAt: '2026-10-08', level: 'high' },
   ],
   findings: [
     { id: 'F-SZ-01', feature: 'assets', rule: '低价出租与欠收', title: '和盛村集体场地租金差额 24,000 元', subject: 'SZ-HT-2026-018', town: 'qinghe', level: 'high', evidenceText: '禾川农机服务社 36000' },
@@ -24,8 +24,8 @@ const mockPool: CrossSourcePool = {
     { id: 'XC-01', title: '和盛村资产出租会议记录', target: '和盛村', excerpt: '先签合同后补会议记录' },
   ],
   cadres: [
-    { id: 'GB-001', name: '张某军', title: '村委会主任', unit: '乡镇G和盛村', town: 'qinghe', openCount: 3, cleanNote: '' },
-    { id: 'GB-006', name: '陈某明', title: '副镇长', unit: '乡镇D人民政府', town: 'xilin', openCount: 0, cleanNote: '个人事项与审计未发现异常' },
+    { id: 'GB-001', name: '张某军', title: '村委会主任', unit: '东李镇和盛村', town: 'qinghe', openCount: 3, cleanNote: '' },
+    { id: 'GB-006', name: '陈某明', title: '副镇长', unit: '新盛店镇人民政府', town: 'xilin', openCount: 0, cleanNote: '个人事项与审计未发现异常' },
   ],
   bankHits: [],
 }

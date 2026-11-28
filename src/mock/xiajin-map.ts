@@ -1,15 +1,152 @@
 /**
- * 夏津县地图底图（汇报版风险一张图使用）。
- * 县界：阿里云 DataV.GeoAtlas 行政区划边界 adcode 371427（基于公开行政区划数据），已按等距圆柱投影换算为 480×350 画布坐标并抽稀。
- * 乡镇使用人工布置的演示点位，在县界内划分示意范围。
+ * 夏津县地图底图与真实乡镇街道行政区划坐标（汇报版风险一张图与监督态势驾驶舱使用）。
+ * - 县界与 10 镇 2 乡 2 个街道边界：依据全国四级行政区划公开矢量库（夏津县 371427，WGS-84 经标准算法转换为 GCJ-02）
+ *   固化在 xiajin-boundaries.ts 中，供高德 JS API 2.0 免费基础底图叠加与本地离线沙盘共用，零收费接口调用；
+ * - 省级经济开发区（夏津经济开发区）叠加在银城街道东北部产城核心片区，不破坏 14 个法定镇街真实区划边界。
  */
+import {
+  REAL_GEO_BOUNDS,
+  realCountyOutlineLngLat,
+  realInternalBordersLngLat,
+  realTownPolygonsLngLat,
+  realTownCentersLngLat,
+} from './xiajin-boundaries'
+
 export type MapPoint = [number, number]
-export const MAP_W = 480, MAP_H = 350
-export const countyOutline: MapPoint[] = [[282.2,316.4],[285.8,316.8],[286.3,314.7],[287.9,314.5],[295.9,319.9],[296.0,321.8],[308.6,322.0],[308.7,313.8],[317.4,310.9],[320.4,307.2],[322.9,306.7],[326.6,309.1],[328.0,307.9],[329.9,310.2],[328.6,312.2],[331.3,314.5],[344.9,301.5],[350.7,292.9],[366.1,286.3],[370.9,281.7],[374.0,269.6],[373.3,253.4],[383.3,238.7],[384.7,241.6],[385.3,240.0],[387.2,240.7],[389.3,236.6],[392.3,238.3],[396.0,233.9],[397.1,234.4],[396.7,236.3],[406.5,236.8],[408.3,230.9],[407.0,230.2],[405.4,232.0],[405.7,229.3],[409.6,223.9],[410.9,224.2],[413.0,219.2],[406.9,216.1],[404.8,211.2],[405.5,209.2],[413.7,204.3],[419.3,203.3],[423.4,196.8],[425.9,195.9],[427.2,186.5],[421.5,186.5],[421.1,184.2],[419.6,183.9],[418.9,186.2],[415.7,186.2],[418.3,179.4],[417.5,176.4],[419.5,167.5],[426.5,161.5],[431.2,152.8],[430.5,151.7],[432.1,151.3],[441.1,136.5],[445.0,132.5],[446.1,133.5],[448.2,131.4],[447.8,130.2],[448.9,131.0],[452.1,128.8],[452.0,127.5],[458.9,123.5],[455.6,122.7],[456.7,119.7],[455.3,118.5],[455.0,112.2],[447.6,103.9],[436.4,97.2],[412.8,74.3],[412.4,68.8],[408.9,67.1],[408.9,60.7],[403.7,60.0],[402.2,56.5],[400.3,55.5],[397.4,47.7],[397.4,43.1],[392.6,42.2],[391.5,40.2],[387.6,42.8],[384.3,43.1],[382.1,38.2],[381.1,42.4],[375.8,42.4],[376.6,38.9],[374.2,37.8],[373.8,34.7],[374.7,30.2],[368.2,28.4],[367.4,25.8],[345.1,20.0],[334.8,20.7],[322.6,22.6],[299.8,31.5],[293.4,30.6],[292.6,33.8],[291.1,32.7],[289.7,35.0],[288.1,35.0],[288.0,33.6],[280.0,32.7],[273.2,46.7],[268.7,47.8],[265.1,65.7],[260.8,65.5],[259.3,69.4],[255.9,71.7],[255.0,78.7],[252.1,83.8],[251.0,83.7],[251.0,86.7],[245.0,90.5],[235.4,91.7],[224.4,89.7],[218.5,84.6],[213.1,75.8],[209.2,65.9],[204.0,68.1],[187.3,80.9],[183.1,87.6],[181.4,102.0],[177.1,116.8],[175.9,134.5],[172.2,142.1],[165.3,145.3],[158.9,145.0],[153.3,142.3],[133.8,128.3],[120.6,127.7],[109.8,121.4],[101.4,121.1],[101.1,123.3],[103.5,126.9],[102.3,132.2],[80.9,149.4],[74.4,164.7],[65.0,165.9],[66.1,175.1],[65.3,177.0],[61.6,177.8],[63.3,181.8],[62.4,185.0],[52.1,191.4],[46.6,190.8],[40.5,199.4],[34.3,205.2],[34.8,211.7],[42.5,215.4],[44.5,218.6],[40.6,219.5],[40.9,228.8],[43.7,229.4],[47.1,223.8],[51.5,230.8],[43.4,249.3],[39.5,255.1],[33.7,258.7],[31.0,264.8],[27.0,261.4],[22.2,262.4],[21.2,266.8],[24.8,272.5],[21.3,276.6],[23.7,280.6],[23.3,282.8],[26.8,281.9],[31.0,283.0],[31.4,289.9],[37.3,291.4],[36.9,299.1],[41.9,299.4],[41.5,292.2],[43.1,290.6],[46.6,290.9],[46.8,289.1],[65.3,290.1],[65.7,294.7],[70.2,295.3],[74.1,290.0],[81.4,292.8],[82.4,284.6],[87.3,284.5],[88.4,289.3],[94.4,291.3],[96.1,290.9],[95.9,287.6],[100.4,287.1],[103.8,291.4],[104.3,295.6],[101.6,294.1],[98.0,294.7],[98.5,297.9],[100.1,299.4],[108.8,300.7],[108.7,301.9],[111.1,301.8],[111.1,303.2],[116.5,299.4],[119.1,287.0],[121.8,284.7],[124.1,285.7],[124.1,291.6],[125.5,293.9],[127.1,293.8],[127.1,297.0],[135.3,298.4],[150.0,308.6],[157.3,312.0],[167.3,314.2],[173.7,314.9],[169.7,313.2],[169.9,311.2],[178.3,311.9],[178.5,313.6],[180.3,313.7],[180.6,316.7],[198.4,318.1],[206.9,317.2],[230.2,321.2],[245.8,317.2],[245.5,309.2],[247.8,309.6],[248.8,308.1],[248.9,313.7],[250.3,313.6],[250.8,318.3],[254.5,317.5],[255.9,313.7],[268.3,310.4],[271.6,314.9]]
-/** 演示分区中心，键对应 geo.ts 的稳定记录编号。 */
-export const townLayout: Record<string, MapPoint> = {
-  chengxi: [306, 62], beichen: [372, 102], chengdong: [238, 116], xilin: [128, 145],
-  sangyuan: [302, 148], donghe: [202, 171], qinghe: [90, 196], maixiang: [384, 184],
-  baita: [158, 220], xinqiao: [275, 215], qingyuan: [65, 259], baimahu: [210, 267],
-  liuwan: [335, 262], tianzhuang: [276, 298],
+export const MAP_W = 480
+export const MAP_H = 350
+
+/** 夏津县（adcode 371427）精确 GCJ-02 边界与 480×350 离线画布仿射参数 */
+export const SVG_BOUNDS = { minX: 22, maxX: 458, minY: 20, maxY: 326 } as const
+export const GEO_BOUNDS = REAL_GEO_BOUNDS
+
+/** 夏津县几何中心、县城核心坐标及省级经济开发区坐标（GCJ-02） */
+export const XIAJIN_CENTER: MapPoint = [116.015, 37.012]
+export const XIAJIN_HQ_LNGLAT: MapPoint = [116.003816, 36.950501]
+export const XIAJIN_EDZ_LNGLAT: MapPoint = [116.05581, 36.97725]
+
+/** 将 480×350 画布坐标还原为夏津县真实 GCJ-02 [lng, lat] 坐标 */
+export function svgToLngLat(pt: MapPoint): MapPoint {
+  const lng = GEO_BOUNDS.minLng + ((pt[0] - SVG_BOUNDS.minX) / (SVG_BOUNDS.maxX - SVG_BOUNDS.minX)) * (GEO_BOUNDS.maxLng - GEO_BOUNDS.minLng)
+  const lat = GEO_BOUNDS.maxLat - ((pt[1] - SVG_BOUNDS.minY) / (SVG_BOUNDS.maxY - SVG_BOUNDS.minY)) * (GEO_BOUNDS.maxLat - GEO_BOUNDS.minLat)
+  return [Number(lng.toFixed(5)), Number(lat.toFixed(5))]
 }
+
+/** 将夏津县真实 GCJ-02 [lng, lat] 投影到 480×350 离线画布坐标 */
+export function lngLatToSvg(pt: MapPoint): MapPoint {
+  const x = SVG_BOUNDS.minX + ((pt[0] - GEO_BOUNDS.minLng) / (GEO_BOUNDS.maxLng - GEO_BOUNDS.minLng)) * (SVG_BOUNDS.maxX - SVG_BOUNDS.minX)
+  const y = SVG_BOUNDS.minY + ((GEO_BOUNDS.maxLat - pt[1]) / (GEO_BOUNDS.maxLat - GEO_BOUNDS.minLat)) * (SVG_BOUNDS.maxY - SVG_BOUNDS.minY)
+  return [Number(x.toFixed(1)), Number(y.toFixed(1))]
+}
+
+/** 真实 GCJ-02 县界、14 镇街闭合多边形及唯一共享内部虚线边界 */
+export const countyOutlineLngLat: MapPoint[] = realCountyOutlineLngLat
+export const internalBordersLngLat: MapPoint[][] = realInternalBordersLngLat
+export const townPolygonsLngLat: Record<string, MapPoint[]> = realTownPolygonsLngLat
+
+/** 480×350 离线沙盘同步使用同一套真实行政区划投影边界 */
+export const countyOutline: MapPoint[] = realCountyOutlineLngLat.map(lngLatToSvg)
+export const internalBordersSvg: MapPoint[][] = realInternalBordersLngLat.map(arc => arc.map(lngLatToSvg))
+export const townPolygonsSvg: Record<string, MapPoint[]> = Object.fromEntries(
+  Object.entries(realTownPolygonsLngLat).map(([k, poly]) => [k, poly.map(lngLatToSvg)]),
+)
+
+/** 夏津县 10 镇 2 乡 2 个街道 + 1 个省级经济开发区真实多边形几何质心（GCJ-02） */
+export const townLayoutLngLat: Record<string, MapPoint> = {
+  ...realTownCentersLngLat,
+  chengxi: [116.031, 36.956], // 银城街道城区核心（避免与东北侧省级经开区重合）
+}
+
+/** 15 个属地单元在 480×350 离线画布上的投影中心点 */
+export const townLayout: Record<string, MapPoint> = Object.fromEntries(
+  Object.entries(townLayoutLngLat).map(([k, p]) => [k, lngLatToSvg(p)]),
+)
+
+/** 县城与经开区微防重叠标牌落点（其余 13 镇街直接使用真实多边形几何中心） */
+export const townLabelOffsetLngLat: Partial<Record<string, MapPoint>> = {
+  chengxi: [116.033, 36.954],   // 银城城区偏东微调，与县纪委小印点保持自然呼吸感
+  kaifaqu: [116.060, 36.980],   // 经开区落于省级园区片区核心
+}
+
+/** 县纪委监委监督中心画布坐标（银城街道县城核心） */
+export const hqPoint: MapPoint = lngLatToSvg(XIAJIN_HQ_LNGLAT)
+
+/** 示意水系廊道（离线政务沙盘使用：卫运河与马颊河脉络） */
+export const waterways: { id: string; name: string; d: string }[] = [
+  { id: 'canal-w', name: '卫运河示意带', d: 'M188,82 C164,120 124,148 88,176 C62,202 44,236 34,274' },
+  { id: 'river-c', name: '古运河中轴水系', d: 'M324,26 C306,82 274,148 242,216 C224,254 220,286 226,316' },
+  { id: 'river-e', name: '马颊河东侧水系', d: 'M430,118 C404,154 374,192 350,236 C332,268 318,294 308,316' },
+]
+
+/** 示意县域干道骨架（离线政务沙盘使用：连通县城与各乡镇） */
+export const trunkRoads: { id: string; d: string }[] = [
+  { id: 'road-ns', d: 'M256,42 Q242,148 232,246 Q226,282 232,316' },
+  { id: 'road-ew', d: 'M66,242 Q148,244 232,246 Q328,224 410,164' },
+  { id: 'road-ne', d: 'M98,154 Q168,198 232,246 Q304,174 398,128' },
+]
+
+/** 示意聚落与城区白模体块（离线三维沙盘使用） */
+export interface BuildingBlock { x: number; y: number; w: number; h: number; elev: number; core?: boolean }
+
+export const sandtableBlocks: BuildingBlock[] = [
+  { x: 222, y: 236, w: 10, h: 6, elev: 11, core: true },
+  { x: 235, y: 238, w: 12, h: 7, elev: 14, core: true },
+  { x: 226, y: 248, w: 11, h: 7, elev: 13, core: true },
+  { x: 240, y: 250, w: 9, h: 6, elev: 10, core: true },
+  { x: 218, y: 200, w: 9, h: 5, elev: 9, core: true },
+  { x: 228, y: 208, w: 8, h: 5, elev: 8, core: true },
+  { x: 258, y: 220, w: 10, h: 6, elev: 10, core: true },
+  { x: 247, y: 106, w: 8, h: 5, elev: 7 }, { x: 258, y: 114, w: 6, h: 4, elev: 5 },
+  { x: 335, y: 95, w: 8, h: 5, elev: 7 }, { x: 346, y: 103, w: 7, h: 4, elev: 6 },
+  { x: 393, y: 125, w: 8, h: 5, elev: 7 }, { x: 404, y: 133, w: 6, h: 4, elev: 5 },
+  { x: 352, y: 211, w: 8, h: 5, elev: 7 }, { x: 363, y: 220, w: 7, h: 5, elev: 6 },
+  { x: 313, y: 277, w: 8, h: 5, elev: 7 }, { x: 324, y: 285, w: 6, h: 4, elev: 5 },
+  { x: 172, y: 290, w: 8, h: 5, elev: 6 }, { x: 183, y: 298, w: 6, h: 4, elev: 5 },
+  { x: 132, y: 215, w: 8, h: 5, elev: 7 }, { x: 143, y: 223, w: 7, h: 5, elev: 6 },
+  { x: 67, y: 199, w: 7, h: 5, elev: 6 }, { x: 78, y: 207, w: 6, h: 4, elev: 5 },
+  { x: 73, y: 243, w: 7, h: 5, elev: 6 }, { x: 84, y: 251, w: 6, h: 4, elev: 5 },
+  { x: 91, y: 144, w: 7, h: 5, elev: 6 }, { x: 102, y: 152, w: 6, h: 4, elev: 5 },
+  { x: 193, y: 158, w: 7, h: 5, elev: 6 }, { x: 204, y: 166, w: 6, h: 4, elev: 5 },
+]
+
+export interface CameraPreset {
+  key: string
+  label: string
+  rotateX: number
+  rotateZ: number
+  scale: number
+  tx: number
+  ty: number
+}
+
+export const cameraPresets: CameraPreset[] = [
+  { key: 'overview', label: '全景', rotateX: 30, rotateZ: -5, scale: 1.02, tx: 0, ty: -4 },
+  { key: 'core', label: '县城', rotateX: 38, rotateZ: -10, scale: 1.24, tx: 6, ty: -24 },
+  { key: 'south', label: '东北', rotateX: 34, rotateZ: 8, scale: 1.18, tx: -26, ty: 16 },
+  { key: 'top', label: '俯瞰', rotateX: 0, rotateZ: 0, scale: 1.0, tx: 0, ty: 0 },
+]
+
+export interface AmapCameraPreset {
+  key: string
+  label: string
+  center: MapPoint
+  zoom: number
+  pitch: number
+  rotation: number
+}
+
+/** 高德真实地图镜头预设（“县城3D”直接俯冲银城街道查看免费 3D 楼宇白模） */
+export const amapCameraPresets: AmapCameraPreset[] = [
+  { key: 'overview', label: '全景', center: XIAJIN_CENTER, zoom: 10.95, pitch: 42, rotation: -6 },
+  { key: 'core', label: '县城3D', center: [116.004, 36.9535], zoom: 15.2, pitch: 58, rotation: -18 },
+  { key: 'northeast', label: '东北片区', center: [116.125, 37.048], zoom: 11.4, pitch: 44, rotation: 8 },
+  { key: 'top', label: '正射俯瞰', center: XIAJIN_CENTER, zoom: 10.75, pitch: 0, rotation: 0 },
+]
+
+export type LightMood = 'dawn' | 'day' | 'dusk' | 'night'
+export const lightMoods: { key: LightMood; label: string }[] = [
+  { key: 'dawn', label: '晨' },
+  { key: 'day', label: '昼' },
+  { key: 'dusk', label: '暮' },
+  { key: 'night', label: '夜' },
+]
