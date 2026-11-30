@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onActivated, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Map, FileBarChart, Download, Printer, History, ArrowUpRight, MonitorPlay, Siren, ShieldAlert, Building2, Coins } from 'lucide-vue-next'
+import { Map, FileBarChart, Download, Printer, History, ArrowUpRight, MonitorPlay, Siren, ShieldAlert, Building2, Coins, Crosshair } from 'lucide-vue-next'
 import { UiCard, UiStat, UiTabs, UiTag, RiskBadge, UiButton, UiModal, UiEmpty, AiNotice, UiSelect } from '@/design/ui'
 import TownHeatMap, { type TownMetaInfo } from '@/charts/TownHeatMap.vue'
 import TownStrip from '@/charts/TownStrip.vue'
@@ -22,13 +22,20 @@ const risk = useRiskStore(), sup = useSupervisionStore(), clues = useCluesStore(
 const dim = useQueryTab('dim', 'town')
 const domains = ref<string[]>([])
 const route = useRoute(), router = useRouter()
-const town = ref('qinghe')
+const town = ref('dongli')
+const focusedRiskId = ref('')
 
 const syncTown = () => {
   const selected = towns.find(t => t.name === route.query.town || t.id === route.query.town)
   if (selected) { town.value = selected.id; dim.value = 'town' }
+  if (typeof route.query.focus === 'string' && route.query.focus) {
+    focusedRiskId.value = route.query.focus
+    const hit = risk.active.find(i => i.id === route.query.focus)
+    if (hit?.town) town.value = hit.town
+    dim.value = 'town'
+  }
 }
-watch(() => route.query.town, () => { if (route.path === '/supervision/riskmap') syncTown() })
+watch(() => [route.query.town, route.query.focus], () => { if (route.path === '/supervision/riskmap') syncTown() }, { immediate: true })
 onActivated(syncTown)
 
 const scoped = computed(() => risk.active.filter(i => !domains.value.length || domains.value.includes(i.domain)))
@@ -57,7 +64,8 @@ const townMeta = computed<Record<string, TownMetaInfo>>(() => {
 
 function toggle(d: string) { domains.value = domains.value.includes(d) ? domains.value.filter(x => x !== d) : [...domains.value, d] }
 function pickTown(id: string) {
-  if (!id) return
+  if (!id) { focusedRiskId.value = ''; return }
+  if (town.value !== id) focusedRiskId.value = ''
   town.value = id
   system.log('supervision', '查看', townName(id), '查看乡镇风险详情')
 }
@@ -90,23 +98,36 @@ function print() { printHtml(report.value.title, renderReportHtml(report.value))
 
     <template v-if="dim === 'town'">
       <div class="map-grid">
-        <UiCard :icon="Map" title="夏津县域风险立体一张图" subtitle="覆盖 10 镇 2 乡 2 个街道与 1 个省级经济开发区，点击任意单元地图直接飞转定位">
+        <UiCard :icon="Map" title="夏津县域风险立体一张图" subtitle="覆盖 10 镇 2 乡 2 个街道与 1 个省级经济开发区，点击镇街或村社可疑标位直达 1:1 实景穿透">
           <div class="map-stack">
-            <TownHeatMap :data="heat" :selected="town" :town-meta="townMeta" :min-height="420" @select="pickTown" />
+            <TownHeatMap
+              :data="heat"
+              :items="scoped"
+              :selected="town"
+              :focused-risk-id="focusedRiskId"
+              :town-meta="townMeta"
+              :min-height="460"
+              @select="pickTown"
+              @focus-risk="id => focusedRiskId = id"
+            />
             <TownStrip :data="heat" :selected="town" :show-all="false" compact @select="pickTown" />
           </div>
         </UiCard>
         <div class="side">
-          <UiCard :title="townName(town)" :subtitle="`${townItems.length} 条疑点线索 · 样例片区：${townObj?.villages.join('、') || ''}`">
+          <UiCard :title="townName(town)" :subtitle="`全部 ${townItems.length} 条疑点线索（点击条目地图直飞定位） · ${townObj?.villages.join('、') || ''}`">
             <template #extra><RiskBadge v-if="heat[town]?.level" :level="heat[town]!.level!" /></template>
             <UiEmpty v-if="!townItems.length" title="该属地暂无疑点" />
-            <ul v-else class="items">
-              <li v-for="i in townItems.slice(0, 8)" :key="i.id">
-                <RouterLink :to="i.to">
+            <ul v-else class="items scroll-thin">
+              <li v-for="i in townItems" :key="i.id" :class="{ on: focusedRiskId === i.id }">
+                <button type="button" class="it-main" @click="focusedRiskId = i.id">
                   <i :style="{ background: domainColors[i.domain] }" />
-                  <div><strong>{{ i.title }}</strong><small>{{ i.domain }}{{ i.status === 'confirmed' ? ' · 已转核查' : ' · 待研判' }}</small></div>
-                  <ArrowUpRight :size="14" />
-                </RouterLink>
+                  <div>
+                    <strong>{{ i.title }}</strong>
+                    <small>{{ i.village || townName(town) }} · {{ i.domain }} · {{ i.processStage || (i.status === 'confirmed' ? '核查中' : '待研判') }}</small>
+                  </div>
+                  <Crosshair :size="13" class="it-pin" />
+                </button>
+                <RouterLink :to="i.to" class="it-go" title="进入原卷明细"><ArrowUpRight :size="14" /></RouterLink>
               </li>
             </ul>
           </UiCard>
@@ -148,22 +169,26 @@ function print() { printHtml(report.value.title, renderReportHtml(report.value))
 
 <style scoped>
 .stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
-.toolbar{flex-wrap:wrap}
-.domains{display:flex;flex-wrap:wrap;gap:6px}
-.domains button{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:16px;background:var(--surface);border:1px solid var(--line);font-size:13px;transition:border-color var(--dur)}
+.toolbar{flex-wrap:wrap;gap:6px 8px;align-items:center}
+.domains{display:flex;flex-wrap:wrap;gap:4px}
+.domains button{display:inline-flex;align-items:center;gap:5px;height:28px;padding:0 9px;border-radius:14px;background:var(--surface);border:1px solid var(--line);font-size:12px;transition:border-color var(--dur);white-space:nowrap}
 .domains button:hover{border-color:var(--red-line)}
-.domains button i{width:8px;height:8px;border-radius:50%}
+.domains button i{width:7px;height:7px;border-radius:50%}
 .domains button.on{border-color:var(--red);background:var(--red-25);color:var(--red);font-weight:600}
 .map-grid{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(320px,1fr);gap:16px;align-items:start}
 .map-stack{display:flex;flex-direction:column;gap:12px}
 .side{display:flex;flex-direction:column;gap:16px}
-.items{display:flex;flex-direction:column;gap:2px}
-.items a{display:flex;align-items:center;gap:10px;padding:8px;border-radius:8px;transition:background var(--dur)}
-.items a:hover{background:var(--red-25)}
+.items{display:flex;flex-direction:column;gap:3px;max-height:390px;overflow-y:auto;padding-right:2px}
+.items li{display:flex;align-items:center;gap:4px;border-radius:8px;border:1px solid transparent;transition:background var(--dur),border-color var(--dur)}
+.items li:hover,.items li.on{background:var(--red-25);border-color:var(--red-line)}
+.it-main{flex:1;min-width:0;display:flex;align-items:center;gap:9px;padding:7px 8px;text-align:left;cursor:pointer}
+.it-pin{color:var(--red);opacity:.72;flex:none}
+.it-go{width:28px;height:28px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;color:var(--text-3);flex:none;margin-right:4px}
+.it-go:hover{background:var(--surface);color:var(--red)}
 .items i{width:8px;height:8px;border-radius:50%;flex:none}
 .items div{flex:1;min-width:0}
-.items strong{display:block;font-size:13.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.items small{font-size:12px;color:var(--text-3)}
+.items strong{display:block;font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.items small{font-size:11.5px;color:var(--text-3)}
 .dom-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:16px;align-items:start}
 .dl{display:inline-flex;align-items:center;gap:6px}
 .dl i{width:9px;height:9px;border-radius:3px}

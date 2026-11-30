@@ -1,33 +1,68 @@
 <script setup lang="ts">
 import { showCode } from '@/app/code'
 import { computed, ref, watch } from 'vue'
-import { ArrowUpRight, CheckCheck, ClipboardList } from 'lucide-vue-next'
+import { useRouter } from 'vue-router'
+import { ArrowUpRight, CheckCheck, ClipboardList, Scale, BadgeCheck, ShieldCheck, MapPin } from 'lucide-vue-next'
 import { UiCard, UiTabs, UiTag, RiskBadge, UiButton, UiDrawer, UiEmpty, UiTimeline } from '@/design/ui'
 import { useSystemStore } from '@/stores/system'
+import { useRiskStore } from '@/stores/risk'
 import { useRecordQuery } from '@/app/useRecordQuery'
 import { moduleOf, featureOf } from '@/app/modules'
+import { townName } from '@/mock/geo'
 import { today, persisted } from '@/stores/persist'
 import { taskTimeState } from '@/engines/deadline'
 import { useQueryTab } from '@/app/useQueryTab'
 import { toast } from '@/app/toast'
+import type { TaskConclusion } from '@/types'
 
+const router = useRouter()
 const system = useSystemStore()
+const risk = useRiskStore()
 const openId = useRecordQuery()
 const filter = useQueryTab('view', '处理中'), result = ref('')
+const conclusion = ref<TaskConclusion>('属实')
+const evidenceOptions = ['原始合同/凭证', '银行流水明细', '谈话核实笔录', '现场踏勘照片', '村务公示记录']
+const pickedAttachments = ref<string[]>(['原始合同/凭证', '银行流水明细'])
 const query = ref(''), assignee = ref(''), from = ref(''), to = ref('')
 const assignees = computed(() => [...new Set(system.tasks.map(t => t.assignee))])
 const drafts = persisted<Record<string, string>>('task-result-drafts', () => ({}))
 function resetFilters() { query.value = ''; assignee.value = ''; from.value = ''; to.value = ''; filter.value = '全部' }
 function saveDraft() { if (!task.value) return; drafts.value[task.value.id] = result.value; toast('核查结果草稿已保存') }
+function toggleAtt(name: string) {
+  pickedAttachments.value = pickedAttachments.value.includes(name)
+    ? pickedAttachments.value.filter(x => x !== name)
+    : [...pickedAttachments.value, name]
+}
 const rows = computed(() => system.tasks.filter(t =>
   (filter.value === '全部' || (filter.value === '超期' ? t.status === '处理中' && t.deadline < today() : filter.value === '今日到期' ? t.status === '处理中' && t.deadline === today() : t.status === filter.value)) &&
   (!query.value.trim() || `${t.id} ${t.title} ${t.sourceLabel}`.toLowerCase().includes(query.value.trim().toLowerCase())) &&
   (!assignee.value || t.assignee === assignee.value) && (!from.value || t.deadline >= from.value) && (!to.value || t.deadline <= to.value)
 ).sort((a, b) => Number(a.status === '已完成') - Number(b.status === '已完成') || a.deadline.localeCompare(b.deadline)))
 const task = computed(() => system.tasks.find(t => t.id === openId.value))
+const linkedRisk = computed(() => task.value ? risk.items.find(r => r.id === task.value!.sourceId) : undefined)
 const open = computed({ get: () => Boolean(task.value), set: v => { if (!v) openId.value = null } })
-watch(openId, id => { result.value = id ? drafts.value[id] || '' : ''; if (id && task.value) system.log(task.value.module, '查看', id, '查看核查任务') }, { immediate: true })
-function complete() { if (!task.value || !result.value.trim()) return; system.completeTask(task.value.id, result.value.trim()); delete drafts.value[task.value.id]; toast('已记录人工核查结果') }
+watch(openId, id => {
+  result.value = id ? drafts.value[id] || '' : ''
+  conclusion.value = '属实'
+  pickedAttachments.value = ['原始合同/凭证', '银行流水明细']
+  if (id && task.value) system.log(task.value.module, '查看', id, '查看核查任务')
+}, { immediate: true })
+function complete() {
+  if (!task.value || !result.value.trim()) return
+  system.completeTask(task.value.id, result.value.trim(), {
+    conclusion: conclusion.value,
+    attachments: [...pickedAttachments.value],
+  })
+  delete drafts.value[task.value.id]
+  toast(`已办结核查任务 ${task.value.id}（结论：${conclusion.value}），可一键流转下阶段`, 'ok')
+}
+function escalate(label: string, path: string) {
+  if (!task.value) return
+  system.escalateTask(task.value.id, label)
+  toast(`已将 ${task.value.id} 流转至「${label}」并留痕`, 'ok')
+  openId.value = null
+  void router.push(path)
+}
 const sourcePath = (t: { module: string; feature: string; sourceId: string }) => `/${t.module}/${t.feature}?id=${encodeURIComponent(t.sourceId)}`
 </script>
 <template>
@@ -56,13 +91,37 @@ const sourcePath = (t: { module: string; feature: string; sourceId: string }) =>
     </UiCard>
     <UiDrawer v-model="open" :title="task?.title" :subtitle="task ? `${task.id} · ${moduleOf(task.module)?.title} / ${featureOf(task.module, task.feature)?.title || task.sourceLabel}` : ''">
       <template v-if="task">
-        <div class="tags"><RiskBadge :level="task.level" /><UiTag :tone="task.status === '已完成' ? 'green' : 'blue'">{{ task.status }}</UiTag><UiTag v-if="task.status === '处理中'" :tone="task.deadline < today() ? 'red' : 'gray'">{{ taskTimeState(task, today()) }}</UiTag><UiTag tone="gray">承办：{{ task.assignee }}</UiTag><UiTag :tone="task.deadline < today() && task.status === '处理中' ? 'red' : 'gray'">期限 {{ task.deadline }}</UiTag></div>
-        <RouterLink :to="sourcePath(task)" class="source"><div><small>业务依据</small><strong>{{ task.sourceLabel }}</strong><span class="num">{{ showCode(task.sourceId) }}</span></div><ArrowUpRight :size="18" /></RouterLink>
-        <UiTimeline :items="[{ time: task.createdAt, title: '人工确认并生成任务', text: `来源：${task.sourceLabel}`, tone: 'red' }, ...(task.completedAt ? [{ time: task.completedAt, title: '人工完成核查', text: task.result, tone: 'green' as const }] : [])]" />
+        <div class="tags"><RiskBadge :level="task.level" /><UiTag :tone="task.status === '已完成' ? 'green' : 'blue'">{{ task.status }}</UiTag><UiTag v-if="task.conclusion" :tone="task.conclusion === '失实' ? 'green' : 'red'">结论：{{ task.conclusion }}</UiTag><UiTag v-if="task.escalatedTo" tone="gold">已流转：{{ task.escalatedTo }}</UiTag><UiTag v-if="task.status === '处理中'" :tone="task.deadline < today() ? 'red' : 'gray'">{{ taskTimeState(task, today()) }}</UiTag><UiTag tone="gray">承办：{{ task.assignee }}</UiTag><UiTag :tone="task.deadline < today() && task.status === '处理中' ? 'red' : 'gray'">期限 {{ task.deadline }}</UiTag></div>
+        <div class="source-row">
+          <RouterLink :to="sourcePath(task)" class="source"><div><small>业务依据</small><strong>{{ task.sourceLabel }}</strong><span class="num">{{ showCode(task.sourceId) }}</span></div><ArrowUpRight :size="18" /></RouterLink>
+          <RouterLink v-if="linkedRisk?.town" :to="`/supervision/riskmap?town=${encodeURIComponent(townName(linkedRisk.town))}&focus=${encodeURIComponent(linkedRisk.id)}`" class="map-jump"><MapPin :size="15" /><span>回看地图定位</span></RouterLink>
+        </div>
+        <UiTimeline :items="[{ time: task.createdAt, title: '人工确认并生成任务', text: `来源：${task.sourceLabel}`, tone: 'red' }, ...(task.completedAt ? [{ time: task.completedAt, title: `人工完成核查${task.conclusion ? `（${task.conclusion}）` : ''}`, text: `${task.result || ''}${task.attachments?.length ? ` · 佐证：${task.attachments.join('、')}` : ''}`, tone: 'green' as const }] : []), ...(task.escalatedTo ? [{ time: task.completedAt || today(), title: `闭环流转至「${task.escalatedTo}」`, text: '已留痕并关联下阶段业务卷宗', tone: 'ai' as const }] : [])]" />
         <div v-if="task.status === '处理中'" class="complete">
-          <label class="label" for="task-result">核查结果（由承办人员填写）</label>
+          <div class="conc-row">
+            <span class="label">核查结论（必填）</span>
+            <div class="conc-pills">
+              <button v-for="c in (['属实', '部分属实', '失实'] as TaskConclusion[])" :key="c" type="button" :class="{ on: conclusion === c }" @click="conclusion = c">{{ c }}</button>
+            </div>
+          </div>
+          <div class="att-row">
+            <span class="label">归档佐证材料</span>
+            <div class="att-pills">
+              <button v-for="a in evidenceOptions" :key="a" type="button" :class="{ on: pickedAttachments.includes(a) }" @click="toggleAtt(a)">{{ a }}</button>
+            </div>
+          </div>
+          <label class="label" for="task-result">核查情况与定性建议（由承办人员填写）</label>
           <p class="muted sub">草稿仅保存在当前浏览器，保存草稿不会完成任务。</p>
-          <textarea id="task-result" v-model="result" class="textarea" rows="4" placeholder="例如：已调阅原始凭证，差额 24,000 元系分期收取，补充协议已归档。" />
+          <textarea id="task-result" v-model="result" class="textarea" rows="3" placeholder="例如：已调阅原始合同与农商行流水，确认未入公账差额 24,000 元转入亲属关联账户，建议移送审查调查。" />
+        </div>
+        <div v-else class="escalate-box">
+          <h5>核查办结后续闭环处置</h5>
+          <p class="muted sub">依据核查结论一键衔接审理案卷、整改销号或澄清正名，形成全链条工作闭环。</p>
+          <div class="esc-btns">
+            <UiButton v-if="task.conclusion !== '失实'" size="sm" variant="primary" :icon="Scale" @click="escalate('案件审理 · 证据链校验', `/cases/evidence?case=${task.sourceId.includes('SB-') ? 'AJ-2026-009' : 'AJ-2026-012'}`)">转入案件审理</UiButton>
+            <UiButton v-if="task.conclusion !== '失实'" size="sm" variant="secondary" :icon="BadgeCheck" @click="escalate('巡察整改销号', '/inspection/rectify')">下发整改销号</UiButton>
+            <UiButton size="sm" variant="soft" :icon="ShieldCheck" @click="escalate('澄清正名保护', '/opinion/clarify')">转入澄清正名</UiButton>
+          </div>
         </div>
       </template>
       <template #footer><UiButton v-if="task?.status === '处理中'" @click="saveDraft">保存草稿</UiButton><UiButton v-if="task?.status === '处理中'" variant="primary" :icon="CheckCheck" :disabled="!result.trim()" @click="complete">记录结果并完成</UiButton></template>
@@ -75,11 +134,22 @@ const sourcePath = (t: { module: string; feature: string; sourceId: string }) =>
 .sub{font-size:12px}
 .over{color:var(--risk-high);font-weight:600}
 .tags{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px}
-.source{display:flex;align-items:center;gap:12px;padding:14px 16px;border-radius:var(--r-md);background:var(--cream);box-shadow:inset 0 0 0 1px var(--gold-line);margin-bottom:18px;color:#6E4E12}
+.source-row{display:flex;gap:8px;align-items:stretch;margin-bottom:18px}
+.source{flex:1;display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:var(--r-md);background:var(--cream);box-shadow:inset 0 0 0 1px var(--gold-line);color:#6E4E12}
+.map-jump{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:8px 12px;border-radius:var(--r-md);background:var(--surface-2);border:1px solid var(--line-2);color:var(--red);font-size:12px;font-weight:600;white-space:nowrap}
+.map-jump:hover{border-color:var(--red);background:var(--red-25)}
 .source div{flex:1}
 .source small{display:block;font-size:12px;opacity:.8}
 .source strong{display:block;font-size:15px}
 .source span{font-size:12px}
 .source:hover{box-shadow:inset 0 0 0 1px var(--gold)}
-.complete{margin-top:8px}
+.complete{margin-top:8px;display:flex;flex-direction:column;gap:10px}
+.conc-row,.att-row{display:flex;flex-direction:column;gap:5px}
+.conc-pills,.att-pills{display:flex;flex-wrap:wrap;gap:6px}
+.conc-pills button,.att-pills button{height:28px;padding:0 11px;border-radius:6px;font-size:12.5px;font-weight:600;background:var(--surface-2);border:1px solid var(--line-2);color:var(--text-2);transition:all 150ms}
+.conc-pills button.on{background:var(--red);border-color:var(--red);color:#fff}
+.att-pills button.on{background:var(--red-25);border-color:var(--red-line);color:var(--red)}
+.escalate-box{margin-top:14px;padding:12px 14px;border-radius:var(--r-md);background:var(--surface-2);border:1px solid var(--line);display:flex;flex-direction:column;gap:6px}
+.escalate-box h5{margin:0;font-size:13.5px;font-weight:700}
+.esc-btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
 </style>

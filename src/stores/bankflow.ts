@@ -28,6 +28,14 @@ export const useBankFlowStore = defineStore('bankflow', () => {
   const ruleConfig = persisted<BankRuleConfig>('bankflow.ruleConfig', () => DEFAULT_RULE_CONFIG())
   const decisions = persisted<Record<string, ReviewDecision>>('bankflow.decisions', () => seedBankDecisions())
 
+  // 合并新增的预置联动批次（避免旧浏览器 localStorage 缓存缺少 PC-202611-03）
+  for (const seed of seedBankBatches()) {
+    if (!batches.value.some(b => b.id === seed.id)) batches.value.push(seed)
+  }
+  for (const [k, v] of Object.entries(seedBankDecisions())) {
+    if (!decisions.value[k]) decisions.value[k] = v
+  }
+
   // 防止旧版本缓存导致字段缺失或非法值
   ruleConfig.value = sanitizeRuleConfig(ruleConfig.value)
 

@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue'
-import { ListChecks, Workflow, ShieldCheck, ShieldAlert, Check, Plus } from 'lucide-vue-next'
+import { computed, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ListChecks, Workflow, ShieldCheck, ShieldAlert, Check, Plus, ArrowRight, BadgeCheck, Megaphone, Link2 } from 'lucide-vue-next'
 import { UiCard, UiTag, UiButton, AiNotice } from '@/design/ui'
 import CasePicker from './parts/CasePicker.vue'
 import { useCasesStore } from '@/stores/cases'
@@ -9,15 +10,57 @@ import { evidenceChain } from '@/engines/cases'
 import { evidenceRequirements } from '@/mock/cases'
 import { toast } from '@/app/toast'
 
+const route = useRoute(), router = useRouter()
 const store = useCasesStore(), system = useSystemStore()
+watch(() => route.query.case, cid => {
+  if (typeof cid === 'string' && store.cases.some(c => c.id === cid)) store.activeId = cid
+}, { immediate: true })
 const chain = computed(() => evidenceChain(store.active, evidenceRequirements[store.active.violation] || [], store.supplemented[store.active.id] || []))
 const done = computed(() => chain.value.items.filter(i => i.status !== 'missing').length + chain.value.nodes.filter(n => n.ok).length)
 const total = computed(() => chain.value.items.length + chain.value.nodes.length)
 function add(name: string) { store.supplement(store.active.id, name); system.log('cases', '确认', store.active.id, `人工确认补充：${name}`); toast(`已标记补充「${name}」`) }
+
+const traceSteps = computed(() => {
+  if (store.active.id === 'AJ-2026-012') {
+    return [
+      { label: '地图靶向定位', detail: '东李镇和盛村', to: '/supervision/riskmap?town=%E4%B8%9C%E6%9D%8E%E9%95%87&focus=AS-SZ-HT-2026-018-unpaid' },
+      { label: '三资穿透预警', detail: 'SZ-HT-2026-018', to: '/supervision/assets?id=AS-SZ-HT-2026-018-unpaid' },
+      { label: '信访线索关联', detail: 'XF-2026-0102', to: '/clues/ledger?id=XF-2026-0102' },
+      { label: '资金查账印证', detail: 'PC-202611-03', to: '/bankflow/graph?batch=PC-202611-03' },
+      { label: '本案审理把关', detail: 'AJ-2026-012', to: '' },
+    ]
+  }
+  return [
+    { label: '地图靶向定位', detail: '郑保屯镇清源村', to: '/supervision/riskmap?town=%E9%83%91%E4%BF%9D%E5%B1%AF%E9%95%87&focus=SB-multi-BT-001' },
+    { label: '惠民资金预警', detail: 'SB-multi-BT-001', to: '/supervision/subsidy?id=SB-multi-BT-001' },
+    { label: '信访线索关联', detail: 'XF-2026-0104', to: '/clues/ledger?id=XF-2026-0104' },
+    { label: '本案审理把关', detail: 'AJ-2026-009', to: '' },
+  ]
+})
+
+function sendDownstream(label: string, path: string) {
+  system.log('cases', '流转', store.active.id, `审理闭环衔接：${label}`)
+  toast(`已将案卷 ${store.active.id} 闭环衔接至「${label}」`, 'ok')
+  void router.push(path)
+}
 </script>
 <template>
   <div class="page">
     <CasePicker />
+    <div class="trace-bar" aria-label="案件全链条闭环溯源">
+      <span class="tb-lead"><Link2 :size="14" />全链条闭环溯源</span>
+      <div class="tb-steps">
+        <template v-for="(st, idx) in traceSteps" :key="st.label">
+          <RouterLink v-if="st.to" :to="st.to" class="tb-node"><strong>{{ st.label }}</strong><small class="num">{{ st.detail }}</small></RouterLink>
+          <span v-else class="tb-node cur"><strong>{{ st.label }}</strong><small class="num">{{ st.detail }}</small></span>
+          <ArrowRight v-if="idx < traceSteps.length - 1" :size="13" class="tb-ar" />
+        </template>
+      </div>
+      <div class="tb-next">
+        <UiButton size="sm" variant="secondary" :icon="BadgeCheck" @click="sendDownstream('整改销号台账', '/inspection/rectify')">转整改销号</UiButton>
+        <UiButton size="sm" variant="soft" :icon="Megaphone" @click="sendDownstream('以案促改警示素材', '/archive/materials')">生成警示素材</UiButton>
+      </div>
+    </div>
     <div class="banner" :class="{ ready: chain.ready }">
       <component :is="chain.ready ? ShieldCheck : ShieldAlert" :size="22" />
       <div><strong>{{ chain.ready ? '证据要件与程序节点齐全，可提请移送审理' : `尚缺 ${chain.missing} 项证据或程序节点` }}</strong><span>{{ store.active.title }} · 违纪类型：{{ store.active.violation }}</span></div>
@@ -59,5 +102,14 @@ function add(name: string) { store.supplement(store.active.id, name); system.log
 .nodes strong{display:block;font-size:14px;font-weight:500}
 .nodes small{font-size:12px;color:var(--text-3)}
 .order{font-size:13px;color:var(--risk-mid);margin-top:8px}
+.trace-bar{display:flex;align-items:center;flex-wrap:wrap;gap:10px;padding:10px 14px;border-radius:var(--r-md);background:var(--surface);border:1px solid var(--line);box-shadow:var(--shadow-1)}
+.tb-lead{display:inline-flex;align-items:center;gap:5px;font-size:12.5px;font-weight:700;color:var(--red);flex:none}
+.tb-steps{display:flex;align-items:center;flex-wrap:wrap;gap:6px;flex:1}
+.tb-node{display:inline-flex;align-items:center;gap:5px;padding:4px 9px;border-radius:6px;background:var(--surface-2);border:1px solid var(--line);font-size:12px;color:var(--text);transition:all 150ms}
+.tb-node:hover{border-color:var(--red-line);background:var(--red-25);color:var(--red)}
+.tb-node.cur{background:var(--red);border-color:var(--red);color:#fff}
+.tb-node small{opacity:.8}
+.tb-ar{color:var(--text-4);flex:none}
+.tb-next{display:inline-flex;gap:6px;flex:none}
 @media(max-width:1100px){.ev-grid{grid-template-columns:1fr}}
 </style>

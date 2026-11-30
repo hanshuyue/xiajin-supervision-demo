@@ -131,7 +131,10 @@ function rectPoly(lng: number, lat: number, wM: number, dM: number, angleRad = 0
   return [...rectFootprint(lng, lat, wM, dM, angleRad)]
 }
 
-/** 真实县城公园绿地与水域范围（建筑避让、水系/绿地立体建模） */
+/**
+ * 仅保留经高德实景核验不压占任何真实住宅小区的宏观水系边界避让（原手绘绿地/假湖泊覆盖
+ * 华夏新城A区等问题已彻底移除，街区级建筑、公园、湖泊与路网在放大后完全由高德 1:1 真实矢量建筑承接）。
+ */
 interface ExclusionZone {
   id: string
   kind: 'park' | 'water'
@@ -144,22 +147,8 @@ interface ExclusionZone {
 }
 
 const CORE_LANDSCAPES: ExclusionZone[] = [
-  // 水系湖泊（精准对齐高德实景水面坐标）
-  { id: 'huijin-lake', kind: 'water', lng: 116.0505, lat: 37.0018, rxM: 640, ryM: 430, angle: 0.18 },
-  { id: 'jiulongkou-lake-w', kind: 'water', lng: 116.0115, lat: 36.9765, rxM: 310, ryM: 185, angle: -0.18 },
-  { id: 'jiulongkou-lake-e', kind: 'water', lng: 116.0175, lat: 36.9752, rxM: 240, ryM: 150, angle: 0.22 },
-  { id: 'longhu-water', kind: 'water', lng: 115.9865, lat: 36.9535, rxM: 230, ryM: 165, angle: 0.1 },
-  { id: 'renmin-pond', kind: 'water', lng: 116.0048, lat: 36.9685, rxM: 120, ryM: 88, angle: 0.05 },
-  // 城市公园绿地台基
-  { id: 'jiulongkou-park', kind: 'park', lng: 116.0145, lat: 36.976, rxM: 760, ryM: 390, angle: -0.05 },
-  { id: 'huijin-greenbelt', kind: 'park', lng: 116.0505, lat: 37.0015, rxM: 840, ryM: 580, angle: 0.18 },
-  { id: 'renmin-park', kind: 'park', lng: 116.0052, lat: 36.9688, rxM: 320, ryM: 220, angle: 0.03, shape: 'rect' },
-  { id: 'shucheng-park', kind: 'park', lng: 116.0072, lat: 36.9602, rxM: 250, ryM: 190, angle: 0.03, shape: 'rect' },
-  { id: 'qingxin-park', kind: 'park', lng: 116.0046, lat: 36.9565, rxM: 210, ryM: 165, angle: 0.03, shape: 'rect' },
-  { id: 'longhu-park', kind: 'park', lng: 115.9865, lat: 36.9535, rxM: 360, ryM: 250, angle: 0.08 },
-  { id: 'hq-plaza', kind: 'park', lng: XIAJIN_HQ_LNGLAT[0], lat: XIAJIN_HQ_LNGLAT[1] - 0.0005, rxM: 240, ryM: 170, angle: 0.03, shape: 'rect' },
-  { id: 'deying-park', kind: 'park', lng: 116.085, lat: 37.018, rxM: 520, ryM: 360, angle: 0.12 },
-  { id: 'edz-central-green', kind: 'park', lng: XIAJIN_EDZ_LNGLAT[0], lat: XIAJIN_EDZ_LNGLAT[1] - 0.0014, rxM: 260, ryM: 145, angle: 0.04, shape: 'rect' },
+  // 仅保留与高德实景水面吻合的惠津湖水面避让（不绘虚假蓝/绿遮罩压占华夏新城A区等任何真实小区）
+  { id: 'huijin-lake', kind: 'water', lng: 116.0505, lat: 37.0018, rxM: 600, ryM: 400, angle: 0.18 },
 ]
 
 function inLandscapeExclusion(lng: number, lat: number, includeParks = true): boolean {
@@ -187,40 +176,8 @@ export function getXiajinScene(): XiajinSceneData {
   const trees: TreeClusterPoint[] = []
   let buildingCount = 0
 
-  // ── 0. 生成立体沙盘绿地台基、湖泊水系与公园树阵 ──
-  // 先放公园再放水面，保证湖面自然叠在公园绿地之上
-  for (const z of CORE_LANDSCAPES) {
-    if (z.kind !== 'park') continue
-    const poly = z.shape === 'rect'
-      ? rectPoly(z.lng, z.lat, z.rxM, z.ryM, z.angle || 0)
-      : ellipsePoly(z.lng, z.lat, z.rxM, z.ryM, z.angle || 0, 16)
-    zones.push({ id: z.id, kind: 'park', polygon: poly, elevation: 1.2 })
-
-    // 在公园与湿地周边布置低多边形微缩树冠（避让湖泊水面）
-    const treeCount = Math.min(44, Math.max(12, Math.round((z.rxM * z.ryM) / 4800)))
-    for (let i = 0; i < treeCount; i++) {
-      const a = rng() * Math.PI * 2
-      const rad = Math.sqrt(rng()) * 0.85
-      const scale = z.shape === 'rect' ? 0.45 : 0.92
-      const tLng = z.lng + Math.cos(a) * rad * z.rxM * scale * DEG_PER_M_LNG
-      const tLat = z.lat + Math.sin(a) * rad * z.ryM * scale * DEG_PER_M_LAT
-      if (inLandscapeExclusion(tLng, tLat, false)) continue
-      trees.push({
-        center: [Number(tLng.toFixed(6)), Number(tLat.toFixed(6))],
-        radius: 10 + rng() * 11,
-        height: 9 + rng() * 9,
-      })
-    }
-  }
-  for (const z of CORE_LANDSCAPES) {
-    if (z.kind !== 'water') continue
-    zones.push({
-      id: z.id,
-      kind: 'water',
-      polygon: ellipsePoly(z.lng, z.lat, z.rxM, z.ryM, z.angle || 0, 18),
-      elevation: 1.8,
-    })
-  }
+  // ── 0. 不覆盖高德真实公园/湖泊与小区（真实水系公园由高德 1:1 矢量底图直接呈现，避免任何错位遮挡） ──
+  // 仅保留惠津湖水面避让区，确保宏观白模不落入湖面
 
   // ── 通用推入方法（支持单体/多段复合建筑） ──
   const pushBox = (
@@ -515,22 +472,9 @@ export function getXiajinScene(): XiajinSceneData {
     if (!poly || !seat) continue
     const [cx, cy] = seat
 
-    // 4a. 镇街驻地政务中心合院 + 广场绿地 + 核心商住街区
-    zones.push({
-      id: `town-green-${cfg.id}`,
-      kind: 'park',
-      polygon: rectPoly(cx, cy - 0.0012, 320, 180, 0.03),
-      elevation: 1.0,
-    })
+    // 4a. 镇街驻地政务中心合院 + 核心商住街区（不绘虚假绿地矩形，保留高德真实镇区底图）
     pushCivicCourtyard(cfg.id, cx, cy, 134, 80, cfg.maxH + 8, 0.03, 4, true)
     pushTowerComplex(cfg.id, cx + 0.0032, cy + 0.0006, 112, 62, 16, cfg.maxH + 4, 0.03, 1, false)
-    for (let t = 0; t < 10; t++) {
-      trees.push({
-        center: [Number((cx + (rng() - 0.5) * 0.0032).toFixed(6)), Number((cy - 0.0012 + (rng() - 0.5) * 0.0016).toFixed(6))],
-        radius: 13 + rng() * 7,
-        height: 10 + rng() * 6,
-      })
-    }
 
     // 4b. 镇区完整密集街区网格（成组住宅小区 + 沿街商铺 + 乡镇工业厂房群）
     const gridR = 6

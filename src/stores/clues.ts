@@ -14,16 +14,20 @@ import { registerSearch } from '@/app/search'
 import { nowText, persisted, today } from './persist'
 import { useSystemStore } from './system'
 
+export type ClueDisposition = '谈话函询' | '初步核实' | '暂存待查' | '予以了结' | '立案审查'
+
 export interface ClueState {
   node: number; done: boolean; assignee: string
   flow: { node: string; time: string; actor: string; note: string }[]
   overrides: Partial<Record<FieldKey, string>>; screened?: '高价值' | '一般'; mergedInto?: string; invalid?: boolean
+  disposition?: ClueDisposition; dispositionNote?: string; dispositionAt?: string
 }
 const seedNodes: Record<string, number> = { 'XF-2026-0102': 2, 'XF-2026-0104': 1, 'XF-2026-0116': 3, 'XF-2026-0109': 1, 'XF-2026-0110': 1, 'XF-2026-0115': 2, 'XF-2026-0106': 1 }
+const seedDispositions: Record<string, ClueDisposition> = { 'XF-2026-0102': '立案审查', 'XF-2026-0104': '初步核实', 'XF-2026-0116': '予以了结' }
 function initialState(c: ClueRecord): ClueState {
   const node = seedNodes[c.id] ?? 0
   const flow = flowNodes.slice(0, node + 1).map((n, i) => ({ node: n, time: `${c.receivedAt} ${String(9 + i * 2).padStart(2, '0')}:30`, actor: i === 0 ? '信访室' : i === 1 ? '信访室 → 监督检查室' : '监督检查室', note: i === 0 ? `${c.channel}登记` : '' }))
-  return { node, done: node === 3, assignee: node >= 1 ? '监督检查室' : '待分办', flow, overrides: {} }
+  return { node, done: node === 3, assignee: node >= 1 ? '监督检查室' : '待分办', flow, overrides: {}, disposition: seedDispositions[c.id] }
 }
 const pairKey = (a: string, b: string) => [a, b].sort().join('|')
 
@@ -70,7 +74,22 @@ export const useCluesStore = defineStore('clues', () => {
   const pairDecision = (a: string, b: string) => pairDecisions.value[pairKey(a, b)]
   function markInvalid(id: string, value: boolean) { ensure(id).invalid = value; system.log('clues', '确认', id, value ? '人工确认为无效诉求，转相关部门答复' : '撤销无效标记，恢复研判') }
   function screen(ids: string[], value: '高价值' | '一般') { ids.forEach(id => { ensure(id).screened = value }); system.log('clues', '确认', `${ids.length} 条线索`, `批量初筛标记为「${value}」`) }
+  function setDisposition(id: string, disposition: ClueDisposition, note = '') {
+    const s = ensure(id)
+    s.disposition = disposition
+    s.dispositionNote = note
+    s.dispositionAt = nowText()
+    if (disposition === '予以了结') {
+      s.node = flowNodes.length - 1
+      s.done = true
+    } else if (s.node < 2) {
+      s.node = 2
+      s.assignee = '监督检查室'
+    }
+    s.flow.push({ node: `处置方式：${disposition}`, time: s.dispositionAt, actor: system.user, note: note || `依规采取「${disposition}」方式处置` })
+    system.log('clues', '确认', id, `线索处置方式定为「${disposition}」${note ? '：' + note : ''}`)
+  }
 
   registerSearch(() => list.value.map(c => ({ id: c.id, title: `${c.parsed.fields.accused.value || c.village} · ${c.parsed.fields.issue.value || '信访线索'}`, type: '信访线索', to: `/clues/ledger?id=${c.id}` })))
-  return { records, list, byId, pairs, invalid, graph, register, advance, decidePair, pairDecision, markInvalid, screen, states }
+  return { records, list, byId, pairs, invalid, graph, register, advance, decidePair, pairDecision, markInvalid, screen, setDisposition, states }
 })

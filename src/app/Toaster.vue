@@ -8,7 +8,7 @@ import { toasts } from './toast'
   </div>
 </template>
 <style scoped>
-.toaster{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:500;display:flex;flex-direction:column;gap:8px;align-items:center}
+.toaster{position:fixed;left:50%;bottom:74px;transform:translateX(-50%);z-index:500;display:flex;flex-direction:column;gap:8px;align-items:center}
 .toast{display:flex;align-items:center;gap:8px;padding:10px 16px;border-radius:10px;background:var(--toast-bg);color:#fff;font-size:14px;box-shadow:var(--shadow-2);animation:rise var(--dur) var(--ease)}
 .toast.ok svg{color:#7FD3A4}.toast.warn svg{color:#FFC36B}.toast.info svg{color:#9FB7E8}
 .toast a{color:#F6D08A;font-weight:600;margin-left:6px}

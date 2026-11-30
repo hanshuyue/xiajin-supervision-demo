@@ -8,6 +8,7 @@ import type { ModuleKey } from '@/types'
 const routes: RouteRecordRaw[] = [
   { path: '/login', name: 'login', component: () => import('./Login.vue'), meta: { title: '账号登录' } },
   { path: '/cockpit', name: 'cockpit', component: () => import('@/modules/home/Cockpit.vue'), meta: { title: '监督态势驾驶舱' } },
+  { path: '/cockpit:extra(.*)', redirect: '/cockpit' },
   {
     path: '/',
     component: () => import('./AppShell.vue'),

@@ -1,0 +1,325 @@
+<script setup lang="ts">
+import { computed, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import {
+  X, MapPin, ArrowUpRight, Send, CheckCircle2, Orbit, ShieldAlert,
+  Link2, Sparkles, Clock3, Building2,
+} from 'lucide-vue-next'
+import type { RiskItem } from '@/stores/risk'
+import { domainColors } from '@/stores/risk'
+import { useSupervisionStore } from '@/stores/supervision'
+import { useSystemStore } from '@/stores/system'
+import { townName } from '@/mock/geo'
+import { addDays } from '@/engines/deadline'
+import { today } from '@/stores/persist'
+import { toast } from '@/app/toast'
+
+const props = defineProps<{
+  item: RiskItem | null
+  dark?: boolean
+  orbiting?: boolean
+  fullbleed?: boolean
+}>()
+
+const emit = defineEmits<{
+  close: []
+  'toggle-orbit': []
+  dispatched: [item: RiskItem]
+}>()
+
+const router = useRouter()
+const sup = useSupervisionStore()
+const system = useSystemStore()
+
+const showDispatchForm = ref(false)
+const assignee = ref('')
+const deadline = ref('')
+const note = ref('')
+
+watch(() => props.item?.id, () => {
+  showDispatchForm.value = false
+  if (!props.item) return
+  assignee.value = props.item.town ? `${townName(props.item.town)}纪委` : '监督检查室'
+  deadline.value = addDays(today(), props.item.level === 'high' ? 7 : 15)
+  note.value = `地图精准定位核查：${props.item.siteName || props.item.village || ''}「${props.item.title}」`
+}, { immediate: true })
+
+const existingTask = computed(() => (props.item ? system.taskFor(props.item.id) : undefined))
+
+const steps = computed(() => {
+  const stage = props.item?.processStage || '待研判'
+  const idx = stage === '已办结' ? 4 : stage === '已立案' ? 3 : stage === '核查中' ? 2 : 1
+  return [
+    { label: '预警发现', done: true, active: false },
+    { label: '人工研判', done: idx >= 2, active: idx === 1 },
+    { label: '核查督办', done: idx >= 3, active: idx === 2 },
+    { label: '查账审理', done: idx >= 4, active: idx === 3 },
+    { label: '整改销号', done: idx >= 4, active: idx === 4 },
+  ]
+})
+
+const levelText = computed(() => {
+  const lv = props.item?.level
+  return lv === 'high' ? '红色高危' : lv === 'mid' ? '橙色预警' : '黄色关注'
+})
+
+function confirmDispatch() {
+  if (!props.item) return
+  const finding = sup.all.find(f => f.id === props.item!.id)
+  if (finding) {
+    const task = sup.confirm(finding, note.value.trim())
+    if (task) {
+      if (assignee.value.trim()) task.assignee = assignee.value.trim()
+      if (deadline.value) task.deadline = deadline.value
+    }
+  } else {
+    system.createTask({
+      title: `核查：${props.item.title}`,
+      module: props.item.domain === '信访线索' ? 'clues' : props.item.domain === '涉纪舆情' ? 'opinion' : 'supervision',
+      feature: props.item.featureKey || 'riskmap',
+      sourceId: props.item.id,
+      sourceLabel: `${props.item.domain}疑点`,
+      level: props.item.level,
+      assignee: assignee.value.trim() || '监督检查室',
+      deadline: deadline.value || addDays(today(), 7),
+    })
+  }
+  showDispatchForm.value = false
+  toast(`已派发核查督办任务至 ${assignee.value || '监督检查室'}，地图督办光轨已激活`)
+  emit('dispatched', props.item)
+}
+
+function goDetail(path: string) {
+  void router.push(path)
+}
+</script>
+
+<template>
+  <aside v-if="item" class="rp-drawer scroll-thin" :class="{ dark, fullbleed }" aria-label="地图可疑点精准穿透处置抽屉">
+    <header class="rp-head">
+      <div class="rp-badges">
+        <span class="rp-lv" :class="item.level"><ShieldAlert :size="11" />{{ levelText }}</span>
+        <span class="rp-dom" :style="{ '--dc': domainColors[item.domain] || '#B81C28' }"><i />{{ item.domain }}</span>
+        <span class="rp-stage" :class="item.processStage === '已办结' ? 'done' : item.processStage === '待研判' ? 'open' : 'doing'">
+          {{ item.processStage || '待研判' }}
+        </span>
+      </div>
+      <button type="button" class="rp-close" title="关闭疑点特写" @click="emit('close')"><X :size="14" /></button>
+    </header>
+
+    <h3 class="rp-title">{{ item.title }}</h3>
+
+    <div class="rp-loc">
+      <MapPin :size="13" class="rp-loc-ic" />
+      <div>
+        <strong>{{ item.siteName || `${item.town ? townName(item.town) : '夏津县'} · ${item.village || '核心片区'}` }}</strong>
+        <small class="num">
+          {{ item.town ? townName(item.town) : '县直机关' }} · {{ item.village || '驻地' }}
+          <template v-if="item.lngLat"> · {{ item.lngLat[0].toFixed(4) }}°E, {{ item.lngLat[1].toFixed(4) }}°N</template>
+        </small>
+      </div>
+    </div>
+
+    <!-- 关键信息条 -->
+    <div class="rp-kpis">
+      <div><span>涉及金额</span><b class="num">{{ item.amount ? `${(item.amount / 10000).toFixed(2)} 万` : '待核实' }}</b></div>
+      <div><span>责任主体</span><b>{{ item.dept }}</b></div>
+      <div><span>发现日期</span><b class="num">{{ item.date || '2026-10' }}</b></div>
+    </div>
+
+    <!-- 5 步闭环流程进度 -->
+    <div class="rp-flow">
+      <div class="rp-sec-h"><span>监督执纪闭环进度</span><small>人工把关 · 留痕可溯</small></div>
+      <ol class="rp-steps">
+        <li v-for="(s, idx) in steps" :key="s.label" :class="{ done: s.done, active: s.active }">
+          <i class="num">{{ idx + 1 }}</i>
+          <span>{{ s.label }}</span>
+        </li>
+      </ol>
+    </div>
+
+    <!-- 规则命中依据 -->
+    <div v-if="item.ruleSummary" class="rp-box">
+      <div class="rp-sec-h"><span><Sparkles :size="11" />智能预警依据（疑点·非结论）</span></div>
+      <p>{{ item.ruleSummary }}</p>
+    </div>
+
+    <!-- 现场一键交办核查 -->
+    <div class="rp-dispatch">
+      <div v-if="existingTask" class="rp-task-hit">
+        <CheckCircle2 :size="14" class="rp-ok" />
+        <div>
+          <strong>已转核查任务 {{ existingTask.id }}（{{ existingTask.status }}）</strong>
+          <small>承办：{{ existingTask.assignee }} · 期限 {{ existingTask.deadline }}</small>
+        </div>
+        <button type="button" class="rp-link-btn" @click="goDetail(`/home/tasks?id=${existingTask.id}`)">办理 ›</button>
+      </div>
+
+      <template v-else>
+        <div v-if="!showDispatchForm" class="rp-act-row">
+          <button type="button" class="rp-btn pri" @click="showDispatchForm = true"><Send :size="13" />现场确认 · 派发核查督办</button>
+          <button type="button" class="rp-btn" :class="{ on: orbiting }" title="围绕该点位低空 360° 环绕特写" @click="emit('toggle-orbit')">
+            <Orbit :size="13" />{{ orbiting ? '停止环绕' : '低空环绕' }}
+          </button>
+        </div>
+
+        <div v-else class="rp-form">
+          <div class="rp-sec-h"><span>确认派发核查任务</span><small><Clock3 :size="10" />提交即激活地图督办光轨</small></div>
+          <label>
+            <span>承办部门</span>
+            <input v-model="assignee" type="text" placeholder="如：东李镇纪委 / 监督检查室" />
+          </label>
+          <label>
+            <span>办结时限</span>
+            <input v-model="deadline" type="date" />
+          </label>
+          <label>
+            <span>核查要点</span>
+            <textarea v-model="note" rows="2" />
+          </label>
+          <div class="rp-form-acts">
+            <button type="button" class="rp-btn" @click="showDispatchForm = false">取消</button>
+            <button type="button" class="rp-btn pri" @click="confirmDispatch"><Send :size="12" />确认派发</button>
+          </div>
+        </div>
+      </template>
+    </div>
+
+    <!-- 跨模块一案到底穿透联动 -->
+    <div v-if="item.crossLinks?.length" class="rp-cross">
+      <div class="rp-sec-h"><span><Link2 :size="11" />跨库关联穿透（一案到底）</span><small>{{ item.crossLinks.length }} 项联动</small></div>
+      <div class="rp-links">
+        <button
+          v-for="lk in item.crossLinks"
+          :key="lk.to + lk.label"
+          type="button"
+          class="rp-lk"
+          :class="lk.tone || 'blue'"
+          @click="goDetail(lk.to)"
+        >
+          <em>{{ lk.module }}</em>
+          <span>{{ lk.label }}</span>
+          <ArrowUpRight :size="12" />
+        </button>
+      </div>
+    </div>
+
+    <!-- 底部直达 -->
+    <footer class="rp-foot">
+      <button type="button" class="rp-btn full" @click="goDetail(item.to)">
+        <Building2 :size="13" />进入「{{ item.domain }}」原卷明细 <ArrowUpRight :size="13" />
+      </button>
+    </footer>
+  </aside>
+</template>
+
+<style scoped>
+.rp-drawer{position:absolute;right:12px;top:12px;bottom:86px;z-index:20;width:320px;overflow-y:auto;padding:12px 13px;border-radius:11px;background:rgba(255,253,249,.96);border:1px solid rgba(184,28,40,.30);color:#261E1D;box-shadow:0 16px 38px rgba(24,14,12,.24);backdrop-filter:blur(16px);display:flex;flex-direction:column;gap:9px;animation:rpSlide 220ms cubic-bezier(.22,1,.36,1)}
+.rp-drawer.fullbleed{right:328px;top:156px;bottom:146px}
+.rp-drawer.dark{background:rgba(12,18,32,.95);border-color:rgba(242,207,141,.36);color:#EBF2FB;box-shadow:0 18px 42px rgba(0,0,0,.52)}
+
+.rp-head{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.rp-badges{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.rp-lv{display:inline-flex;align-items:center;gap:3px;padding:1.5px 6px;border-radius:4px;font-size:10.5px;font-weight:700}
+.rp-lv.high{background:rgba(220,38,38,.14);color:#C91519}
+.rp-lv.mid{background:rgba(234,88,12,.14);color:#C8601A}
+.rp-lv.low{background:rgba(202,138,4,.14);color:#A16207}
+.rp-drawer.dark .rp-lv.high{background:rgba(239,68,68,.24);color:#FCA5A5}
+.rp-drawer.dark .rp-lv.mid{background:rgba(245,158,11,.24);color:#FDBA74}
+
+.rp-dom{display:inline-flex;align-items:center;gap:4px;padding:1.5px 6px;border-radius:4px;font-size:10.5px;font-weight:600;background:rgba(0,0,0,.05)}
+.rp-drawer.dark .rp-dom{background:rgba(255,255,255,.08)}
+.rp-dom i{width:6px;height:6px;border-radius:50%;background:var(--dc)}
+
+.rp-stage{padding:1.5px 6px;border-radius:4px;font-size:10px;font-weight:700}
+.rp-stage.open{background:rgba(220,38,38,.10);color:#B81C28}
+.rp-stage.doing{background:rgba(37,99,235,.12);color:#1D4ED8}
+.rp-stage.done{background:rgba(22,163,74,.14);color:#15803D}
+.rp-drawer.dark .rp-stage.open{background:rgba(239,68,68,.2);color:#FCA5A5}
+.rp-drawer.dark .rp-stage.doing{background:rgba(59,130,246,.22);color:#93C5FD}
+.rp-drawer.dark .rp-stage.done{background:rgba(34,197,94,.22);color:#86EFAC}
+
+.rp-close{width:24px;height:24px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;color:var(--text-3,#706260);flex:none}
+.rp-close:hover{background:rgba(0,0,0,.08);color:inherit}
+.rp-drawer.dark .rp-close:hover{background:rgba(255,255,255,.1)}
+
+.rp-title{font-size:14px;line-height:1.4;font-weight:800;margin:0}
+
+.rp-loc{display:flex;align-items:flex-start;gap:7px;padding:7px 9px;border-radius:7px;background:rgba(184,28,40,.06);border:1px solid rgba(184,28,40,.14)}
+.rp-drawer.dark .rp-loc{background:rgba(242,207,141,.08);border-color:rgba(242,207,141,.2)}
+.rp-loc-ic{color:#B81C28;flex:none;margin-top:2px}
+.rp-drawer.dark .rp-loc-ic{color:#F2CF8D}
+.rp-loc strong{display:block;font-size:12px;font-weight:700}
+.rp-loc small{display:block;font-size:10.5px;color:#6E6260;margin-top:1px}
+.rp-drawer.dark .rp-loc small{color:#9FB0C7}
+
+.rp-kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
+.rp-kpis div{padding:5px 6px;border-radius:6px;background:rgba(0,0,0,.035);border:1px solid rgba(0,0,0,.06);text-align:center}
+.rp-drawer.dark .rp-kpis div{background:rgba(255,255,255,.05);border-color:rgba(255,255,255,.08)}
+.rp-kpis span{display:block;font-size:10px;color:#7B6E6B}
+.rp-drawer.dark .rp-kpis span{color:#94A3B8}
+.rp-kpis b{display:block;font-size:11.5px;font-weight:700;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+.rp-sec-h{display:flex;align-items:center;justify-content:space-between;font-size:11px;font-weight:700;margin-bottom:5px}
+.rp-sec-h span{display:inline-flex;align-items:center;gap:4px}
+.rp-sec-h small{font-size:10px;font-weight:500;color:#7B6E6B;display:inline-flex;align-items:center;gap:3px}
+.rp-drawer.dark .rp-sec-h small{color:#94A3B8}
+
+.rp-steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(5,1fr);gap:3px}
+.rp-steps li{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:9.5px;color:#8A7E7B;text-align:center}
+.rp-steps li i{width:18px;height:18px;border-radius:50%;font-style:normal;font-size:10px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;background:rgba(0,0,0,.08);color:#6E6260}
+.rp-steps li.done i{background:#237853;color:#fff}
+.rp-steps li.active i{background:#B81C28;color:#fff;box-shadow:0 0 0 3px rgba(184,28,40,.22)}
+.rp-steps li.active span{color:#B81C28;font-weight:700}
+.rp-drawer.dark .rp-steps li{color:#94A3B8}
+.rp-drawer.dark .rp-steps li i{background:rgba(255,255,255,.1);color:#CBD5E1}
+.rp-drawer.dark .rp-steps li.active span{color:#F2CF8D}
+
+.rp-box{padding:8px 9px;border-radius:7px;background:rgba(0,0,0,.03);border:1px solid rgba(0,0,0,.06)}
+.rp-drawer.dark .rp-box{background:rgba(255,255,255,.04);border-color:rgba(255,255,255,.08)}
+.rp-box p{margin:0;font-size:11.5px;line-height:1.5;color:#4B403E}
+.rp-drawer.dark .rp-box p{color:#CBD5E1}
+
+.rp-act-row{display:grid;grid-template-columns:1.45fr 1fr;gap:6px}
+.rp-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:30px;padding:0 9px;border-radius:7px;font-size:11.5px;font-weight:600;background:rgba(0,0,0,.05);border:1px solid rgba(0,0,0,.1);color:inherit;transition:all 160ms;cursor:pointer}
+.rp-btn:hover,.rp-btn.on{border-color:#B81C28;color:#B81C28;background:rgba(184,28,40,.08)}
+.rp-btn.pri{background:linear-gradient(135deg,#C91519,#9E121B);border-color:transparent;color:#FFF8EB;box-shadow:0 4px 12px rgba(160,16,24,.26)}
+.rp-btn.pri:hover{filter:brightness(1.06);color:#fff}
+.rp-btn.full{width:100%}
+.rp-drawer.dark .rp-btn{background:rgba(255,255,255,.07);border-color:rgba(255,255,255,.14);color:#E2E8F0}
+.rp-drawer.dark .rp-btn:hover,.rp-drawer.dark .rp-btn.on{border-color:#F2CF8D;color:#F2CF8D;background:rgba(242,207,141,.14)}
+
+.rp-task-hit{display:flex;align-items:center;gap:7px;padding:8px 9px;border-radius:7px;background:rgba(35,120,83,.09);border:1px solid rgba(35,120,83,.25)}
+.rp-ok{color:#15803D;flex:none}
+.rp-drawer.dark .rp-ok{color:#4ADE80}
+.rp-task-hit div{flex:1;min-width:0}
+.rp-task-hit strong{display:block;font-size:11.5px}
+.rp-task-hit small{display:block;font-size:10px;color:#5D5250}
+.rp-drawer.dark .rp-task-hit small{color:#9FB0C7}
+.rp-link-btn{height:24px;padding:0 8px;border-radius:5px;background:#237853;color:#fff;font-size:11px;font-weight:700;flex:none}
+
+.rp-form{display:flex;flex-direction:column;gap:6px;padding:8px 9px;border-radius:8px;background:rgba(184,28,40,.05);border:1px solid rgba(184,28,40,.2)}
+.rp-drawer.dark .rp-form{background:rgba(242,207,141,.07);border-color:rgba(242,207,141,.24)}
+.rp-form label{display:flex;flex-direction:column;gap:2px;font-size:10.5px;font-weight:600}
+.rp-form input,.rp-form textarea{padding:5px 7px;border-radius:5px;border:1px solid rgba(0,0,0,.15);background:#fff;color:#261E1D;font-size:11.5px;font-family:inherit}
+.rp-drawer.dark .rp-form input,.rp-drawer.dark .rp-form textarea{background:rgba(10,16,28,.9);border-color:rgba(255,255,255,.16);color:#F1F5FA}
+.rp-form-acts{display:grid;grid-template-columns:1fr 1.4fr;gap:6px;margin-top:2px}
+
+.rp-links{display:flex;flex-direction:column;gap:4px}
+.rp-lk{display:flex;align-items:center;gap:6px;width:100%;padding:6px 8px;border-radius:6px;background:rgba(0,0,0,.035);border:1px solid rgba(0,0,0,.07);font-size:11px;color:inherit;text-align:left;transition:all 160ms;cursor:pointer}
+.rp-lk:hover{border-color:#B81C28;background:rgba(184,28,40,.06);transform:translateX(2px)}
+.rp-drawer.dark .rp-lk{background:rgba(255,255,255,.05);border-color:rgba(255,255,255,.1)}
+.rp-drawer.dark .rp-lk:hover{border-color:#F2CF8D;background:rgba(242,207,141,.12)}
+.rp-lk em{font-style:normal;font-size:9.5px;font-weight:700;padding:1px 5px;border-radius:3px;flex:none;background:rgba(184,28,40,.12);color:#B81C28}
+.rp-lk.orange em{background:rgba(234,88,12,.14);color:#C8601A}
+.rp-lk.blue em{background:rgba(37,99,235,.12);color:#1D4ED8}
+.rp-lk.gold em{background:rgba(202,138,4,.15);color:#A16207}
+.rp-lk.green em{background:rgba(22,163,74,.14);color:#15803D}
+.rp-drawer.dark .rp-lk em{background:rgba(242,207,141,.18);color:#F2CF8D}
+.rp-lk span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+
+.rp-foot{margin-top:auto;padding-top:4px;border-top:1px solid rgba(0,0,0,.07)}
+.rp-drawer.dark .rp-foot{border-color:rgba(255,255,255,.1)}
+
+@keyframes rpSlide{from{opacity:0;transform:translateX(14px)}to{opacity:1;transform:translateX(0)}}
+</style>

@@ -29,14 +29,25 @@ export const useSystemStore = defineStore('system', () => {
     log(input.module, '流转', task.id, `人工确认疑点并生成核查任务：${task.title}`)
     return task
   }
-  function completeTask(id: string, result: string) {
+  function completeTask(id: string, result: string, opts?: { conclusion?: VerifyTask['conclusion']; attachments?: string[]; escalatedTo?: string }) {
     const task = tasks.value.find(t => t.id === id)
     if (!task || task.status === '已完成') return
     task.status = '已完成'; task.completedAt = nowText(); task.result = result
-    log(task.module, '确认', task.id, `人工完成核查：${result}`)
+    if (opts?.conclusion) task.conclusion = opts.conclusion
+    if (opts?.attachments?.length) task.attachments = opts.attachments
+    if (opts?.escalatedTo) task.escalatedTo = opts.escalatedTo
+    const tag = opts?.conclusion ? `【${opts.conclusion}】` : ''
+    const next = opts?.escalatedTo ? ` → ${opts.escalatedTo}` : ''
+    log(task.module, '确认', task.id, `人工完成核查${tag}：${result}${next}`)
+  }
+  function escalateTask(id: string, target: string) {
+    const task = tasks.value.find(t => t.id === id)
+    if (!task) return
+    task.escalatedTo = target
+    log(task.module, '流转', task.id, `核查任务后续处置流转至「${target}」`)
   }
   const overdue = computed(() => tasks.value.filter(t => t.status === '处理中' && t.deadline < today()))
   function setRole(next: RoleKey) { role.value = next; log('system', '登录', roles[next].name, '切换角色') }
   function reset() { resetAll(); log('system', '重置', '业务数据', '恢复初始样例数据') }
-  return { role, audit, tasks, user, log, can, taskFor, createTask, completeTask, overdue, setRole, reset }
+  return { role, audit, tasks, user, log, can, taskFor, createTask, completeTask, escalateTask, overdue, setRole, reset }
 })

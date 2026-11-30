@@ -184,11 +184,11 @@ export interface AmapCameraPreset {
   rotation: number
 }
 
-/** 高德真实地图镜头预设（支持县城3D、经开区厂房白模与全景立体俯瞰） */
+/** 高德真实地图镜头预设（县城3D 与 经开区直达高德 1:1 真实 3D 矢量建筑层，全景俯瞰全域立体沙盘） */
 export const amapCameraPresets: AmapCameraPreset[] = [
   { key: 'overview', label: '全景', center: XIAJIN_CENTER, zoom: 10.95, pitch: 44, rotation: -6 },
-  { key: 'core', label: '县城3D', center: [116.008, 36.956], zoom: 14.3, pitch: 58, rotation: -16 },
-  { key: 'edz', label: '经开区', center: XIAJIN_EDZ_LNGLAT, zoom: 14.2, pitch: 56, rotation: -10 },
+  { key: 'core', label: '县城3D', center: [116.0048, 36.9565], zoom: 16.0, pitch: 58, rotation: -18 },
+  { key: 'edz', label: '经开区', center: XIAJIN_EDZ_LNGLAT, zoom: 15.8, pitch: 56, rotation: -12 },
   { key: 'top', label: '俯瞰', center: XIAJIN_CENTER, zoom: 10.75, pitch: 0, rotation: 0 },
 ]
 

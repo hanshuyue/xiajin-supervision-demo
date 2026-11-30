@@ -6,6 +6,7 @@ import BrandMark from './BrandMark.vue'
 import BusinessDateNotice from './BusinessDateNotice.vue'
 import CommandPalette from './CommandPalette.vue'
 import AssistantPanel from './AssistantPanel.vue'
+import DemoGuideBar from './DemoGuideBar.vue'
 import { dossierRequest } from './useDossierAgent'
 import { theme, themes, applyTheme } from './theme'
 import Toaster from './Toaster.vue'
@@ -87,8 +88,8 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); document.r
       </RouterLink>
       <nav class="topnav" aria-label="业务模块">
         <template v-for="m in topbarModules" :key="m.key">
-          <RouterLink v-if="canVisit(system.role, m.key)" :to="`/${m.key}`" class="tn" :class="{ on: activeModule?.key === m.key }" :title="m.title">
-            <component :is="m.icon" :size="16" />{{ m.short }}<i v-if="m.key === 'home' && pending" class="tn-dot num">{{ pending }}</i><i v-else-if="m.key === 'opinion' && opinion.highPendingCount" class="tn-dot num">{{ opinion.highPendingCount }}</i>
+          <RouterLink v-if="canVisit(system.role, m.key)" :to="`/${m.key}`" class="tn" :class="{ on: activeModule?.key === m.key }" :title="m.key === 'opinion' ? `${m.title}（待研判 ${opinion.pendingTopics.length} 项，其中红色高危 ${opinion.highPendingCount} 项）` : m.title">
+            <component :is="m.icon" :size="16" />{{ m.short }}<i v-if="m.key === 'home' && pending" class="tn-dot num">{{ pending }}</i><i v-else-if="m.key === 'opinion' && opinion.pendingTopics.length" class="tn-dot num">{{ opinion.pendingTopics.length }}</i>
           </RouterLink>
           <RouterLink v-else :to="{ name: 'forbidden', query: { from: `/${m.key}` } }" class="tn locked" :title="`${roles[system.role].name}无权访问${m.title}`"><Lock :size="13" />{{ m.short }}</RouterLink>
         </template>
@@ -190,6 +191,7 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); document.r
 
     <AssistantPanel v-model:open="aiOpen" />
     <CommandPalette :open="cmdOpen" @close="cmdOpen = false" />
+    <DemoGuideBar />
     <Toaster />
     <UiModal v-model="resetOpen" title="重置数据？">
       本浏览器中的线索处理、疑点确认、核查任务、文书与审计记录将恢复为初始样例。此操作只影响本浏览器。

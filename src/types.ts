@@ -4,9 +4,11 @@ export type ModuleKey = 'home' | 'clues' | 'supervision' | 'inspection' | 'bankf
 export type RoleKey = 'leader' | 'xinfang' | 'jiandu' | 'xuncha' | 'shenli'
 
 export interface AuditEntry { id: string; time: string; role: RoleKey; user: string; action: '查看' | '查询' | '生成' | '导出' | '确认' | '修改' | '流转' | '登录' | '重置'; target: string; detail: string; module: ModuleKey }
+export type TaskConclusion = '属实' | '部分属实' | '失实'
 export interface VerifyTask {
   id: string; title: string; module: ModuleKey; feature: string; sourceId: string; sourceLabel: string
   level: RiskLevel; assignee: string; deadline: string; status: '处理中' | '已完成'; createdAt: string; completedAt?: string; result?: string
+  conclusion?: TaskConclusion; attachments?: string[]; escalatedTo?: string
 }
 /** 统一的疑点结构：规则引擎输出，界面展示，人工决定。 */
 export interface Finding {

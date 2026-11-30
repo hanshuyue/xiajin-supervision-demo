@@ -33,6 +33,10 @@ const system = useSystemStore()
 const route = useRoute()
 const router = useRouter()
 
+watch(() => route.query.batch, b => {
+  if (typeof b === 'string' && b) store.selectBatch(b, true)
+}, { immediate: true })
+
 // hub 模式保留原两态；拆分后的独立子页模式由 section 决定展示区块
 const inWorkspace = ref(props.section !== 'hub' && props.section !== 'batches')
 const isSubpage = computed(() => props.section !== 'hub')

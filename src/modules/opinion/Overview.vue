@@ -172,7 +172,13 @@ function onDonutSelect(label: string) {
                 <MediaBadge :source-id="t.primaryPost.sourceId" size="sm" />
                 <span class="num">聚合 {{ t.postCount }} 条 · {{ t.platformCount }} 平台{{ t.repostCount ? ` · ${t.repostCount} 处转载` : '' }}</span>
                 <UiTag v-if="t.snapshotCount" tone="red" size="sm" :icon="ShieldAlert">保全快照 {{ t.snapshotCount }}</UiTag>
-                <span v-else-if="t.crossMatches.length" class="tc-cross"><Link2 :size="12" />跨库命中 <b class="num">{{ t.crossMatches.length }}</b></span>
+                <button
+                  v-if="t.crossMatches.length"
+                  type="button"
+                  class="tc-cross-btn"
+                  :title="`点击穿透至：${t.crossMatches[0]!.sourceType} · ${t.crossMatches[0]!.title}`"
+                  @click="router.push(t.crossMatches[0]!.to)"
+                ><Link2 :size="12" />跨库命中 <b class="num">{{ t.crossMatches.length }}</b><ArrowUpRight :size="11" /></button>
               </div>
               <div class="tc-foot">
                 <span class="tc-status" :class="{ done: t.statusBucket === 'handled' }" :title="t.statusText">{{ t.statusText }}</span>
@@ -343,6 +349,8 @@ function onDonutSelect(label: string) {
 .tc-sum{font-size:12.5px;line-height:1.6;color:var(--text-2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-height:40px}
 .tc-meta{display:flex;align-items:center;flex-wrap:wrap;gap:7px;font-size:12px;color:var(--text-3)}
 .tc-cross{display:inline-flex;align-items:center;gap:3px;font-size:12px;color:var(--ai);font-weight:500}
+.tc-cross-btn{display:inline-flex;align-items:center;gap:3px;padding:1px 7px;border-radius:999px;font-size:11.5px;font-weight:600;color:var(--red);background:var(--red-25);border:1px solid var(--red-line);cursor:pointer;transition:all 150ms}
+.tc-cross-btn:hover{background:var(--red);color:#fff;border-color:var(--red)}
 .tc-foot{margin-top:auto;padding-top:9px;border-top:1px dashed var(--line);display:flex;align-items:center;justify-content:space-between;gap:10px}
 .tc-acts{display:inline-flex;align-items:center;gap:12px;flex:none}
 .link-act{font-size:12.5px;color:var(--text-2);font-weight:500}

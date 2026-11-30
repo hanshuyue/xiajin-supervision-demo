@@ -11,10 +11,9 @@ describe('夏津县全域完整三维楼宇与景观沙盘建模', () => {
     expect(scene.buildingCount).toBe(XIAJIN_BUILDING_COUNT)
     expect(scene.buildingCount).toBeGreaterThanOrEqual(3000)
 
-    // 景观台基（公园绿地 + 湖泊水系）与微缩树阵完整性
-    expect(scene.zones.filter(z => z.kind === 'park').length).toBeGreaterThanOrEqual(15)
-    expect(scene.zones.filter(z => z.kind === 'water').length).toBeGreaterThanOrEqual(4)
-    expect(scene.trees.length).toBeGreaterThanOrEqual(200)
+    // 已彻底移除手绘假公园与假池塘覆盖（避免遮挡华夏新城 A 区等真实小区与高德真实水系）
+    expect(scene.zones.length).toBe(0)
+    expect(Array.isArray(scene.trees)).toBe(true)
 
     const countsByTown = new Map<string, number>()
     const roofStyles = new Set<string>()

@@ -4,6 +4,8 @@ import { Compass, RotateCcw, Orbit, Layers, Radio } from 'lucide-vue-next'
 import AmapXiajin, { type AmapLayerMode } from './AmapXiajin.vue'
 import WeatherCanvas from './WeatherCanvas.vue'
 import SolarWeatherHud from './SolarWeatherHud.vue'
+import RiskPointDrawer from './RiskPointDrawer.vue'
+import type { RiskItem } from '@/stores/risk'
 import {
   buildFallbackForecast, fetchXiajinWeather,
   type WeatherKind, type WeatherSimMode, type XiajinWeatherForecast,
@@ -31,7 +33,9 @@ export interface TownMetaInfo {
 
 const props = withDefaults(defineProps<{
   data: Record<string, { count: number; level: RiskLevel | null }>
+  items?: RiskItem[]
   selected?: string
+  focusedRiskId?: string
   legend?: boolean
   initialMode?: MapViewMode
   forceDark?: boolean
@@ -41,6 +45,7 @@ const props = withDefaults(defineProps<{
   dispatchTowns?: string[]
   townMeta?: Record<string, TownMetaInfo>
 }>(), {
+  items: () => [],
   legend: true,
   initialMode: '3d',
   forceDark: false,
@@ -48,7 +53,11 @@ const props = withDefaults(defineProps<{
   fullbleed: false,
 })
 
-const emit = defineEmits<{ select: [townId: string]; 'update:mode': [mode: MapViewMode] }>()
+const emit = defineEmits<{
+  select: [townId: string]
+  'focus-risk': [riskId: string]
+  'update:mode': [mode: MapViewMode]
+}>()
 
 // 双引擎状态：有高德 Key 且未失败时默认启用真实高德地图
 const amapFailed = ref(false)
@@ -256,14 +265,34 @@ const stageTransform = computed(() => {
 
 const highCount = computed(() => cells.value.filter(c => c.info.level === 'high').length)
 const midCount = computed(() => cells.value.filter(c => c.info.level === 'mid').length)
+
+const offlineFocusedId = ref(props.focusedRiskId || '')
+watch(() => props.focusedRiskId, id => { offlineFocusedId.value = id || '' })
+const offlineFocusedRisk = computed(() => props.items.find(i => i.id === offlineFocusedId.value) || null)
+const offlineRiskDots = computed(() => {
+  const list = props.selected ? props.items.filter(i => i.town === props.selected) : props.items.filter(i => i.level === 'high').slice(0, 12)
+  return list
+    .filter(i => i.lngLat)
+    .map(i => {
+      const [x, y] = lngLatToSvg(i.lngLat!)
+      return { item: i, x, y }
+    })
+})
+function selectOfflineRisk(item: RiskItem) {
+  offlineFocusedId.value = item.id
+  emit('focus-risk', item.id)
+  if (item.town && props.selected !== item.town) emit('select', item.town)
+}
 </script>
 
 <template>
-  <!-- 引擎 1：真实高德地图 JS API 2.0（免费基础版） -->
+  <!-- 引擎 1：真实高德地图 JS API 2.0（免费基础版 + 1:1 实景建筑） -->
   <AmapXiajin
     v-if="engine === 'amap' && !amapFailed"
     :data="data"
+    :items="items"
     :selected="selected"
+    :focused-risk-id="focusedRiskId"
     :mode="amapMode"
     :force-dark="forceDark"
     :compact="compact"
@@ -273,6 +302,7 @@ const midCount = computed(() => cells.value.filter(c => c.info.level === 'mid').
     :town-meta="townMeta"
     :style="minHeight && !fullbleed ? { height: `${minHeight}px` } : undefined"
     @select="id => emit('select', id)"
+    @focus-risk="id => emit('focus-risk', id)"
     @update:mode="onAmapModeChange"
     @fallback="onAmapFallback"
   />
@@ -293,7 +323,6 @@ const midCount = computed(() => cells.value.filter(c => c.info.level === 'mid').
     <div v-if="is3D" class="st-horizon" aria-hidden="true" />
 
     <SolarWeatherHud
-      v-if="settingsOpen"
       :forecast="forecast"
       :loading-weather="loadingWeather"
       :weather-sim="weatherSim"
@@ -443,8 +472,30 @@ const midCount = computed(() => cells.value.filter(c => c.info.level === 'mid').
           <text y="2.6" text-anchor="middle" class="hq-seal">纪</text>
           <text x="-9.5" y="2.6" text-anchor="end" class="hq-text">县纪委</text>
         </g>
+
+        <g
+          v-for="pt in offlineRiskDots"
+          :key="'rp-' + pt.item.id"
+          class="offline-risk-pt"
+          :class="{ sel: offlineFocusedId === pt.item.id }"
+          :transform="`translate(${pt.x.toFixed(1)},${pt.y.toFixed(1)})`"
+          @click.stop="selectOfflineRisk(pt.item)"
+        >
+          <circle r="6.5" class="orp-ring" />
+          <circle r="3.4" class="orp-dot" />
+          <title>{{ pt.item.village || pt.item.siteName }} · {{ pt.item.title }}</title>
+        </g>
       </svg>
     </div>
+
+    <RiskPointDrawer
+      :item="offlineFocusedRisk"
+      :dark="isDark"
+      :orbiting="orbiting"
+      :fullbleed="fullbleed"
+      @close="offlineFocusedId = ''; emit('focus-risk', '')"
+      @toggle-orbit="orbiting = !orbiting"
+    />
 
     <div
       v-if="hot"
@@ -654,5 +705,8 @@ const midCount = computed(() => cells.value.filter(c => c.info.level === 'mid').
 @keyframes radarPulse{0%{opacity:.85;transform:scale(.65)}75%{opacity:0;transform:scale(2.1)}100%{opacity:0}}
 @media(prefers-reduced-motion:reduce){.water-flow,.road-flow,.arc-flow,.radar-pulse,.hq-halo{animation:none}}
 @media(max-width:1100px){.sandtable.fullbleed .st-stage{padding:80px 24px 80px}}
-.map-settings{pointer-events:auto;align-self:flex-end;min-height:36px;padding:6px 12px;border:1px solid var(--map-hud-border);border-radius:8px;background:var(--map-hud-bg);color:var(--map-hud-ink);font-size:13px;white-space:nowrap}.hud-bar{flex-wrap:wrap}.map-settings:hover{border-color:var(--red)}
+.map-settings{pointer-events:auto;align-self:flex-end;min-height:32px;padding:5px 11px;border:1px solid var(--map-hud-border);border-radius:8px;background:var(--map-hud-bg);color:var(--map-hud-ink);font-size:12px;font-weight:600;white-space:nowrap;backdrop-filter:blur(10px);transition:all 160ms}.hud-bar{flex-wrap:wrap}.map-settings:hover{border-color:var(--red);color:var(--red)}
+.sandtable.is-dark .map-settings{background:rgba(14,20,32,.90);border-color:rgba(242,207,141,.30);color:#E5EDF8}
+.sandtable.is-dark .map-settings:hover{border-color:#F2CF8D;color:#F2CF8D}
+.offline-risk-pt{cursor:pointer}.orp-ring{fill:rgba(225,29,72,.2);stroke:#E11D48;stroke-width:.9}.orp-dot{fill:#E11D48;stroke:#FFF7E6;stroke-width:1}.offline-risk-pt.sel .orp-dot{fill:#F59E0B;r:4.5}
 </style>

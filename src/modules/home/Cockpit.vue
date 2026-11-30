@@ -4,9 +4,10 @@ import { useRouter } from 'vue-router'
 import {
   ArrowRight, Play, Pause, Moon, Sun, Maximize2, Minimize2, Palette,
   Inbox, Siren, ShieldAlert, ClipboardList, AlarmClock, Scale,
-  Bot, Radio, Building2, ChevronRight, Sparkles, Compass, PanelLeftClose, PanelLeftOpen, X, MapPin,
+  Bot, Radio, Building2, ChevronRight, ChevronLeft, Sparkles, Compass, PanelLeftClose, PanelLeftOpen, X, MapPin, Crosshair,
 } from 'lucide-vue-next'
 import BrandMark from '@/app/BrandMark.vue'
+import DemoGuideBar from '@/app/DemoGuideBar.vue'
 import TownHeatMap, { type MapViewMode, type TownMetaInfo } from '@/charts/TownHeatMap.vue'
 import TownStrip from '@/charts/TownStrip.vue'
 import { theme, themes, applyTheme } from '@/app/theme'
@@ -47,6 +48,7 @@ watch(darkScreen, d => {
 })
 
 const selectedTown = ref('')
+const focusedRiskId = ref('')
 const selectedDomain = ref('')
 const chapter = ref(0)
 const touring = ref(false)
@@ -55,6 +57,16 @@ const pureMap = ref(false)
 const themePop = ref(false)
 const rightTab = ref<'linkage' | 'opinion'>('linkage')
 const isFs = ref(false)
+
+function setCockpitMode(m: 'brief' | 'dispatch') {
+  cockpitMode.value = m
+  pureMap.value = false
+}
+
+function stepChapter(delta: number) {
+  chapter.value = (chapter.value + delta + chapters.length) % chapters.length
+  tourTick.value++
+}
 
 // 实时时钟
 const nowClock = ref('')
@@ -108,7 +120,7 @@ watch(chapter, idx => {
   selectedDomain.value = ''
   if (idx === 1 && !selectedTown.value && topTowns.value[0]) {
     selectedTown.value = topTowns.value[0].id
-  } else if (idx !== 1) {
+  } else if (idx !== 1 && !touring.value && !focusedRiskId.value) {
     selectedTown.value = ''
   }
   if (idx === 4) rightTab.value = 'opinion'
@@ -154,6 +166,7 @@ const spotlightTown = computed(() => {
     total: list.length,
     high: list.filter(x => x.level === 'high').length,
     mid: list.filter(x => x.level === 'mid').length,
+    low: list.filter(x => x.level === 'low').length,
     overdue: meta?.overdue || 0,
     topDomain: meta?.topDomain || '暂无高发领域',
   }
@@ -168,9 +181,9 @@ const dispatchTowns = computed(() => {
   return [...ids]
 })
 
-// 核心 6 KPI
+// 核心 6 KPI（与当前章节/镇街范围严格同口径）
 const pendingClues = computed(() => clues.list.filter(c => !c.state.done && !c.state.invalid && !c.state.mergedInto && (!selectedTown.value || c.town === selectedTown.value)))
-const openFindings = computed(() => sup.all.filter(x => !sup.decisions[x.id] && (!selectedTown.value || x.town === selectedTown.value)))
+const openScopedCount = computed(() => scopedItems.value.filter(x => x.status === 'open').length)
 const highRiskCount = computed(() => scopedItems.value.filter(x => x.level === 'high').length)
 const doingTasks = computed(() => system.tasks.filter(t => t.status === '处理中'))
 const doneTasks = computed(() => system.tasks.filter(t => t.status === '已完成'))
@@ -178,7 +191,7 @@ const overdueTotal = computed(() => system.overdue.length + clues.list.filter(c 
 
 const kpis = computed(() => [
   { label: '待处置线索', value: pendingClues.value.length, unit: '条', sub: `高价值 ${pendingClues.value.filter(c => c.grading.highValue).length} 条`, tone: '#B81C28', icon: Inbox, to: '/clues/ledger' },
-  { label: '预警疑点总数', value: scopedItems.value.length, unit: '条', sub: `穿透待研判 ${openFindings.value.length} 条`, tone: '#D97706', icon: Siren, to: '/supervision/riskmap' },
+  { label: '预警疑点总数', value: scopedItems.value.length, unit: '条', sub: `待研判 ${openScopedCount.value} 条`, tone: '#D97706', icon: Siren, to: '/supervision/riskmap' },
   { label: '红色疑点总数', value: highRiskCount.value, unit: '条', sub: `橙色 ${scopedItems.value.filter(x => x.level === 'mid').length} 条`, tone: '#DC2626', icon: ShieldAlert, to: '/supervision/riskmap' },
   { label: '办理中任务', value: doingTasks.value.length, unit: '项', sub: `已办结 ${doneTasks.value.length} 项`, tone: '#237853', icon: ClipboardList, to: '/home/tasks' },
   { label: '超期督办事项', value: overdueTotal.value, unit: '项', sub: `任务超期 ${system.overdue.length} 项`, tone: '#C8601A', icon: AlarmClock, to: '/clues/linkage' },
@@ -290,9 +303,24 @@ const sparkPath = computed(() => {
 
 const urgentList = computed(() => {
   if (selectedTown.value) {
-    return scopedItems.value.slice(0, 4).map(i => ({
-      id: i.id, title: i.title, sub: `${townName(selectedTown.value)} · ${i.domain}`,
-      tag: i.status === 'confirmed' ? '已转核查' : '待研判', tone: i.level === 'high' ? 'high' : 'mid', to: i.to,
+    // 优先交错展示不同领域的高危疑点，点击直接穿透地图定位
+    const sorted = [...scopedItems.value].sort((a, b) => ({ high: 0, mid: 1, low: 2 }[a.level] - { high: 0, mid: 1, low: 2 }[b.level]))
+    const picked: typeof sorted = []
+    const seenDom = new Set<string>()
+    for (const item of sorted) {
+      if (!seenDom.has(item.domain)) {
+        seenDom.add(item.domain)
+        picked.push(item)
+      }
+      if (picked.length >= 4) break
+    }
+    for (const item of sorted) {
+      if (picked.length >= 4) break
+      if (!picked.some(p => p.id === item.id)) picked.push(item)
+    }
+    return picked.map(i => ({
+      id: i.id, title: i.title, sub: `${i.village || townName(selectedTown.value)} · ${i.domain}`,
+      tag: i.processStage || (i.status === 'confirmed' ? '已转核查' : '待研判'), tone: i.level === 'high' ? 'high' : 'mid', to: i.to, canFocus: true,
     }))
   }
   return [...doingTasks.value]
@@ -300,7 +328,7 @@ const urgentList = computed(() => {
     .slice(0, 4)
     .map(t => ({
       id: t.id, title: t.title, sub: `${moduleOf(t.module)?.short || '核查'} · ${t.assignee} · 限 ${t.deadline.slice(5)}`,
-      tag: t.deadline < today() ? '已超期' : '办理中', tone: t.deadline < today() ? 'high' : 'mid', to: `/home/tasks?id=${t.id}`,
+      tag: t.deadline < today() ? '已超期' : '办理中', tone: t.deadline < today() ? 'high' : 'mid', to: `/home/tasks?id=${t.id}`, canFocus: false,
     }))
 })
 
@@ -319,8 +347,8 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
     <header class="ck-head">
       <div class="ck-hl">
         <div class="ck-seg">
-          <button type="button" :class="{ on: cockpitMode === 'brief' }" @click="cockpitMode = 'brief'">汇报叙事态</button>
-          <button type="button" :class="{ on: cockpitMode === 'dispatch' }" @click="cockpitMode = 'dispatch'">日常调度态</button>
+          <button type="button" :class="{ on: cockpitMode === 'brief' && !pureMap }" @click="setCockpitMode('brief')">汇报叙事态</button>
+          <button type="button" :class="{ on: cockpitMode === 'dispatch' && !pureMap }" @click="setCockpitMode('dispatch')">日常调度态</button>
         </div>
         <button type="button" class="ck-btn" :class="{ on: pureMap }" @click="pureMap = !pureMap">
           <component :is="pureMap ? PanelLeftOpen : PanelLeftClose" :size="13" />{{ pureMap ? '展开双栏' : '纯图模式' }}
@@ -371,13 +399,16 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
       <div class="ck-map-layer">
         <TownHeatMap
           :data="mapHeat"
+          :items="chapterItems"
           :selected="selectedTown"
+          :focused-risk-id="focusedRiskId"
           :initial-mode="mapMode"
           :force-dark="darkScreen"
           :dispatch-towns="dispatchTowns"
           :town-meta="townMeta"
           fullbleed
-          @select="id => selectedTown = selectedTown === id ? '' : id"
+          @select="id => { selectedTown = selectedTown === id ? '' : id; if (!selectedTown) focusedRiskId = '' }"
+          @focus-risk="id => focusedRiskId = id"
           @update:mode="m => mapMode = m"
         />
       </div>
@@ -411,34 +442,40 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
         </nav>
 
         <div class="ck-brief">
-          <span class="cb-tag" :title="businessDateLabel()"><Sparkles :size="11" />{{ touring ? '巡演播报' : '专题研判' }}</span>
+          <span class="cb-tag" :title="businessDateLabel()"><Sparkles :size="11" />{{ touring ? `巡演 ${chapter + 1}/5` : '专题研判' }}</span>
+          <div v-if="touring" class="cb-tour-nav">
+            <button type="button" title="上一章" @click="stepChapter(-1)"><ChevronLeft :size="12" /></button>
+            <button type="button" title="暂停巡演" @click="touring = false"><Pause :size="11" /></button>
+            <button type="button" title="下一章" @click="stepChapter(1)"><ChevronRight :size="12" /></button>
+          </div>
           <p :title="chapterBrief">{{ businessDateLabel() }} · {{ chapterBrief }}</p>
           <button v-if="selectedDomain" type="button" class="cb-chip" @click="selectedDomain = ''">{{ selectedDomain }} <X :size="11" /></button>
           <RouterLink v-if="selectedTown" :to="`/supervision/riskmap?town=${townName(selectedTown)}`" class="cb-go">下钻明细 ›</RouterLink>
-          <button v-if="selectedTown" type="button" class="cb-clear" @click="selectedTown = ''">返回全县</button>
+          <button v-if="selectedTown" type="button" class="cb-clear" @click="selectedTown = ''; focusedRiskId = ''">返回全县</button>
         </div>
       </section>
 
-      <!-- 选中乡镇浮窗廉情体检卡 -->
-      <aside v-if="spotlightTown" class="ck-spotlight" aria-label="选中乡镇廉情速览">
+      <!-- 选中乡镇浮窗廉情体检卡（聚焦具体可疑点抽屉时自动让位） -->
+      <aside v-if="spotlightTown && !focusedRiskId" class="ck-spotlight" aria-label="选中乡镇廉情速览">
         <header class="sp-head">
           <div class="sp-title">
             <MapPin :size="14" class="sp-ic" />
             <strong>{{ spotlightTown.name }}</strong>
             <span class="sp-kind">{{ divisionLabel(spotlightTown.kind) }}</span>
           </div>
-          <button type="button" class="sp-close" aria-label="关闭乡镇速览" @click="selectedTown = ''"><X :size="13" /></button>
+          <button type="button" class="sp-close" aria-label="关闭乡镇速览" @click="selectedTown = ''; focusedRiskId = ''"><X :size="13" /></button>
         </header>
-        <div class="sp-nums">
-          <div><b class="num c-red">{{ spotlightTown.high }}</b><span>红色预警</span></div>
-          <div><b class="num c-mid">{{ spotlightTown.mid }}</b><span>橙色预警</span></div>
-          <div><b class="num c-warn">{{ spotlightTown.overdue }}</b><span>超期督办</span></div>
+        <div class="sp-nums four">
+          <div><b class="num c-red">{{ spotlightTown.high }}</b><span>红警</span></div>
+          <div><b class="num c-mid">{{ spotlightTown.mid }}</b><span>橙警</span></div>
+          <div><b class="num c-low">{{ spotlightTown.low }}</b><span>黄关</span></div>
+          <div><b class="num c-warn">{{ spotlightTown.overdue }}</b><span>超期</span></div>
         </div>
-        <p class="sp-meta">高发领域：<b>{{ spotlightTown.topDomain }}</b></p>
+        <p class="sp-meta">高发领域：<b>{{ spotlightTown.topDomain }}</b>（共 {{ spotlightTown.total }} 条）</p>
         <p class="sp-meta">样例村社：{{ spotlightTown.villages.join('、') }}</p>
         <div class="sp-acts">
           <RouterLink :to="`/supervision/riskmap?town=${spotlightTown.name}`" class="sp-btn pri">进入风险明细 →</RouterLink>
-          <RouterLink to="/clues/linkage" class="sp-btn">县乡联动</RouterLink>
+          <RouterLink :to="`/clues/linkage?town=${encodeURIComponent(spotlightTown.name)}`" class="sp-btn">县乡联动</RouterLink>
         </div>
       </aside>
 
@@ -491,7 +528,7 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
         </div>
 
         <div class="r-block">
-          <div class="rb-title"><span>集中整治三大领域</span><RouterLink to="/supervision/campaign">专题 ›</RouterLink></div>
+          <div class="rb-title"><span>集中整治三大领域<em v-if="selectedTown" class="scope-tag">全县</em></span><RouterLink to="/supervision/campaign">专题 ›</RouterLink></div>
           <div class="camp-list">
             <RouterLink v-for="c in campaignBars" :key="c.label" :to="c.to" class="camp-item">
               <div class="ci-top"><span>{{ c.label }}</span><b class="num">{{ c.done }}/{{ c.total }} · {{ c.pct }}%</b></div>
@@ -501,7 +538,7 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
         </div>
 
         <div class="r-block">
-          <div class="rb-title"><span>重点预警镇街 TOP5</span><small>点击地图飞转</small></div>
+          <div class="rb-title"><span>重点预警镇街 TOP5<em v-if="selectedTown" class="scope-tag">全县</em></span><small>点击地图飞转</small></div>
           <ol class="t-rank">
             <li v-for="(t, i) in topTowns" :key="t.id" :class="{ on: selectedTown === t.id }" @click="selectedTown = selectedTown === t.id ? '' : t.id">
               <span class="tr-no num">{{ i + 1 }}</span>
@@ -565,7 +602,15 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
           </div>
           <ul class="urg-list">
             <li v-for="u in urgentList" :key="u.id">
-              <RouterLink :to="u.to">
+              <div v-if="u.canFocus" class="ul-row" :class="{ on: focusedRiskId === u.id }" @click="focusedRiskId = u.id">
+                <div class="ul-m">
+                  <strong>{{ u.title }}</strong>
+                  <small>{{ u.sub }}</small>
+                </div>
+                <span class="ul-loc" title="地图精准飞转定位"><Crosshair :size="12" /></span>
+                <span class="ul-tag" :class="u.tone">{{ u.tag }}</span>
+              </div>
+              <RouterLink v-else :to="u.to">
                 <div class="ul-m">
                   <strong>{{ u.title }}</strong>
                   <small>{{ u.sub }}</small>
@@ -606,10 +651,11 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
           :selected="selectedTown"
           :total-override="chapterItems.length"
           :dark="darkScreen"
-          @select="id => selectedTown = id"
+          @select="id => { selectedTown = id; if (!id) focusedRiskId = '' }"
         />
       </section>
     </main>
+    <DemoGuideBar :dark="darkScreen" cockpit />
   </div>
 </template>
 
@@ -710,10 +756,20 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
 .sp-close{width:22px;height:22px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;color:var(--text-3)}
 .sp-close:hover{background:var(--surface-3);color:var(--text)}
 .sp-nums{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
+.sp-nums.four{grid-template-columns:repeat(4,1fr)}
 .sp-nums div{padding:5px 4px;border-radius:6px;background:var(--surface-2);border:1px solid var(--line);text-align:center}
 .sp-nums b{display:block;font-size:16px;font-weight:800;line-height:1.15}
-.sp-nums span{font-size:12px;color:var(--text-3)}
+.sp-nums span{font-size:11px;color:var(--text-3)}
 .c-warn{color:#D97706}
+.c-low{color:#B4820C}
+.cb-tour-nav{display:inline-flex;align-items:center;gap:2px;flex:none}
+.cb-tour-nav button{width:20px;height:20px;border-radius:4px;display:inline-flex;align-items:center;justify-content:center;background:var(--surface-3);color:var(--text-2);cursor:pointer}
+.cb-tour-nav button:hover{background:var(--red);color:#fff}
+.scope-tag{font-style:normal;font-size:10px;font-weight:600;padding:0 5px;border-radius:3px;background:var(--surface-3);color:var(--text-3);margin-left:4px}
+.ul-row{display:flex;align-items:center;gap:7px;padding:6px 8px;border-radius:6px;background:var(--surface-2);border:1px solid var(--line);cursor:pointer;transition:border-color 150ms,background 150ms}
+.ul-row:hover,.ul-row.on{border-color:var(--red-line);background:var(--red-25)}
+.ul-loc{color:var(--red);opacity:.78;display:inline-flex;flex:none}
+.ck-dark .ul-loc{color:#F2CF8D}
 .sp-meta{font-size:12px;color:var(--text-2);line-height:1.45}
 .sp-meta b{color:var(--text)}
 .sp-acts{display:grid;grid-template-columns:1.35fr 1fr;gap:6px;padding-top:4px}
@@ -732,6 +788,7 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
 .cockpit.pure-map .ck-top-overlay,.cockpit.pure-map .ck-bottom-strip,.cockpit.pure-map .ck-reticle{left:24px;right:24px}
 .cockpit.pure-map .ck-spotlight{right:24px}
 .cockpit.pure-map :deep(.amap-wrap.fullbleed .hud-bar),.cockpit.pure-map :deep(.sandtable.fullbleed .hud-bar){left:24px;right:24px}
+.cockpit.pure-map :deep(.rp-drawer.fullbleed){right:24px}
 
 .rail-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:6px;border-bottom:1px solid var(--line)}
 .rh-ribbon{display:inline-flex;align-items:center;height:23px;padding:0 11px;border-radius:4px 12px 12px 4px;background:linear-gradient(135deg,var(--ck-plaque-start),var(--ck-plaque-end));color:#FFF8EB;font-size:12px;font-weight:700;letter-spacing:.04em}

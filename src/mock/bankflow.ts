@@ -284,6 +284,59 @@ export function seedBankBatches(): BankBatch[] {
     }),
   ]
 
+  // —— 贯通全站头条闭环（SZ-HT-2026-018 / XF-2026-0102 / AJ-2026-012）：东李镇和盛村村主任张某军及关联方资金穿透 ——
+  const b3 = 'PC-202611-03'
+  const b3Txs: BankTransaction[] = [
+    tx(b3, 1, {
+      bank: '农商行', sourceFile: '山东农商行明细_张某军_2026.xlsx',
+      time: '2026-03-18 11:20:05', direction: 'in', amount: 12000, balance: 58600,
+      counterparty: '禾川农机服务社', counterpartyAccount: '6231****5502',
+      counterpartyRelation: '企业', summary: '和盛村村北场地首期租金（入村公账对照）', channel: '对公转入',
+    }),
+    tx(b3, 2, {
+      bank: '农商行', sourceFile: '山东农商行明细_张某军_2026.xlsx',
+      time: '2026-06-29 23:18:40', direction: 'in', amount: 24000, balance: 82600,
+      counterparty: '禾川农机服务社', counterpartyAccount: '6231****5502',
+      counterpartyRelation: '企业', summary: '场地租金尾款（未入村集体账户，疑似坐收）', channel: '农商手机银行',
+    }),
+    tx(b3, 3, {
+      bank: '农商行', sourceFile: '山东农商行明细_张某军_2026.xlsx',
+      time: '2026-06-30 01:05:12', direction: 'out', amount: 23000, balance: 59600,
+      counterparty: '李某明（妻弟）', counterpartyAccount: '6228****9104',
+      counterpartyRelation: '关联人', summary: '深夜快转关联人周转', channel: '农商手机银行',
+    }),
+    tx(b3, 4, {
+      bank: '微信支付', sourceFile: '微信支付账单_张某军_2026.csv',
+      time: '2026-09-24 23:42:15', direction: 'in', amount: 15000, balance: 31200,
+      counterparty: '禾川农机服务社', counterpartyAccount: 'WX****5502',
+      counterpartyRelation: '企业', summary: '中秋节农机服务返利', channel: '微信转账',
+    }),
+    tx(b3, 5, {
+      bank: '工商银行', sourceFile: '工商银行明细_张某军_2026.csv',
+      time: '2026-08-11 10:15:00', direction: 'in', amount: 18000, balance: 92400,
+      counterparty: '鑫路建设工程有限公司', counterpartyAccount: '6222****7718',
+      counterpartyRelation: '企业', summary: '村级道路协调费第一笔', channel: '企业网银',
+    }),
+    tx(b3, 6, {
+      bank: '工商银行', sourceFile: '工商银行明细_张某军_2026.csv',
+      time: '2026-08-13 14:22:08', direction: 'in', amount: 18000, balance: 110400,
+      counterparty: '鑫路建设工程有限公司', counterpartyAccount: '6222****7718',
+      counterpartyRelation: '企业', summary: '村级道路协调费第二笔', channel: '企业网银',
+    }),
+    tx(b3, 7, {
+      bank: '工商银行', sourceFile: '工商银行明细_张某军_2026.csv',
+      time: '2026-08-15 16:40:30', direction: 'in', amount: 18000, balance: 128400,
+      counterparty: '鑫路建设工程有限公司', counterpartyAccount: '6222****7718',
+      counterpartyRelation: '企业', summary: '村级道路协调费第三笔', channel: '企业网银',
+    }),
+    tx(b3, 8, {
+      bank: '农商行', sourceFile: '山东农商行明细_张某军_2026.xlsx',
+      time: '2026-10-10 09:00:00', direction: 'in', amount: 3600, balance: 63200,
+      counterparty: '东李镇财政所补贴专户', counterpartyAccount: '3701****2201',
+      counterpartyRelation: '常规机构', summary: '村干部月度报酬代发', channel: '批量代发',
+    }),
+  ]
+
   return [
     {
       id: b1,
@@ -375,6 +428,51 @@ export function seedBankBatches(): BankBatch[] {
       },
       transactions: b2Txs.sort((a, b) => b.time.localeCompare(a.time)),
     },
+    {
+      id: b3,
+      name: '东李镇和盛村张某军（关联 SZ-HT-2026-018 / AJ-2026-012）资金穿透批次',
+      subjectName: '张某军',
+      subjectUnit: '东李镇和盛村村委会（村主任）',
+      importedAt: '2026-11-06 09:30',
+      periodStart: '2026-03-18',
+      periodEnd: '2026-10-10',
+      cleanSummary: {
+        fileCount: 3,
+        rawRows: 10,
+        importedRows: b3Txs.length,
+        duplicateRows: 2,
+        fixedFormatRows: 3,
+        skippedRows: 0,
+        banks: ['农商行', '工商银行', '微信支付'],
+        mappings: [
+          {
+            fileName: '山东农商行明细_张某军_2026.xlsx',
+            bank: '农商行',
+            rawRows: 5,
+            keptRows: 4,
+            dupRows: 1,
+            mapping: { time: '交易时间', direction: '借贷方向', amount: '发生额', balance: '余额', counterparty: '对方户名', counterpartyAccount: '对方账号', summary: '摘要', channel: '渠道' },
+          },
+          {
+            fileName: '工商银行明细_张某军_2026.csv',
+            bank: '工商银行',
+            rawRows: 4,
+            keptRows: 3,
+            dupRows: 1,
+            mapping: { time: '记账时间', direction: '借贷标志', amount: '交易金额', balance: '账户余额', counterparty: '对方户名', counterpartyAccount: '对方账号', summary: '摘要', channel: '交易渠道' },
+          },
+          {
+            fileName: '微信支付账单_张某军_2026.csv',
+            bank: '微信支付',
+            rawRows: 1,
+            keptRows: 1,
+            dupRows: 0,
+            mapping: { time: '交易时间', direction: '收/支', amount: '金额', counterparty: '交易对方', summary: '商品说明', channel: '支付方式' },
+          },
+        ],
+      },
+      transactions: b3Txs.sort((a, b) => b.time.localeCompare(a.time)),
+    },
   ]
 }
 
@@ -397,6 +495,12 @@ export function seedBankDecisions(): Record<string, ReviewDecision> {
       note: '待核实网点柜面取现用途及去向。',
       by: '监督专员',
       time: '2026-11-06 15:02',
+    },
+    'PC-202611-03-0002': {
+      status: 'focus',
+      note: '与三资合同 SZ-HT-2026-018 未收租金差额 24,000 元完全吻合，且 2 小时内深夜转出 23,000 元至妻弟李某明账户，已并入案卷 AJ-2026-012 固定书证。',
+      by: '监督专员',
+      time: '2026-11-06 11:20',
     },
   }
 }

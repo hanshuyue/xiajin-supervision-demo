@@ -43,6 +43,19 @@ const trend = computed(() => [
 ])
 const highValue = computed(() => clues.list.filter(c => (c.state.screened === '高价值' || c.grading.highValue) && !c.state.done && !c.state.mergedInto).slice(0, 5))
 const todo = computed(() => [...doing.value].sort((a, b) => a.deadline.localeCompare(b.deadline)).slice(0, 4))
+const recentAudit = computed(() => {
+  const out: typeof system.audit = []
+  let seenLogin = false
+  for (const a of system.audit) {
+    if (a.action === '登录') {
+      if (seenLogin) continue
+      seenLogin = true
+    }
+    out.push(a)
+    if (out.length >= 6) break
+  }
+  return out
+})
 
 // 沙盘专题视角切换
 const mapTopics = [
@@ -217,6 +230,7 @@ const greet = hour < 11 ? '上午好' : hour < 14 ? '中午好' : hour < 18 ? '�
         <div v-if="mapExpanded" class="sc-body">
           <TownHeatMap
             :data="topicHeat"
+            :items="topicItems"
             :selected="activeTown"
             :town-meta="townMeta"
             compact
@@ -267,7 +281,7 @@ const greet = hour < 11 ? '上午好' : hour < 14 ? '中午好' : hour < 18 ? '�
       </UiCard>
       <UiCard class="b-log" :icon="Activity" title="最新动态与审计留痕" flush>
         <template #extra><RouterLink v-if="system.can('audit')" to="/system/audit" class="more">审计日志 <ArrowUpRight :size="13" /></RouterLink></template>
-        <ul class="log"><li v-for="a in system.audit.slice(0, 6)" :key="a.id"><i /><div><strong>{{ a.user }} {{ a.action }} · {{ showCode(a.target) }}</strong><small>{{ a.detail }}</small></div><time class="num">{{ a.time.slice(11) || a.time.slice(5) }}</time></li></ul>
+        <ul class="log"><li v-for="a in recentAudit" :key="a.id"><i /><div><strong>{{ a.user }} {{ a.action }} · {{ showCode(a.target) }}</strong><small>{{ a.detail }}</small></div><time class="num">{{ a.time.slice(5) }}</time></li></ul>
       </UiCard>
     </div>
   </div>
@@ -319,16 +333,20 @@ const greet = hour < 11 ? '上午好' : hour < 14 ? '中午好' : hour < 18 ? '�
 /* Hero 双栏：左立体沙盘 + 右核心实数与急办 */
 .hero-split{display:flex;flex-direction:column;gap:16px}
 .sand-card{background:var(--card-bg,var(--surface));border:1px solid var(--card-border,var(--line));border-radius:var(--r-md);box-shadow:var(--card-edge,none),var(--shadow-1);overflow:hidden;display:flex;flex-direction:column;min-width:0}
-.sc-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 12px;padding:11px 16px;background:var(--cta-bg);color:#FFF8EB;border-bottom:1px solid rgba(242,207,141,.22)}
+.sc-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 12px;padding:11px 16px;background:var(--surface-2);color:var(--text);border-bottom:1px solid var(--line);transition:background 180ms,color 180ms}
+.sand-card.expanded .sc-head{background:var(--cta-bg);color:#FFF8EB;border-bottom-color:rgba(242,207,141,.22)}
 .sc-title{display:flex;align-items:center;gap:8px;min-width:0}
-.sc-dot{width:8px;height:8px;border-radius:50%;background:#F7D998;box-shadow:0 0 0 3px rgba(247,217,152,.22);flex:none}
+.sc-dot{width:8px;height:8px;border-radius:50%;background:var(--red);box-shadow:0 0 0 3px var(--red-25);flex:none}
+.sand-card.expanded .sc-dot{background:#F7D998;box-shadow:0 0 0 3px rgba(247,217,152,.22)}
 .sc-title strong{font-size:14.5px;font-weight:700;letter-spacing:.03em;white-space:normal}
-.sc-scope{font-size:11px;padding:1px 7px;border-radius:999px;background:rgba(247,217,152,.18);color:#F7D998;border:1px solid rgba(247,217,152,.35)}
+.sc-scope{font-size:11px;padding:1px 7px;border-radius:999px;background:var(--red-25);color:var(--red);border:1px solid var(--red-line)}
+.sand-card.expanded .sc-scope{background:rgba(247,217,152,.18);color:#F7D998;border-color:rgba(247,217,152,.35)}
 .sc-tabs{display:inline-flex;gap:3px;padding:2px;border-radius:7px;background:rgba(255,255,255,.08)}
 .sc-tabs button{height:24px;padding:0 10px;border-radius:5px;font-size:12px;color:rgba(255,255,255,.78);transition:all 160ms}
 .sc-tabs button:hover{color:#fff}
 .sc-tabs button.on{background:var(--red);color:#fff;font-weight:600}
-.sc-more{display:inline-flex;align-items:center;gap:3px;font-size:12px;color:#F7D998;font-weight:500;white-space:nowrap}
+.sc-more{display:inline-flex;align-items:center;gap:3px;font-size:12.5px;color:var(--red);font-weight:600;white-space:nowrap}
+.sand-card.expanded .sc-more{color:#F7D998}
 .sc-more:hover{text-decoration:underline}
 .sc-body{padding:12px;display:flex;flex-direction:column;gap:10px;flex:1}
 
