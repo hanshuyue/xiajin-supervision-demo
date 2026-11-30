@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { Bell, ChevronDown, ChevronRight, Lock, LogOut, RotateCcw, Search, Sparkles, Check, ServerCog, Clock3, PanelLeftClose, PanelLeftOpen, Database, Bot, FileCheck2, UserCheck, MonitorPlay, Palette } from 'lucide-vue-next'
 import BrandMark from './BrandMark.vue'
 import BusinessDateNotice from './BusinessDateNotice.vue'
+import ReturnToMap from './ReturnToMap.vue'
 import CommandPalette from './CommandPalette.vue'
 import AssistantPanel from './AssistantPanel.vue'
 import DemoGuideBar from './DemoGuideBar.vue'
@@ -182,6 +183,7 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); document.r
         </ol>
       </div>
       <BusinessDateNotice />
+      <ReturnToMap />
       <RouterView v-slot="{ Component, route: r }">
         <KeepAlive :max="20"><component :is="Component" :key="String(r.name)" /></KeepAlive>
       </RouterView>

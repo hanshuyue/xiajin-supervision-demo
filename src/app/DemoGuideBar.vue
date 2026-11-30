@@ -32,9 +32,9 @@ function setOpen(v: boolean) {
 const tourSteps = [
   {
     key: 'cockpit',
-    short: '① 全域态势',
-    title: '全县三维立体态势总览',
-    talk: '覆盖 10 镇 2 乡 2 街道与 1 个省级经开区，高德 1:1 实景建筑叠加县界发光围栏、风险光柱与 3D 督办飞线。',
+    short: '① 镇街总览',
+    title: '镇街监督态势总览',
+    talk: '覆盖 10 镇 2 乡 2 街道与 1 个省级经开区，高德真实底图展示镇街分布，点击镇街后展开该镇问题清单与示意点位。',
     to: '/cockpit',
     match: (p: string) => p.startsWith('/cockpit'),
   },

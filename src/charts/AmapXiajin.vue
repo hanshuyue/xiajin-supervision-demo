@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import { computed, onActivated, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Orbit, RotateCcw, Radio, Building2, LoaderCircle, ChevronRight, MapPin } from 'lucide-vue-next'
+import './map-hud.css'
+import { fitProjectedMap } from './map-screen-fit'
+import { computed, onActivated, onBeforeUnmount, onMounted, onDeactivated, ref, watch } from 'vue'
+import { Radio, LoaderCircle, ChevronRight, MapPin } from 'lucide-vue-next'
 import { loadAmap } from '@/app/amap'
 import { towns, divisionLabel, townName } from '@/mock/geo'
 import {
   countyOutlineLngLat, internalBordersLngLat, townPolygonsLngLat,
   townLayoutLngLat, townLabelOffsetLngLat, XIAJIN_HQ_LNGLAT,
-  amapCameraPresets, type MapPoint,
+  type MapPoint,
 } from '@/mock/xiajin-map'
-import { XIAJIN_BUILDING_COUNT } from '@/mock/xiajin-buildings'
 import {
   createAmapBuildingLayer,
   type AmapBuildingLayerHandle,
@@ -22,13 +23,19 @@ import {
 import WeatherCanvas from './WeatherCanvas.vue'
 import SolarWeatherHud from './SolarWeatherHud.vue'
 import RiskPointDrawer from './RiskPointDrawer.vue'
+import MapCameraControls from './MapCameraControls.vue'
+import { bindMapMouseCamera } from './map-mouse-camera'
+import { riskLocation } from '@/mock/risk-location'
+import { businessPlaceLabels } from '@/mock/risk-geo'
+import { geographicBounds, observeMapViewport, readMapViewport, viewportMargins } from './map-viewport'
+import { applyMapCameraPose, DEFAULT_MAP_TILT } from './map-camera-pose'
+import { groupTownIssues } from './map-issues'
 import { domainColors, type RiskItem } from '@/stores/risk'
 import type { RiskLevel } from '@/types'
 
 /**
- * 真实高德地图 JS API 2.0 + 1:1 实景楼宇 + 原生 WebGL 数字孪生沙盘引擎（严格零费用实现）
- * - 街区/小区级（zoom >= 14.5）：100% 由高德原生 AMap.Buildings 对标高德官方轮廓 1:1 实景建模挤出，
- *   配合 styleOpts 实现全县/经开区/县纪委/聚焦可疑点周边真楼分色高亮，彻底杜绝假楼或假湖遮挡真楼；
+ * 高德地图 JS API 2.0 + 原生建筑图层 + 既有 WebGL 沙盘建模。
+ * - 街区级使用 AMap.Buildings 与原有高度增强、分色样式；不是实测建筑模型。
  * - 县域宏观级（zoom < 15.2）：由原生 GLCustomLayer 渲染 5,400+ 栋宏观白模建筑群并随放大平滑让位，
  *   全缩放叠加县界 3D 发光围栏幕墙、3D 全息风险光柱、脉冲雷达环与 3D 抛物线流光督办飞线；
  * - 三级空间穿透：全县态势 → 镇街片区 → 村社/点位可疑标位（点击飞转定位并弹出站内穿透处置抽屉）。
@@ -46,6 +53,8 @@ const props = withDefaults(defineProps<{
   items?: RiskItem[]
   selected?: string
   focusedRiskId?: string
+  showDetail?: boolean
+  selectedVillage?: string
   mode: AmapLayerMode
   forceDark?: boolean
   compact?: boolean
@@ -55,6 +64,7 @@ const props = withDefaults(defineProps<{
   townMeta?: Record<string, AmapTownMeta>
 }>(), {
   items: () => [],
+  showDetail: true,
   forceDark: false,
   compact: false,
   fullbleed: false,
@@ -64,29 +74,43 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   select: [townId: string]
   'focus-risk': [riskId: string]
+  'select-village': [village: string]
   'update:mode': [mode: AmapLayerMode | 'offline']
   fallback: []
 }>()
 
 const mapEl = ref<HTMLDivElement | null>(null)
 const ready = ref(false)
-const camKey = ref('overview')
-const settingsOpen = ref(false)
 const orbiting = ref(false)
+const mouseRotate = defineModel<boolean>('mouseRotate', { default: true })
+const mouseDragging = ref(false)
+let ignoreMouseClicksUntil = 0
+let unbindMouseCamera: (() => void) | undefined
+function ignoreMouseClick() { return mouseDragging.value || performance.now() < ignoreMouseClicksUntil }
 const hoverId = ref('')
 const hoverPos = ref({ x: 50, y: 50 })
 const currentZoom = ref(10.9)
+const cameraTilt = defineModel<number>('tilt', { default: DEFAULT_MAP_TILT }), cameraBearing = defineModel<number>('bearing', { default: 0 })
+let viewIntent: 'scope' | 'manual' | 'preset' = 'scope'
+let lastScopeKey = ''
+let stopViewportObserver: (() => void) | undefined
+let disposing = false
 const focusedRiskIdLocal = ref(props.focusedRiskId || '')
+const showBuildings = defineModel<boolean>('showBuildings', { default: true })
+const showPlaceNames = defineModel<boolean>('showPlaceNames', { default: true })
 
 const layers = ref({
-  buildings: true,
+  buildings: showBuildings.value,
   borders: true,
   heat: false,
-  arcs: true,
-  radar: true,
+  arcs: false,
+  radar: false,
   pins: true,
   riskPoints: true,
+  placeNames: showPlaceNames.value,
 })
+watch([showBuildings, showPlaceNames], ([buildings, placeNames]) => { layers.value.buildings = buildings; layers.value.placeNames = placeNames })
+watch(() => [layers.value.buildings, layers.value.placeNames], ([buildings, placeNames]) => { showBuildings.value = buildings!; showPlaceNames.value = placeNames! })
 
 const isDark = computed(() => props.forceDark || props.mode === 'amap-night' || props.mode === 'amap-sat')
 
@@ -131,40 +155,12 @@ const highCount = computed(() => geoCells.value.filter(c => c.info.level === 'hi
 const midCount = computed(() => geoCells.value.filter(c => c.info.level === 'mid').length)
 
 // 当前应展示的村社/点位级可疑标位（宏观展示高危红点直达入口，镇街选中或放大后展示完整带标签标位）
-const visibleRiskPoints = computed(() => {
-  if (!layers.value.riskPoints || !props.items.length) return []
-  const list = props.items.filter(i => i.lngLat && i.lngLat.length === 2)
-  const detailed = Boolean(props.selected || focusedRisk.value || currentZoom.value >= 12.1)
-  if (!detailed) {
-    // 县域宏观下精选每镇首条红色高危可疑点作为轻盈脉动可点圆点，避免压挡镇街注记
-    const seenTown = new Set<string>()
-    const out: RiskItem[] = []
-    for (const item of list) {
-      if (item.level !== 'high' || !item.town) continue
-      if (seenTown.has(item.town)) continue
-      seenTown.add(item.town)
-      out.push(item)
-      if (out.length >= 8) break
-    }
-    return out
-  }
-  if (props.selected) {
-    const inTown = list.filter(i => i.town === props.selected)
-    if (focusedRisk.value && !inTown.some(x => x.id === focusedRisk.value!.id)) {
-      return [focusedRisk.value, ...inTown]
-    }
-    return inTown.slice(0, 28)
-  }
-  // 无特定镇街但已缩放至街区/镇区级：优先展示高危/中危点位
-  return [...list]
-    .sort((a, b) => {
-      const rank = (lv: RiskLevel) => lv === 'high' ? 3 : lv === 'mid' ? 2 : 1
-      return rank(b.level) - rank(a.level)
-    })
-    .slice(0, 32)
-})
-
-const showDetailedRiskLabels = computed(() => Boolean(props.selected || focusedRisk.value || currentZoom.value >= 12.1))
+const visibleRiskPoints = computed(() => focusedRisk.value && layers.value.riskPoints ? [focusedRisk.value] : [])
+const riskGroups = computed(() => layers.value.riskPoints ? groupTownIssues(props.items, props.selected).filter(g => !props.selectedVillage || g.key === props.selectedVillage) : [])
+const showDetailedRiskLabels = computed(() => Boolean(focusedRisk.value))
+const focusedLocation = computed(() => focusedRisk.value ? riskLocation(focusedRisk.value) : undefined)
+const placeLabels = computed(() => businessPlaceLabels(props.selected))
+const placeNameMarkers: any[] = []
 
 // AMap 实例及图层引用
 let AMapRef: any = null
@@ -181,7 +177,6 @@ let riskPointMarkers: any[] = []
 let focusRing: any = null
 let hqMarker: any = null
 let orbitTimer: number | null = null
-let ro: ResizeObserver | null = null
 
 function levelColor(level: RiskLevel | null, dark: boolean) {
   if (level === 'high') return { fill: dark ? '#DC2626' : '#D9262E', opacity: dark ? 0.22 : 0.16, stroke: dark ? '#F87171' : '#C91519' }
@@ -241,10 +236,10 @@ function applyNativeBuildingStyle() {
     rejectTexture: true,
   })
   // 聚焦可疑点周边 ~130m 真实建筑赤金高亮锁定
-  if (focusedRisk.value?.lngLat) {
+  if (focusedRisk.value && focusedLocation.value && !focusedRisk.value.locationTarget?.modelBuilding) {
     const isDone = focusedRisk.value.processStage === '已办结'
     areas.push({
-      path: squareAround(focusedRisk.value.lngLat, 0.0014, 0.0011),
+      path: squareAround(focusedLocation.value, 0.0014, 0.0011),
       color1: isDone
         ? 'rgba(52, 211, 153, 0.98)'
         : focusedRisk.value.level === 'high'
@@ -274,68 +269,53 @@ function applyBaseMode() {
   if (roadNetLayer) roadNetLayer[isSat ? 'show' : 'hide']()
   if (!isSat) map.setMapStyle(resolveMapStyle())
 
-  if (props.mode === 'amap-road') {
-    camKey.value = 'top'
-    map.setPitch(0, false, 400)
-    map.setRotation(0, false, 400)
-  } else if (isSat) {
-    camKey.value = 'overview'
-    fitCounty(18)
-    map.setRotation(0, false, 400)
-  } else {
-    camKey.value = 'overview'
-    fitCounty(46)
-    map.setRotation(-6, false, 400)
-  }
+  // Changing a basemap changes its layers only; the current location and heading stay put.
+  orbiting.value = false
   redrawOverlays()
 }
 
 function calcDefaultZoom() {
-  if (!props.fullbleed) return props.compact ? 10.0 : 10.4
-  const w = typeof window !== 'undefined' ? window.innerWidth : 1440
-  return w >= 1760 ? 11.3 : 10.95
+  return 10
 }
 
-function fitCounty(pitchOverride?: number) {
+function moveCamera(zoom: number, center: any, pose = { bearing: Number(map?.getRotation() || 0), tilt: Number(map?.getPitch() || 0) }) {
   if (!map) return
-  const targetZoom = calcDefaultZoom()
-  const targetCenter: MapPoint = props.fullbleed ? [116.012, 37.002] : [116.012, 36.996]
-  const targetPitch = pitchOverride ?? (props.mode === 'amap-road' ? 0 : props.mode === 'amap-sat' ? 18 : 46)
-  map.setZoomAndCenter(targetZoom, targetCenter, false, 380)
-  map.setPitch(targetPitch, false, 380)
-  currentZoom.value = targetZoom
+  // Apply one pose synchronously. Separate SDK animations can finish in a different order.
+  applyMapCameraPose(map, zoom, center, pose)
+  cameraBearing.value = normalizeBearing(pose.bearing); cameraTilt.value = pose.tilt
+  currentZoom.value = zoom
 }
 
-function applyCamera(key: string) {
+function fitGeography(points: MapPoint[], maxZoom = 14) {
+  if (!map || !AMapRef || !mapEl.value || !points.length) return
+  const bounds = geographicBounds(points)
+  const viewport = readMapViewport(mapEl.value.parentElement!, props.fullbleed)
+  const pose = { bearing: Number(map.getRotation() || 0), tilt: Number(map.getPitch() || 0) }
+  const [zoom, center] = map.getFitZoomAndCenterByBounds(new AMapRef.Bounds(bounds.southWest, bounds.northEast), viewportMargins(viewport), maxZoom)
+  moveCamera(zoom, center, pose)
+  if (map.lngLatToContainer && map.panBy && map.setZoom) {
+    fitProjectedMap(map, points, viewport, maxZoom)
+    currentZoom.value = Number(map.getZoom())
+  }
+}
+
+function fitCounty(tilt = DEFAULT_MAP_TILT) {
   if (!map) return
-  camKey.value = key
+  viewIntent = 'scope'
   orbiting.value = false
-  if (key === 'overview') {
-    clearFocusedRisk()
-    fitCounty(props.mode === 'amap-road' ? 0 : props.mode === 'amap-sat' ? 18 : 46)
-    map.setRotation(props.mode === 'amap-road' || props.mode === 'amap-sat' ? 0 : -6, false, 420)
-    return
-  }
-  if (key === 'top') {
-    fitCounty(0)
-    map.setRotation(0, false, 420)
-    return
-  }
-  const p = amapCameraPresets.find(c => c.key === key) || amapCameraPresets[0]!
-  map.setZoomAndCenter(p.zoom, p.center, false, 560)
-  map.setPitch(p.pitch, false, 560)
-  map.setRotation(p.rotation, false, 560)
-  currentZoom.value = p.zoom
+  map.setPitch(tilt, true)
+  map.setRotation(0, true)
+  cameraTilt.value = tilt; cameraBearing.value = 0
+  fitGeography(countyOutlineLngLat, 13)
 }
+
 
 function flyToTown(id: string) {
   if (!map) return
   orbiting.value = false
   if (!id) {
     clearFocusedRisk()
-    camKey.value = props.mode === 'amap-road' ? 'top' : 'overview'
     fitCounty()
-    map.setRotation(props.mode === 'amap-road' || props.mode === 'amap-sat' ? 0 : -6, false, 480)
     return
   }
   // 切换至另一镇街时若当前聚焦可疑点不属该镇则自动收起
@@ -344,13 +324,9 @@ function flyToTown(id: string) {
   }
   const cell = geoCells.value.find(c => c.id === id)
   if (!cell) return
-  camKey.value = ''
-  const isUrban = cell.kind === '街道' || cell.kind === '开发区' || cell.id === 'chengdong'
-  const targetZoom = isUrban ? 14.3 : 13.4
-  const targetPitch = props.mode === 'amap-road' ? 0 : props.mode === 'amap-sat' ? 24 : isUrban ? 54 : 48
-  map.setZoomAndCenter(targetZoom, cell.center, false, 620)
-  map.setPitch(targetPitch, false, 620)
-  currentZoom.value = targetZoom
+  viewIntent = 'scope'
+  // Frame the administrative boundary rather than centering on invented village offsets.
+  fitGeography(cell.path.length ? cell.path : [cell.center], 14.3)
 }
 
 function flyToRisk(item: RiskItem) {
@@ -359,16 +335,22 @@ function flyToRisk(item: RiskItem) {
   if (item.town && props.selected !== item.town) {
     emit('select', item.town)
   }
-  if (!map || !item.lngLat) return
+  const position = riskLocation(item)
+  if (!map || !position) return
   orbiting.value = false
-  camKey.value = ''
-  const targetZoom = 16.5
-  const targetPitch = props.mode === 'amap-road' ? 0 : props.mode === 'amap-sat' ? 32 : 58
-  map.setZoomAndCenter(targetZoom, item.lngLat, false, 680)
-  map.setPitch(targetPitch, false, 680)
-  if (props.mode !== 'amap-road') map.setRotation(-16, false, 680)
-  currentZoom.value = targetZoom
+  viewIntent = 'scope'
+  const targetZoom = item.locationTarget?.kind === 'building' ? 17.4 : item.locationAccuracy === 'verified' ? 16.5 : 15.2
+  moveCamera(targetZoom, position)
   redrawOverlays()
+}
+
+function flyToVillage(name: string) {
+  const group = groupTownIssues(props.items, props.selected).find(g => g.key === name)
+  const position = group?.position || placeLabels.value.find(p => p.village === name)?.lngLat
+  if (!map || !position) return
+  orbiting.value = false
+  viewIntent = 'scope'
+  moveCamera(15.2, position)
 }
 
 function clearFocusedRisk() {
@@ -382,19 +364,45 @@ function clearFocusedRisk() {
 function backToCounty() {
   clearFocusedRisk()
   emit('select', '')
-  applyCamera(props.mode === 'amap-road' ? 'top' : 'overview')
+  lastScopeKey = 'county'
+  fitCounty()
 }
 
 function backToTown() {
   const tid = focusedRisk.value?.town || props.selected || ''
   clearFocusedRisk()
+  emit('select-village', '')
+  lastScopeKey = `town:${tid}`
   if (tid) flyToTown(tid)
 }
 
+function syncScopeCamera(force = false) {
+  if (!map) return
+  focusedRiskIdLocal.value = props.focusedRiskId || ''
+  const item = focusedRisk.value
+  const key = item ? `risk:${item.id}` : props.selectedVillage ? `village:${props.selected}:${props.selectedVillage}` : props.selected ? `town:${props.selected}` : 'county'
+  weatherLocId.value = props.selected || 'county'
+  if (!force && key === lastScopeKey) return
+  lastScopeKey = key
+  if (item) flyToRisk(item)
+  else if (props.selectedVillage) flyToVillage(props.selectedVillage)
+  else if (props.selected) flyToTown(props.selected)
+  else fitCounty()
+  redrawOverlays()
+}
+
+function startManualCamera() { orbiting.value = false; viewIntent = 'manual' }
+
+function normalizeBearing(value: number) { return ((value + 180) % 360 + 360) % 360 - 180 }
+function setTilt(value: number) { startManualCamera(); cameraTilt.value = value; map?.setPitch(value, true) }
+function setBearing(value: number) { startManualCamera(); const target = normalizeBearing(value); cameraBearing.value = target; map?.setRotation(target, true) }
+function changeZoom(delta: number) { startManualCamera(); if (map) map.setZoom(Math.max(8, Math.min(20, Number(map.getZoom()) + delta))) }
+function panMap(x: number, y: number) { startManualCamera(); map?.panBy(x, y) }
 function resetView() {
   orbiting.value = false
-  clearFocusedRisk()
-  applyCamera(props.mode === 'amap-road' ? 'top' : 'overview')
+  map?.setRotation(0, true); map?.setPitch(DEFAULT_MAP_TILT, true)
+  cameraBearing.value = 0; cameraTilt.value = DEFAULT_MAP_TILT
+  syncScopeCamera(true)
 }
 
 function clearList(arr: any[]) {
@@ -431,16 +439,16 @@ function syncWebglFx() {
   const beacons: RiskBeaconInput[] = []
   const arcs: ArcTargetInput[] = []
 
-  if (focusedRisk.value?.lngLat) {
+  if (focusedRisk.value && focusedLocation.value) {
     // 聚焦具体可疑点：投放高精度点位光柱与县纪委直连 3D 抛物线流光飞线
     beacons.push({
       id: focusedRisk.value.id,
-      lngLat: focusedRisk.value.lngLat,
+      lngLat: focusedLocation.value,
       level: focusedRisk.value.processStage === '已办结' ? 'done' : focusedRisk.value.level,
       heightWeight: 1.55,
       focused: true,
     })
-    arcs.push({ lngLat: focusedRisk.value.lngLat, level: 'focus' })
+    arcs.push({ lngLat: focusedLocation.value, level: 'focus' })
   }
 
   for (const c of geoCells.value) {
@@ -479,10 +487,20 @@ function syncWebglFx() {
 function redrawOverlays() {
   if (!map || !AMapRef) return
   const dark = isDark.value
+  map.setFeatures(layers.value.placeNames ? ['bg', 'road', 'building', 'point'] : ['bg', 'road', 'building'])
+  clearList(placeNameMarkers)
+  if (layers.value.placeNames) for (const place of placeLabels.value) {
+    if (riskGroups.value.some(g => g.key === place.village) || focusedRisk.value?.village === place.village) continue
+    const marker = new AMapRef.Marker({ position: place.lngLat, content: `<button class="amap-place-label" aria-label="定位${escapeHtml(place.village)}演示片区">${escapeHtml(place.village)}<small>演示</small></button>`, anchor: 'bottom-center', zIndex: 120 })
+    marker.on('click', () => { if (!ignoreMouseClick()) emit('select-village', place.village) })
+    placeNameMarkers.push(marker)
+  }
+  if (placeNameMarkers.length) map.add(placeNameMarkers)
 
   // 0. 宏观 WebGL 白模 + 全缩放 3D 发光特效 + 高德原生 1:1 实景楼块联动
   const highIds = new Set(geoCells.value.filter(c => c.info.level === 'high').map(c => c.id))
   buildingGl?.sync(dark, weatherFog.value, props.selected || '', highIds, layers.value.buildings)
+  buildingGl?.setFocusedBuilding(focusedRisk.value?.locationTarget?.modelBuilding || null)
   syncWebglFx()
 
   if (nativeBuildings) {
@@ -588,6 +606,7 @@ function redrawOverlays() {
       })
     })
     poly.on('click', () => {
+      if (ignoreMouseClick()) return
       if (currentZoom.value >= 15.2) return
       emit('select', c.id)
     })
@@ -599,7 +618,7 @@ function redrawOverlays() {
   clearList(markerOverlays)
   if (focusRing) { map.remove(focusRing); focusRing = null }
   if (layers.value.pins) {
-    for (const c of geoCells.value) {
+    for (const c of geoCells.value.filter(() => !props.selected)) {
       const isSel = props.selected === c.id
       const lv = c.info.level || 'none'
       const kindCls = c.kind === '开发区' ? 'is-edz' : c.kind === '街道' ? 'is-sub' : ''
@@ -616,7 +635,7 @@ function redrawOverlays() {
       })
       mk.on('mouseover', () => { hoverId.value = c.id; updateHoverScreenPos(c.pinPos) })
       mk.on('mouseout', () => { if (hoverId.value === c.id) hoverId.value = '' })
-      mk.on('click', () => emit('select', c.id))
+      mk.on('click', () => { if (!ignoreMouseClick()) emit('select', c.id) })
       markerOverlays.push(mk)
     }
     map.add(markerOverlays)
@@ -625,8 +644,16 @@ function redrawOverlays() {
   // 4. 村社/小区/项目点位级可疑标位（点击直接飞转进入 1:1 实景建筑并弹出穿透处置抽屉）
   clearList(riskPointMarkers)
   const detailed = showDetailedRiskLabels.value
+  if (!focusedRisk.value) for (const group of riskGroups.value) {
+    const label = escapeHtml(group.label)
+    const content = `<button type="button" class="amap-issue-group" aria-label="查看${label}${group.items.length}条问题"><span>${label}</span><b>${group.items.length}条</b></button>`
+    const mk = new AMapRef.Marker({ position: group.position, content, anchor: 'bottom-center', zIndex: 150, cursor: 'pointer' })
+    mk.on('click', (ev: any) => { if (ignoreMouseClick()) return; ev?.originEvent?.stopPropagation?.(); emit('select-village', group.key) })
+    riskPointMarkers.push(mk)
+  }
   for (const item of visibleRiskPoints.value) {
-    if (!item.lngLat) continue
+    const position = riskLocation(item)
+    if (!position) continue
     const isFocused = focusedRisk.value?.id === item.id
     const dc = domainColors[item.domain] || '#C91519'
     const stCls = item.processStage === '已办结'
@@ -640,13 +667,14 @@ function redrawOverlays() {
       ? `<div class="amap-risk-pin ${stCls} ${isFocused ? 'focused' : ''} ${dark ? 'dark' : ''}" title="${titleTip}" style="--rc:${dc}"><span class="rp-dot"><i /></span><span class="rp-txt">${lbl}</span></div>`
       : `<div class="amap-risk-dot ${stCls} ${dark ? 'dark' : ''}" title="${titleTip}" style="--rc:${dc}"><i /></div>`
     const mk = new AMapRef.Marker({
-      position: item.lngLat,
+      position,
       content: html,
       anchor: detailed || isFocused ? 'bottom-center' : 'center',
       zIndex: isFocused ? 185 : item.level === 'high' ? 150 : 138,
       cursor: 'pointer',
     })
     mk.on('click', (ev: any) => {
+      if (ignoreMouseClick()) return
       ev?.originEvent?.stopPropagation?.()
       flyToRisk(item)
     })
@@ -655,11 +683,11 @@ function redrawOverlays() {
   if (riskPointMarkers.length) map.add(riskPointMarkers)
 
   // 5. 选中焦点光圈（若聚焦点位则缩小为 135m 精准靶环，否则为镇街定位圈）
-  if (focusedRisk.value?.lngLat) {
+  if (focusedRisk.value && focusedLocation.value) {
     const isDone = focusedRisk.value.processStage === '已办结'
     focusRing = new AMapRef.Circle({
-      center: focusedRisk.value.lngLat,
-      radius: 140,
+      center: focusedLocation.value,
+      radius: focusedRisk.value.locationTarget?.kind === 'building' ? 45 : 220,
       fillColor: isDone ? '#22C55E' : '#EF4444',
       fillOpacity: 0.14,
       strokeColor: isDone ? '#22C55E' : (dark ? '#F2CF8D' : '#C91519'),
@@ -731,7 +759,7 @@ async function initMap() {
     const initZoom = calcDefaultZoom()
     currentZoom.value = initZoom
     const initCenter: MapPoint = props.fullbleed ? [116.012, 37.002] : [116.012, 36.996]
-    const initPitch = props.mode === 'amap-road' ? 0 : props.mode === 'amap-sat' ? 18 : 46
+    const initPitch = cameraTilt.value
 
     const baseLayers = [AMap.createDefaultLayer(), satLayer, roadNetLayer]
     if (nativeBuildings) baseLayers.push(nativeBuildings)
@@ -741,13 +769,25 @@ async function initMap() {
       center: initCenter,
       zoom: initZoom,
       pitch: initPitch,
-      rotation: props.mode === 'amap-road' || props.mode === 'amap-sat' ? 0 : -6,
+      rotation: cameraBearing.value,
       showBuildingBlock: !nativeBuildings,
       buildingAnimation: true,
       mapStyle: resolveMapStyle(),
       features: ['bg', 'road', 'building', 'point'],
+      showLabel: true,
       layers: baseLayers,
       resizeEnable: true,
+      dragEnable: true, zoomEnable: true, rotateEnable: true, pitchEnable: true, keyboardEnable: true,
+      jogEnable: false, animateEnable: false,
+    })
+    unbindMouseCamera = bindMapMouseCamera(mapEl.value, map, {
+      rotateWithLeft: () => mouseRotate.value,
+      onStart: () => { startManualCamera(); ignoreMouseClicksUntil = 0 },
+      onDragging: value => {
+        if (mouseDragging.value && !value) ignoreMouseClicksUntil = performance.now() + 180
+        mouseDragging.value = value
+      },
+      onChange: (tilt, bearing) => { cameraTilt.value = tilt; cameraBearing.value = normalizeBearing(bearing) },
     })
 
     // 挂载原生 WebGL 全域三维数字孪生层（宏观白模 + 全缩放发光围栏/光柱/3D飞线）
@@ -756,6 +796,7 @@ async function initMap() {
       map.add(buildingGl.layer)
     }
 
+    for (const event of ['rotatechange', 'pitchchange', 'moveend']) map.on(event, () => { if (disposing || !map) return; cameraTilt.value = Number(map.getPitch() || 0); cameraBearing.value = normalizeBearing(Number(map.getRotation() || 0)) })
     map.on('zoomend', () => {
       const z = Number(map?.getZoom?.() || calcDefaultZoom())
       const prevDetailed = showDetailedRiskLabels.value
@@ -769,14 +810,14 @@ async function initMap() {
     map.on('complete', () => {
       ready.value = true
       redrawOverlays()
-      if (focusedRiskIdLocal.value) {
-        const hit = props.items.find(i => i.id === focusedRiskIdLocal.value)
-        if (hit) flyToRisk(hit)
-      }
+      if (viewIntent === 'scope') syncScopeCamera(true)
     })
 
-    ro = new ResizeObserver(() => { map?.resize?.() })
-    ro.observe(mapEl.value)
+    syncScopeCamera(true)
+    stopViewportObserver = observeMapViewport(mapEl.value.parentElement!, props.fullbleed, () => {
+      map?.resize?.()
+      if (viewIntent === 'scope') syncScopeCamera(true)
+    })
   } catch {
     emit('fallback')
   }
@@ -790,30 +831,11 @@ watch([isDark, weatherFog], () => {
 })
 watch(weatherLocId, id => { void loadWeather(id, false) })
 watch(
-  [() => props.data, () => props.selected, () => props.dispatchTowns, () => props.items, layers],
+  [() => props.data, () => props.selected, () => props.dispatchTowns, () => props.items, () => props.selectedVillage, layers],
   () => redrawOverlays(),
   { deep: true },
 )
-watch(() => props.selected, id => {
-  if (focusedRisk.value && focusedRisk.value.town === id) {
-    weatherLocId.value = id || 'county'
-    return
-  }
-  flyToTown(id || '')
-  weatherLocId.value = id || 'county'
-})
-watch(() => props.focusedRiskId, id => {
-  const next = id || ''
-  if (next === focusedRiskIdLocal.value) return
-  if (!next) {
-    focusedRiskIdLocal.value = ''
-    redrawOverlays()
-    return
-  }
-  const hit = props.items.find(i => i.id === next)
-  if (hit) flyToRisk(hit)
-  else focusedRiskIdLocal.value = next
-})
+watch([() => props.selected, () => props.selectedVillage, () => props.focusedRiskId], () => syncScopeCamera(), { flush: 'post' })
 
 watch(orbiting, on => {
   if (orbitTimer) { clearInterval(orbitTimer); orbitTimer = null }
@@ -830,10 +852,13 @@ onMounted(() => {
   void initMap()
   void loadWeather(weatherLocId.value, false)
 })
-onActivated(() => { map?.resize?.() })
+onActivated(() => { map?.resize?.(); if (viewIntent === 'scope') syncScopeCamera(true) })
+onDeactivated(() => { orbiting.value = false })
 onBeforeUnmount(() => {
+  disposing = true
+  stopViewportObserver?.()
+  unbindMouseCamera?.()
   if (orbitTimer) clearInterval(orbitTimer)
-  ro?.disconnect()
   if (buildingGl) { buildingGl.destroy(); buildingGl = null }
   nativeBuildings = null
   if (map) { map.destroy(); map = null }
@@ -842,14 +867,14 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="amap-wrap" :class="{ 'is-dark': isDark, compact, fullbleed }">
-    <div ref="mapEl" class="amap-canvas" />
+    <div ref="mapEl" class="amap-canvas" :class="{ 'mouse-rotate': mouseRotate, 'mouse-dragging': mouseDragging }" @wheel.passive="startManualCamera" />
     <WeatherCanvas :weather="activeWeather" :is-dark-base="isDark" />
     <div v-if="mode === 'amap-3d' || mode === 'amap-night'" class="amap-horizon" aria-hidden="true" />
 
     <!-- 加载过渡提示 -->
     <div v-if="!ready" class="amap-loading">
       <LoaderCircle :size="18" class="spin" />
-      <span>正在载入夏津县高德地图 1:1 实景底图…</span>
+      <span>正在载入夏津县高德地图 真实地图底图…</span>
     </div>
 
     <!-- 气象胶囊与夏津县天气预报查询浮窗（常驻可查） -->
@@ -870,7 +895,7 @@ onBeforeUnmount(() => {
 
     <!-- 三级空间穿透面包屑（仅下钻至镇街或具体村社疑点时显示） -->
     <nav v-if="ready && (selected || focusedRisk)" class="amap-crumb" :class="{ fullbleed }" aria-label="地图三级穿透路径">
-      <button type="button" @click="backToCounty">夏津县全县</button>
+      <button type="button" @click="backToCounty">镇街总览</button>
       <ChevronRight :size="12" />
       <button
         type="button"
@@ -881,12 +906,17 @@ onBeforeUnmount(() => {
         <ChevronRight :size="12" />
         <span class="cur-pt"><MapPin :size="11" />{{ focusedRisk.village || focusedRisk.siteName || focusedRisk.domain }}</span>
       </template>
+      <template v-else-if="selectedVillage"><ChevronRight :size="12" /><span>{{ selectedVillage }}</span></template>
     </nav>
+    <div v-if="focusedRisk && focusedLocation" class="map-arrival" :class="{ fullbleed }" role="status">
+      <MapPin :size="14" /><span><strong>已定位到{{ focusedRisk.locationTarget?.name || focusedRisk.village || '事件位置' }}</strong><small>{{ focusedRisk.locationTarget?.buildingId ? `示意楼栋 ${focusedRisk.locationTarget.buildingId} · 红色模型为当前目标` : '村社近景 · 可用鼠标继续调整视角' }}</small></span>
+      <button @click="flyToRisk(focusedRisk)">重新定位</button>
+    </div>
 
     <!-- 右上角轻提示 -->
     <div v-if="!fullbleed && !compact && ready && !focusedRisk" class="amap-hint">
       <Radio :size="12" class="hint-ic" />
-      <span>10镇2乡2街道+经开区 · 点击镇街或红点直达</span>
+      <span>10镇2乡2街道+经开区 · 点击镇街查看具体问题</span>
     </div>
 
     <!-- 悬停悬浮详情提示卡 -->
@@ -907,6 +937,7 @@ onBeforeUnmount(() => {
 
     <!-- 站内可疑点穿透处置抽屉 -->
     <RiskPointDrawer
+      v-if="showDetail"
       :item="focusedRisk"
       :dark="isDark"
       :orbiting="orbiting"
@@ -917,10 +948,10 @@ onBeforeUnmount(() => {
     />
 
     <!-- 底部悬浮 HUD：左图例/图层 + 右镜头/底图模式切换 -->
-    <div v-if="legend" class="hud-bar">
+    <div v-if="legend" class="hud-bar map-hud">
       <div class="hud-legend">
         <div class="hl-head">
-          <strong>高德 1:1 实景 · 风险分级</strong>
+          <strong>风险分级</strong>
           <span class="num">红警镇街 {{ highCount }} · 橙警镇街 {{ midCount }}</span>
         </div>
         <div class="hl-ramp">
@@ -929,29 +960,14 @@ onBeforeUnmount(() => {
           <span><i class="l" />黄 1–2 条</span>
           <span><i class="n" />平稳</span>
         </div>
-        <div v-if="!compact && settingsOpen" class="hl-layers">
-          <button type="button" :class="{ on: layers.buildings }" @click="layers.buildings = !layers.buildings"><i class="d-bld" />三维楼宇</button>
-          <button type="button" :class="{ on: layers.borders }" @click="layers.borders = !layers.borders"><i class="d-bdr" />3D围栏界</button>
-          <button type="button" :class="{ on: layers.riskPoints }" @click="layers.riskPoints = !layers.riskPoints"><i class="d-pt" />疑点标位</button>
-          <button type="button" :class="{ on: layers.arcs }" @click="layers.arcs = !layers.arcs"><i class="d-arc" />督办飞线</button>
-          <button type="button" :class="{ on: layers.radar }" @click="layers.radar = !layers.radar"><i class="d-rad" />风险光柱</button>
-          <button type="button" :class="{ on: layers.heat }" @click="layers.heat = !layers.heat"><i class="d-heat" />风险着色</button>
-        </div>
+
       </div>
 
-      <button type="button" class="map-settings" :aria-expanded="settingsOpen" @click.stop="settingsOpen = !settingsOpen">{{ settingsOpen ? '收起设置' : '地图设置' }}</button>
-      <div v-show="settingsOpen" class="hud-ctrl">
-        <div v-if="!compact" class="hc-row">
-          <div class="hc-seg" role="group" aria-label="高德镜头预设">
-            <button v-for="c in amapCameraPresets" :key="c.key" type="button" :class="{ on: camKey === c.key }" @click="applyCamera(c.key)">{{ c.label }}</button>
-          </div>
-          <div class="hc-seg">
-            <button type="button" :class="{ on: orbiting }" title="自动环绕巡览" @click="orbiting = !orbiting"><Orbit :size="12" />环绕</button>
-            <button type="button" title="重置全县视角" @click="resetView"><RotateCcw :size="12" />复位</button>
-          </div>
-        </div>
-        <div class="hc-row">
-          <span v-if="!compact" class="hc-note"><Building2 :size="12" />高德1:1实景 + {{ XIAJIN_BUILDING_COUNT.toLocaleString() }}栋宏观白模</span>
+      <MapCameraControls v-model:mouse-rotate="mouseRotate" :tilt="cameraTilt" :bearing="cameraBearing" @tilt="setTilt" @bearing="setBearing" @zoom="changeZoom" @pan="panMap" @reset="resetView" />
+      <section class="hud-ctrl map-settings-panel" aria-label="地图设置">
+        <div class="map-settings-row">
+          <strong class="map-settings-title">地图设置</strong>
+
           <div class="hc-seg primary" role="group" aria-label="底图切换">
             <button type="button" :class="{ on: mode === 'amap-3d' }" @click="emit('update:mode', 'amap-3d')">三维实景</button>
             <button type="button" :class="{ on: mode === 'amap-sat' }" @click="emit('update:mode', 'amap-sat')">卫星影像</button>
@@ -960,7 +976,19 @@ onBeforeUnmount(() => {
             <button type="button" @click="emit('update:mode', 'offline')">离线沙盘</button>
           </div>
         </div>
-      </div>
+        <div v-if="!compact" class="map-settings-row">
+          <span class="map-settings-label">图层显示</span>
+        <div class="hl-layers">
+          <button type="button" :class="{ on: layers.buildings }" @click="layers.buildings = !layers.buildings"><i class="d-bld" />三维楼宇</button>
+          <button type="button" :class="{ on: layers.borders }" @click="layers.borders = !layers.borders"><i class="d-bdr" />3D围栏界</button>
+          <button type="button" :class="{ on: layers.riskPoints }" @click="layers.riskPoints = !layers.riskPoints"><i class="d-pt" />疑点标位</button>
+          <button type="button" :class="{ on: layers.placeNames }" :aria-pressed="layers.placeNames" title="显示高德小区、村庄地名与业务演示村社标签" @click="layers.placeNames = !layers.placeNames">小区 / 村庄名称</button>
+          <button type="button" :class="{ on: layers.arcs }" @click="layers.arcs = !layers.arcs"><i class="d-arc" />督办飞线</button>
+          <button type="button" :class="{ on: layers.radar }" @click="layers.radar = !layers.radar"><i class="d-rad" />风险光柱</button>
+          <button type="button" :class="{ on: layers.heat }" @click="layers.heat = !layers.heat"><i class="d-heat" />风险着色</button>
+        </div>
+        </div>
+      </section>
     </div>
   </div>
 </template>
@@ -970,6 +998,9 @@ onBeforeUnmount(() => {
 .amap-wrap.fullbleed{border:0;border-radius:0;min-height:100%}
 .amap-wrap.compact{min-height:320px}
 .amap-canvas{position:absolute;inset:0;width:100%;height:100%;z-index:1;isolation:isolate}
+.amap-wrap :deep(.amap-place-label){display:flex;align-items:center;gap:5px;padding:4px 7px;border:1px solid #d8b1ab;border-radius:5px;background:#fffdf9eF;box-shadow:0 2px 5px #55181818;color:#6b3430;font:600 12px var(--font);white-space:nowrap}.amap-wrap :deep(.amap-place-label small){font-size:9px;font-weight:400;color:#95635f}
+.map-arrival{position:absolute;left:50%;top:48px;transform:translateX(-50%);z-index:16;display:flex;align-items:center;gap:8px;padding:8px 10px;background:var(--map-hud-bg);border:1px solid var(--map-hud-border);border-radius:8px;box-shadow:0 3px 12px #57161616;color:var(--red);max-width:90%;font-size:12px}.map-arrival.fullbleed{top:190px}.map-arrival span{display:flex;flex-direction:column;gap:3px}.map-arrival small{font-size:11px;color:var(--text-2)}.map-arrival button{white-space:nowrap;padding:4px 6px;border:1px solid var(--red-line);border-radius:5px}
+.amap-canvas.mouse-rotate :deep(canvas){cursor:grab!important}.amap-canvas.mouse-dragging :deep(canvas){cursor:grabbing!important}
 .amap-horizon{position:absolute;left:0;right:0;top:0;height:44px;pointer-events:none;z-index:2;background:linear-gradient(180deg,var(--ck-stage-bg,#EFEAE2) 0%,transparent 100%);opacity:.65}
 .amap-wrap.is-dark .amap-horizon{background:linear-gradient(180deg,#0A101C 0%,transparent 100%);opacity:.75}
 
@@ -1042,10 +1073,6 @@ onBeforeUnmount(() => {
 .amap-wrap.is-dark .hc-seg button:hover{color:#fff;background:rgba(255,255,255,.10)}
 .amap-wrap.is-dark .hc-seg button.on{background:#B81C28;color:#FFF8EB;box-shadow:inset 0 0 0 1px rgba(242,207,141,.5)}
 
-.map-settings{pointer-events:auto;align-self:flex-end;min-height:32px;padding:5px 11px;border:1px solid var(--map-hud-border);border-radius:8px;background:var(--map-hud-bg);color:var(--map-hud-ink);font-size:12px;font-weight:600;white-space:nowrap;backdrop-filter:blur(10px);box-shadow:0 4px 12px rgba(0,0,0,.10);transition:all 160ms}
-.map-settings:hover{border-color:var(--red);color:var(--red)}
-.amap-wrap.is-dark .map-settings{background:rgba(14,20,32,.90);border-color:rgba(242,207,141,.30);color:#E5EDF8}
-.amap-wrap.is-dark .map-settings:hover{border-color:#F2CF8D;color:#F2CF8D}
 
 /* 镇街无框测绘轻注记 */
 :deep(.amap-town-pin){display:inline-flex;align-items:center;gap:4px;padding:1px 3px;border-radius:999px;background:transparent;color:#231B19;border:1px solid transparent;font-size:11.5px;font-weight:700;letter-spacing:.02em;white-space:nowrap;transition:transform 160ms var(--ease),background 160ms,border-color 160ms,padding 160ms}
@@ -1108,4 +1135,5 @@ onBeforeUnmount(() => {
 :deep(.amap-hq-pin.dark .ah-txt){color:#F7D998;text-shadow:0 0 3px rgba(6,10,20,.96),0 0 6px rgba(0,0,0,.92)}
 
 @keyframes pinRipple{0%{opacity:.78;transform:scale(.82)}80%{opacity:0;transform:scale(1.85)}100%{opacity:0}}
+.amap-wrap :deep(.amap-issue-group){display:flex;align-items:center;gap:8px;min-height:34px;padding:6px 10px;background:#fffdfb;border:1px solid #b81c28;border-radius:8px;box-shadow:0 3px 12px #84202024;color:#8f1822;font:600 13px var(--font);white-space:nowrap}.amap-wrap :deep(.amap-issue-group b){background:#b81c28;color:white;border-radius:5px;padding:1px 5px}.amap-wrap :deep(.amap-issue-group:hover){background:#fff0ed}.hud-bar{gap:8px}.hl-head,.hl-ramp{font-size:12px}
 </style>

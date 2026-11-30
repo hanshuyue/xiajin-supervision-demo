@@ -4,15 +4,17 @@ import { resolveCrossLinks, resolveRiskGeo } from './risk-geo'
 
 describe('夏津县村社级可疑点空间锚点与跨库闭环链路', () => {
   it('将重点村社定位到夏津县合法 GCJ-02 坐标范围内并保持稳定去重', () => {
-    const a = resolveRiskGeo({ id: 'AS-SZ-HT-2026-018-unpaid', town: 'dongli', title: '和盛村场地租金差额 24,000 元', dept: '村级组织' })
-    const b = resolveRiskGeo({ id: 'AS-SZ-HT-2026-018-low', town: 'dongli', title: '和盛村场地低价发包', dept: '村级组织' })
+    const a = resolveRiskGeo({ id: 'AS-SZ-HT-2026-018-unpaid', town: 'qinghe', title: '和盛村场地租金差额 24,000 元', dept: '村级组织' })
+    const b = resolveRiskGeo({ id: 'AS-SZ-HT-2026-018-low', town: 'qinghe', title: '和盛村场地低价发包', dept: '村级组织' })
     expect(a.village).toBe('和盛村')
     expect(a.lngLat[0]).toBeGreaterThanOrEqual(REAL_GEO_BOUNDS.minLng)
     expect(a.lngLat[0]).toBeLessThanOrEqual(REAL_GEO_BOUNDS.maxLng)
     expect(a.lngLat[1]).toBeGreaterThanOrEqual(REAL_GEO_BOUNDS.minLat)
     expect(a.lngLat[1]).toBeLessThanOrEqual(REAL_GEO_BOUNDS.maxLat)
-    // 同村多条疑点应轻微错开避免标位重叠
-    expect(a.lngLat[0] !== b.lngLat[0] || a.lngLat[1] !== b.lngLat[1]).toBe(true)
+    // 聚合由显示层处理，同村事项不再伪造不同地理位置。
+    expect(a.lngLat).toEqual(b.lngLat)
+    expect(a.locationAccuracy).toBe('demo')
+    expect(a.locationSource).toContain('未核验')
   })
 
   it('头条主线（和盛村·张某军 / 清源村·李某华）具备完整跨库闭环穿透链接', () => {

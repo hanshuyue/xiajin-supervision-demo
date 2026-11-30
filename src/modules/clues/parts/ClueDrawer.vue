@@ -48,7 +48,6 @@ function applyDisposition(d: ClueDisposition) {
   toast(`已依规决定采取「${d}」方式处置并留痕`, 'ok')
 }
 function jumpLink(to: string) {
-  emit('close')
   void router.push(to)
 }
 function makeTask() {

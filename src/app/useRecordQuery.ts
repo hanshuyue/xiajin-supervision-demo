@@ -8,7 +8,8 @@ export function useRecordQuery(param = 'id') {
   const id = ref<string | null>(read())
   let active = true
   watch(() => route.query[param], () => { if (active && route.path === path) id.value = read() })
-  watch(id, v => { if (!active || route.path !== path || read() === v) return; router.replace({ query: { ...route.query, [param]: v || undefined } }) })
+  // 同步提交本页查询变化，避免关闭抽屉的延迟 replace 覆盖紧随其后的跨模块 push。
+  watch(id, v => { if (!active || route.path !== path || read() === v) return; void router.replace({ path, query: { ...route.query, [param]: v || undefined } }) }, { flush: 'sync' })
   onActivated(() => { active = true; id.value = read() })
   onDeactivated(() => { active = false; id.value = null })
   return id

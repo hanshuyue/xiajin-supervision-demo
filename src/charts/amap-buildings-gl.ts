@@ -64,6 +64,7 @@ const BLD_FRAG_SRC = `
   uniform float uOpacity;
   uniform float uTownState[15];
   uniform float uHasSelection;
+  uniform float uFocusedBuilding;
 
   float getTownState(int idx) {
     for (int i = 0; i < 15; i++) {
@@ -170,6 +171,7 @@ const BLD_FRAG_SRC = `
       col = mix(col, fogColor, uFogAmount * mix(0.45, 0.20, clamp(hRatio, 0.0, 1.0)));
     }
 
+    if (uFocusedBuilding > 0.5) col = mix(col, isRoof ? vec3(0.83, 0.08, 0.12) : vec3(0.70, 0.16, 0.19), 0.82);
     float alpha = uOpacity;
     if (uHasSelection > 0.5 && tState < 1.5) alpha *= 0.65;
     gl_FragColor = vec4(col, alpha);
@@ -283,6 +285,7 @@ export interface AmapBuildingLayerHandle {
   layer: any
   setAppearance: (dark: boolean, fogAmount?: number) => void
   setVisible: (v: boolean) => void
+  setFocusedBuilding: (building: BuildingFootprint | null) => void
   setFxOptions: (opts: { wall?: boolean; pillars?: boolean; arcs?: boolean }) => void
   setDynamicFx: (beacons: RiskBeaconInput[], arcs: ArcTargetInput[]) => void
   setTownStates: (selectedId: string, highIds: Set<string>) => void
@@ -468,7 +471,12 @@ export function createAmapBuildingLayer(
     pushBldVert(r1[0], r1[1], zTop, dx / len, dy / len, 0, 1.0, kind, tIdx)
   }
 
+  const buildingRanges = new Map<BuildingFootprint, { first: number; count: number }>()
+  let focusedBuildingRange: { first: number; count: number } | undefined
+  let focusedContextRanges: { first: number; count: number }[] = []
+  let lastFocusedBuilding: BuildingFootprint | null = null
   for (let i = 0; i < buildings.length; i++) {
+    const first = ptr / FLOATS_PER_VERT
     const b = buildings[i]!
     const pts: [number, number][] = [
       worldPts[i * 4]!, worldPts[i * 4 + 1]!, worldPts[i * 4 + 2]!, worldPts[i * 4 + 3]!,
@@ -487,6 +495,7 @@ export function createAmapBuildingLayer(
     } else if (b.roofStyle === 'ridge') {
       pushGableRidge(pts, z1, Math.min(6.5, Math.max(3.2, (z1 - z0) * 0.28)), kind, tIdx)
     }
+    buildingRanges.set(b, { first, count: ptr / FLOATS_PER_VERT - first })
   }
   const totalBldVerts = ptr / FLOATS_PER_VERT
 
@@ -669,6 +678,7 @@ export function createAmapBuildingLayer(
   let uOpacityLoc: WebGLUniformLocation | null = null
   let uTownStateLoc: WebGLUniformLocation | null = null
   let uHasSelLoc: WebGLUniformLocation | null = null
+  let uFocusedBuildingLoc: WebGLUniformLocation | null = null
 
   let fxMVP: WebGLUniformLocation | null = null
   let fxZScaleLoc: WebGLUniformLocation | null = null
@@ -716,6 +726,7 @@ export function createAmapBuildingLayer(
         uOpacityLoc = gl.getUniformLocation(bldProg, 'uOpacity')
         uTownStateLoc = gl.getUniformLocation(bldProg, 'uTownState')
         uHasSelLoc = gl.getUniformLocation(bldProg, 'uHasSelection')
+        uFocusedBuildingLoc = gl.getUniformLocation(bldProg, 'uFocusedBuilding')
 
         if (fxProg) {
           fxMVP = gl.getUniformLocation(fxProg, 'uMVP')
@@ -784,8 +795,9 @@ export function createAmapBuildingLayer(
         // ── 关键：缩放至街区级（zoom 14.9 → 15.6）自动平滑淡出宏观白模，100% 让位高德原生 1:1 真实 3D 建筑 ──
         const macroFade = zoom <= 14.85 ? 1.0 : zoom >= 15.55 ? 0.0 : 1.0 - (zoom - 14.85) / 0.70
         const drawMacroBuildings = visible && macroFade > 0.02
+        const drawFocusedBuilding = visible && focusedBuildingRange && zoom >= 14.8
         const drawFx = fxProg && fxVbo && fxVertCount > 0
-        if (!drawMacroBuildings && !drawFx) return
+        if (!drawMacroBuildings && !drawFx && !drawFocusedBuilding) return
 
         const isWebGL2 = typeof gl.bindVertexArray === 'function'
         const prevProg = gl.getParameter(gl.CURRENT_PROGRAM)
@@ -812,7 +824,7 @@ export function createAmapBuildingLayer(
         gl.disable(gl.CULL_FACE)
 
         // ── Pass 1：宏观建筑白模（zoom < 15.55） ──
-        if (drawMacroBuildings) {
+        if (drawMacroBuildings || drawFocusedBuilding) {
           const baseScale = Math.max(1.3, Math.min(15.0, 13.0 * Math.pow(2, (11.0 - zoom) * 0.74)))
           const heightScale = pitch < 4 ? 0.25 : baseScale
 
@@ -837,9 +849,21 @@ export function createAmapBuildingLayer(
           gl.uniform1f(uOpacityLoc, 0.94 * macroFade)
           gl.uniform1fv(uTownStateLoc, townStates)
           gl.uniform1f(uHasSelLoc, hasSelection)
+          gl.uniform1f(uFocusedBuildingLoc, 0)
 
           gl.depthMask(true)
-          gl.drawArrays(gl.TRIANGLES, 0, totalBldVerts)
+          if (drawMacroBuildings) gl.drawArrays(gl.TRIANGLES, 0, totalBldVerts)
+          // 近景保留选中楼栋的完整屋顶及立面，不随宏观白模淡出。
+          if (drawFocusedBuilding && focusedBuildingRange) {
+            gl.uniform1f(uHeightScale, 1)
+            if (!drawMacroBuildings) {
+              gl.uniform1f(uOpacityLoc, .9)
+              for (const range of focusedContextRanges) gl.drawArrays(gl.TRIANGLES, range.first, range.count)
+            }
+            gl.uniform1f(uOpacityLoc, 1)
+            gl.uniform1f(uFocusedBuildingLoc, 1)
+            gl.drawArrays(gl.TRIANGLES, focusedBuildingRange.first, focusedBuildingRange.count)
+          }
         }
 
         // ── Pass 2：3D 发光县界光幕、3D 垂直风险光柱、脉冲波纹环与 3D 动态流光飞线 ──
@@ -902,6 +926,13 @@ export function createAmapBuildingLayer(
 
   return {
     layer,
+    setFocusedBuilding(building: BuildingFootprint | null) {
+      if (building === lastFocusedBuilding) return
+      lastFocusedBuilding = building
+      focusedBuildingRange = building ? buildingRanges.get(building) : undefined
+      focusedContextRanges = building ? buildings.filter(b => b !== building && b.townId === building.townId && Math.hypot((b.center[0] - building.center[0]) * .8, b.center[1] - building.center[1]) * 111320 < 600).map(b => buildingRanges.get(b)!).filter(Boolean) : []
+      refresh()
+    },
     setAppearance(dark: boolean, fog = 0) {
       const darkChanged = isDark !== dark
       isDark = dark

@@ -1,7 +1,7 @@
 /**
  * 高德地图 JS API 2.0 轻量化单例加载器。
- * 严格遵循零费用原则：
- * - 仅加载免费基础地图 JS API 2.0（不加载付费 3DTiles / Loca / DistrictSearch / Geocoder / 路径规划插件）；
+ * 基础能力接入范围（实际使用许可与额度以高德账号权益为准）：
+ * - 仅加载基础地图 JS API 2.0，不接入额外三维模型、搜索、地理编码和路径规划服务；
  * - 未配置 Key 或处于断网内网环境时静默返回 null，上层组件自动回退到纯本地离线政务沙盘。
  */
 const AMAP_KEY = (import.meta.env.VITE_AMAP_KEY || '').trim()

@@ -11,6 +11,9 @@ import { useRiskStore, domainColors } from '@/stores/risk'
 import { useSupervisionStore } from '@/stores/supervision'
 import { useCluesStore } from '@/stores/clues'
 import { useSystemStore } from '@/stores/system'
+import { useMapScope } from '@/app/useMapScope'
+import MapIssuePanel from '@/charts/MapIssuePanel.vue'
+import RiskPointDrawer from '@/charts/RiskPointDrawer.vue'
 import { useQueryTab } from '@/app/useQueryTab'
 import { towns, townName } from '@/mock/geo'
 import { aggregateByTown } from '@/engines/supervision'
@@ -22,21 +25,9 @@ const risk = useRiskStore(), sup = useSupervisionStore(), clues = useCluesStore(
 const dim = useQueryTab('dim', 'town')
 const domains = ref<string[]>([])
 const route = useRoute(), router = useRouter()
-const town = ref('dongli')
-const focusedRiskId = ref('')
-
-const syncTown = () => {
-  const selected = towns.find(t => t.name === route.query.town || t.id === route.query.town)
-  if (selected) { town.value = selected.id; dim.value = 'town' }
-  if (typeof route.query.focus === 'string' && route.query.focus) {
-    focusedRiskId.value = route.query.focus
-    const hit = risk.active.find(i => i.id === route.query.focus)
-    if (hit?.town) town.value = hit.town
-    dim.value = 'town'
-  }
-}
-watch(() => [route.query.town, route.query.focus], () => { if (route.path === '/supervision/riskmap') syncTown() }, { immediate: true })
-onActivated(syncTown)
+const { town, focus: focusedRiskId, village: selectedVillage, selectTown, selectVillage } = useMapScope()
+const focusedItem = computed(() => risk.items.find(i => i.id === focusedRiskId.value) || null)
+watch(focusedItem, i => { if (!i) return; if (i.town) town.value = i.town; selectedVillage.value = i.village || '' }, { immediate: true })
 
 const scoped = computed(() => risk.active.filter(i => !domains.value.length || domains.value.includes(i.domain)))
 const heat = computed(() => aggregateByTown(scoped.value))
@@ -64,10 +55,8 @@ const townMeta = computed<Record<string, TownMetaInfo>>(() => {
 
 function toggle(d: string) { domains.value = domains.value.includes(d) ? domains.value.filter(x => x !== d) : [...domains.value, d] }
 function pickTown(id: string) {
-  if (!id) { focusedRiskId.value = ''; return }
-  if (town.value !== id) focusedRiskId.value = ''
-  town.value = id
-  system.log('supervision', '查看', townName(id), '查看乡镇风险详情')
+  selectTown(id)
+  if (id) system.log('supervision', '查看', townName(id), '查看镇街问题清单')
 }
 
 const reportOpen = ref(false), scope = ref<'领域' | '乡镇'>('领域'), focus = ref(''), month = ref('2026-10')
@@ -98,7 +87,7 @@ function print() { printHtml(report.value.title, renderReportHtml(report.value))
 
     <template v-if="dim === 'town'">
       <div class="map-grid">
-        <UiCard :icon="Map" title="夏津县域风险立体一张图" subtitle="覆盖 10 镇 2 乡 2 个街道与 1 个省级经济开发区，点击镇街或村社可疑标位直达 1:1 实景穿透">
+        <UiCard :icon="Map" title="夏津县域风险立体一张图" subtitle="先选择镇街，再查看该镇村社问题；支持自由缩放、旋转与倾斜">
           <div class="map-stack">
             <TownHeatMap
               :data="heat"
@@ -106,32 +95,22 @@ function print() { printHtml(report.value.title, renderReportHtml(report.value))
               :selected="town"
               :focused-risk-id="focusedRiskId"
               :town-meta="townMeta"
-              :min-height="460"
+              :min-height="620"
+              :show-detail="false"
+              :selected-village="selectedVillage"
+              @select-village="selectVillage"
               @select="pickTown"
               @focus-risk="id => focusedRiskId = id"
             />
-            <TownStrip :data="heat" :selected="town" :show-all="false" compact @select="pickTown" />
+            <TownStrip :data="heat" :selected="town" :show-all="true" compact @select="pickTown" />
           </div>
         </UiCard>
         <div class="side">
-          <UiCard :title="townName(town)" :subtitle="`全部 ${townItems.length} 条疑点线索（点击条目地图直飞定位） · ${townObj?.villages.join('、') || ''}`">
-            <template #extra><RiskBadge v-if="heat[town]?.level" :level="heat[town]!.level!" /></template>
-            <UiEmpty v-if="!townItems.length" title="该属地暂无疑点" />
-            <ul v-else class="items scroll-thin">
-              <li v-for="i in townItems" :key="i.id" :class="{ on: focusedRiskId === i.id }">
-                <button type="button" class="it-main" @click="focusedRiskId = i.id">
-                  <i :style="{ background: domainColors[i.domain] }" />
-                  <div>
-                    <strong>{{ i.title }}</strong>
-                    <small>{{ i.village || townName(town) }} · {{ i.domain }} · {{ i.processStage || (i.status === 'confirmed' ? '核查中' : '待研判') }}</small>
-                  </div>
-                  <Crosshair :size="13" class="it-pin" />
-                </button>
-                <RouterLink :to="i.to" class="it-go" title="进入原卷明细"><ArrowUpRight :size="14" /></RouterLink>
-              </li>
-            </ul>
-          </UiCard>
-          <UiCard title="镇街（经开区）风险排行" subtitle="点击任意名称地图立即飞转定位"><BarList :items="ranking.slice(0, 6)" unit="条" @select="l => pickTown(towns.find(t => t.name === l)!.id)" /></UiCard>
+          <div class="issue-side">
+            <RiskPointDrawer v-if="focusedItem" :item="focusedItem" inline @close="focusedRiskId = ''" />
+            <MapIssuePanel v-else :items="scoped" :selected="town" :focused-id="focusedRiskId" v-model:village="selectedVillage" @select="pickTown" @focus="id => focusedRiskId = id" />
+          </div>
+          <UiCard v-if="!focusedItem" title="镇街（经开区）风险排行" subtitle="点击任意名称地图立即飞转定位"><BarList :items="ranking.slice(0, 6)" unit="条" @select="l => pickTown(towns.find(t => t.name === l)!.id)" /></UiCard>
         </div>
       </div>
     </template>
@@ -205,4 +184,5 @@ function print() { printHtml(report.value.title, renderReportHtml(report.value))
 .report :deep(table){margin:6px 0}
 .report :deep(th){background:var(--cream)}
 @media(max-width:1280px){.stats{grid-template-columns:repeat(2,1fr)}.map-grid,.dom-grid{grid-template-columns:1fr}}
+.issue-side{height:680px;min-height:0}.issue-side>*{height:100%}.map-grid{grid-template-columns:minmax(0,1.8fr) minmax(320px,1fr)}@media(max-width:1050px){.map-grid{grid-template-columns:1fr}.issue-side{height:600px}}
 </style>

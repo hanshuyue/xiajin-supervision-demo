@@ -1,10 +1,17 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Compass, RotateCcw, Orbit, Layers, Radio } from 'lucide-vue-next'
+import './map-hud.css'
+import { computed, onBeforeUnmount, onMounted, onDeactivated, ref, watch } from 'vue'
+import { Compass, Radio } from 'lucide-vue-next'
 import AmapXiajin, { type AmapLayerMode } from './AmapXiajin.vue'
 import WeatherCanvas from './WeatherCanvas.vue'
 import SolarWeatherHud from './SolarWeatherHud.vue'
 import RiskPointDrawer from './RiskPointDrawer.vue'
+import MapCameraControls from './MapCameraControls.vue'
+import { groupTownIssues } from './map-issues'
+import { riskLocation } from '@/mock/risk-location'
+import { businessPlaceLabels } from '@/mock/risk-geo'
+import { geographicBounds, observeMapViewport, type MapViewport } from './map-viewport'
+import { DEFAULT_MAP_TILT } from './map-camera-pose'
 import type { RiskItem } from '@/stores/risk'
 import {
   buildFallbackForecast, fetchXiajinWeather,
@@ -14,7 +21,7 @@ import { isAmapConfigured } from '@/app/amap'
 import { towns, divisionLabel } from '@/mock/geo'
 import {
   countyOutline, townPolygonsSvg, internalBordersSvg, townLayout, townLabelOffsetLngLat, lngLatToSvg, hqPoint, waterways, trunkRoads, sandtableBlocks,
-  cameraPresets, MAP_W, MAP_H,
+  MAP_W, MAP_H,
 } from '@/mock/xiajin-map'
 import type { RiskLevel } from '@/types'
 
@@ -36,6 +43,8 @@ const props = withDefaults(defineProps<{
   items?: RiskItem[]
   selected?: string
   focusedRiskId?: string
+  showDetail?: boolean
+  selectedVillage?: string
   legend?: boolean
   initialMode?: MapViewMode
   forceDark?: boolean
@@ -46,6 +55,7 @@ const props = withDefaults(defineProps<{
   townMeta?: Record<string, TownMetaInfo>
 }>(), {
   items: () => [],
+  showDetail: true,
   legend: true,
   initialMode: '3d',
   forceDark: false,
@@ -56,6 +66,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   select: [townId: string]
   'focus-risk': [riskId: string]
+  'select-village': [village: string]
   'update:mode': [mode: MapViewMode]
 }>()
 
@@ -90,10 +101,8 @@ watch(() => props.initialMode, v => { viewMode.value = v })
 watch(viewMode, v => emit('update:mode', v))
 
 const isDark = computed(() => props.forceDark || viewMode.value === 'night')
-const is3D = computed(() => viewMode.value === '3d' || (viewMode.value === 'night' && camKey.value !== 'top'))
+const is3D = computed(() => viewMode.value === '3d' || viewMode.value === 'night')
 
-const camKey = ref('overview')
-const settingsOpen = ref(false)
 const weatherLocId = ref<string>(props.selected || 'county')
 const forecast = ref<XiajinWeatherForecast | null>(buildFallbackForecast(weatherLocId.value))
 const loadingWeather = ref(false)
@@ -113,77 +122,76 @@ async function loadOfflineWeather(locId = weatherLocId.value, force = false) {
 }
 
 const orbiting = ref(false)
-const rotX = ref(cameraPresets[0]!.rotateX)
-const rotZ = ref(cameraPresets[0]!.rotateZ)
-const zoom = ref(cameraPresets[0]!.scale)
-const panX = ref(cameraPresets[0]!.tx)
-const panY = ref(cameraPresets[0]!.ty)
+const mouseRotate = ref(true)
+const rotX = ref(DEFAULT_MAP_TILT), rotZ = ref(0), zoom = ref(1), panX = ref(0), panY = ref(0)
+const offlineRoot = ref<HTMLDivElement | null>(null)
+const offlineViewport = ref<MapViewport>({ left: 16, top: 16, right: 464, bottom: 334, width: 448, height: 318, mapWidth: 480, mapHeight: 350 })
+let stopOfflineViewport: (() => void) | undefined
+watch(offlineRoot, element => {
+  stopOfflineViewport?.()
+  if (element) stopOfflineViewport = observeMapViewport(element, props.fullbleed, viewport => { offlineViewport.value = viewport })
+}, { flush: 'post' })
 
-const layers = ref({ arcs: true, radar: true, infra: true, blocks: true })
+const layers = ref({ arcs: false, radar: false, infra: true, blocks: true, placeNames: true })
+function panMap(x: number, y: number) { orbiting.value = false; panX.value += x; panY.value += y }
 
-function applyCamera(key: string) {
-  const p = cameraPresets.find(c => c.key === key) || cameraPresets[0]!
-  camKey.value = p.key
-  orbiting.value = false
-  rotX.value = p.rotateX
-  rotZ.value = p.rotateZ
-  zoom.value = p.scale
-  panX.value = p.tx
-  panY.value = p.ty
-}
 
 function setMode(m: MapViewMode) {
   viewMode.value = m
   orbiting.value = false
-  if (m === 'gov') {
-    camKey.value = 'top'
-    rotX.value = 0; rotZ.value = 0; zoom.value = 1; panX.value = 0; panY.value = 0
-  } else {
-    applyCamera('overview')
-  }
 }
 
 function resetView() {
-  if (viewMode.value === 'gov') setMode('gov')
-  else applyCamera('overview')
-}
-
-// 离线沙盘同步支持点击镇街/经开区平滑飞转居中放大
-watch(() => props.selected, id => {
-  if (engine.value !== 'offline') return
   orbiting.value = false
-  if (!id) {
-    resetView()
-    return
-  }
-  const c = cells.value.find(x => x.id === id)
-  if (!c) return
-  panX.value = Math.round((MAP_W / 2 - c.cx) * 0.72)
-  panY.value = Math.round((MAP_H / 2 - c.cy) * 0.72)
-  zoom.value = 1.48
-  if (viewMode.value !== 'gov') {
-    rotX.value = 26
-    rotZ.value = 0
-  }
-})
+  zoom.value = 1; panX.value = 0; panY.value = 0; rotX.value = DEFAULT_MAP_TILT; rotZ.value = 0
+}
 
 const dragging = ref(false)
-let dragStart = { x: 0, y: 0, rx: 0, rz: 0 }
+let dragStart: { x: number; y: number; rx: number; rz: number; px: number; py: number; rotate: boolean; pointerId: number } | null = null
+let suppressClick = false
+const isMapControl = (target: EventTarget | null) => target instanceof Element && Boolean(target.closest('button, input, select, textarea, a, .camera-area, .hud-ctrl, .hud-legend, .tip, .risk-drawer'))
 function onPointerDown(e: PointerEvent) {
-  if (viewMode.value === 'gov' || (e.target as HTMLElement).closest('button, .cell')) return
-  dragging.value = true
+  if (![0, 1, 2].includes(e.button) || isMapControl(e.target)) return
+  if (e.button === 1) e.preventDefault()
+  suppressClick = false
   orbiting.value = false
-  dragStart = { x: e.clientX, y: e.clientY, rx: rotX.value, rz: rotZ.value }
-  ;(e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId)
+  dragStart = { x: e.clientX, y: e.clientY, rx: rotX.value, rz: rotZ.value, px: panX.value, py: panY.value, rotate: e.button !== 1 && !e.shiftKey && (e.ctrlKey || (e.button === 0 ? mouseRotate.value : !mouseRotate.value)), pointerId: e.pointerId }
 }
 function onPointerMove(e: PointerEvent) {
-  if (!dragging.value) return
+  if (!dragStart || dragStart.pointerId !== e.pointerId) return
   const dx = e.clientX - dragStart.x
   const dy = e.clientY - dragStart.y
-  rotZ.value = Math.max(-24, Math.min(24, dragStart.rz + dx * 0.14))
-  rotX.value = Math.max(0, Math.min(48, dragStart.rx - dy * 0.12))
+  if (!dragging.value && Math.hypot(dx, dy) < 4) return
+  dragging.value = true
+  suppressClick = true
+  ;(e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId)
+  if (dragStart.rotate) {
+    rotZ.value = ((dragStart.rz + dx * 0.35 + 180) % 360 + 360) % 360 - 180
+    rotX.value = Math.max(0, Math.min(60, dragStart.rx - dy * 0.2))
+  } else {
+    panX.value = dragStart.px + dx
+    panY.value = dragStart.py + dy
+  }
 }
-function onPointerUp() { dragging.value = false }
+function onPointerUp(e: PointerEvent) {
+  if (dragStart?.pointerId !== e.pointerId) return
+  dragging.value = false
+  dragStart = null
+  const target = e.currentTarget as HTMLElement
+  if (target.hasPointerCapture?.(e.pointerId)) target.releasePointerCapture(e.pointerId)
+}
+function onMapClick(e: MouseEvent) {
+  if (!suppressClick || isMapControl(e.target)) return
+  e.preventDefault()
+  e.stopPropagation()
+  suppressClick = false
+}
+function onWheel(e: WheelEvent) {
+  if (isMapControl(e.target) || !e.deltaY) return
+  e.preventDefault()
+  orbiting.value = false
+  zoom.value = Math.max(.65, Math.min(4, zoom.value * (e.deltaY < 0 ? 1.12 : 1 / 1.12)))
+}
 
 let orbitTimer: number | null = null
 watch(orbiting, on => {
@@ -208,8 +216,10 @@ watch(engine, e => {
   if (e === 'offline') void loadOfflineWeather(weatherLocId.value, false)
 })
 onBeforeUnmount(() => {
+  stopOfflineViewport?.()
   if (orbitTimer) clearInterval(orbitTimer)
 })
+onDeactivated(() => { orbiting.value = false })
 
 const outline = countyOutline
 const seeds = townLayout
@@ -259,9 +269,9 @@ const grad = (l: RiskLevel | null) => {
 const dotColor = (l: RiskLevel | null) => l === 'high' ? '#EF4444' : l === 'mid' ? '#F59E0B' : l === 'low' ? '#EAB308' : '#22C55E'
 
 const stageTransform = computed(() => {
-  if (viewMode.value === 'gov') return `perspective(1100px) translate3d(${panX.value}px, ${panY.value}px, 0) rotateX(0deg) rotateZ(0deg) scale(${zoom.value})`
   return `perspective(1050px) translate3d(${panX.value}px, ${panY.value}px, 0) rotateX(${rotX.value.toFixed(1)}deg) rotateZ(${rotZ.value.toFixed(1)}deg) scale(${zoom.value})`
 })
+const offlineStageStyle = computed(() => ({ transform: stageTransform.value, left: `${offlineViewport.value.left}px`, top: `${offlineViewport.value.top}px`, width: `${offlineViewport.value.width}px`, height: `${offlineViewport.value.height}px` }))
 
 const highCount = computed(() => cells.value.filter(c => c.info.level === 'high').length)
 const midCount = computed(() => cells.value.filter(c => c.info.level === 'mid').length)
@@ -269,12 +279,41 @@ const midCount = computed(() => cells.value.filter(c => c.info.level === 'mid').
 const offlineFocusedId = ref(props.focusedRiskId || '')
 watch(() => props.focusedRiskId, id => { offlineFocusedId.value = id || '' })
 const offlineFocusedRisk = computed(() => props.items.find(i => i.id === offlineFocusedId.value) || null)
+const offlineGroups = computed(() => groupTownIssues(props.items, props.selected).filter(g => !props.selectedVillage || g.key === props.selectedVillage).map(g => ({ ...g, xy: lngLatToSvg(g.position) })))
+const offlinePlaceLabels = computed(() => businessPlaceLabels(props.selected).map(p => ({ ...p, xy: lngLatToSvg(p.lngLat) })))
+const offlineCameraTarget = computed(() => {
+  const item = offlineFocusedRisk.value
+  const point = item ? riskLocation(item) : offlineGroups.value.find(g => g.key === props.selectedVillage)?.position || offlinePlaceLabels.value.find(p => p.village === props.selectedVillage)?.lngLat
+  return point ? { point, building: item?.locationTarget?.kind === 'building' } : null
+})
+const offlineViewBox = computed(() => {
+  if (!offlineCameraTarget.value) {
+    if (props.selected && townPolygonsSvg[props.selected]?.length) {
+      const bounds = geographicBounds(townPolygonsSvg[props.selected]!)
+      const gutter = Math.max(bounds.northEast[0] - bounds.southWest[0], bounds.northEast[1] - bounds.southWest[1]) * .06
+      return `${bounds.southWest[0] - gutter} ${bounds.southWest[1] - gutter} ${bounds.northEast[0] - bounds.southWest[0] + 2 * gutter} ${bounds.northEast[1] - bounds.southWest[1] + 2 * gutter}`
+    }
+    return `0 0 ${MAP_W} ${MAP_H}`
+  }
+  const [x, y] = lngLatToSvg(offlineCameraTarget.value.point)
+  const w = offlineCameraTarget.value.building ? 4.8 : 24, h = w * MAP_H / MAP_W
+  return `${x - w / 2} ${y - h / 2} ${w} ${h}`
+})
+const offlineMarkerScale = computed(() => offlineCameraTarget.value ? (offlineCameraTarget.value.building ? .01 : .05) : 1)
+const offlineBuildingPath = computed(() => {
+  const model = offlineFocusedRisk.value?.locationTarget?.modelBuilding
+  return model ? 'M' + model.corners.map(p => lngLatToSvg(p).join(',')).join('L') + 'Z' : ''
+})
+watch([() => props.selected, () => props.selectedVillage, () => props.focusedRiskId, engine], () => {
+  if (engine.value !== 'offline') return
+  orbiting.value = false; zoom.value = 1; panX.value = 0; panY.value = 0
+}, { flush: 'post' })
 const offlineRiskDots = computed(() => {
-  const list = props.selected ? props.items.filter(i => i.town === props.selected) : props.items.filter(i => i.level === 'high').slice(0, 12)
+  const list = offlineFocusedRisk.value ? [offlineFocusedRisk.value] : []
   return list
-    .filter(i => i.lngLat)
+    .filter(i => riskLocation(i))
     .map(i => {
-      const [x, y] = lngLatToSvg(i.lngLat!)
+      const [x, y] = lngLatToSvg(riskLocation(i)!)
       return { item: i, x, y }
     })
 })
@@ -290,9 +329,17 @@ function selectOfflineRisk(item: RiskItem) {
   <AmapXiajin
     v-if="engine === 'amap' && !amapFailed"
     :data="data"
+    v-model:mouse-rotate="mouseRotate"
+    v-model:tilt="rotX"
+    v-model:bearing="rotZ"
+    v-model:show-buildings="layers.blocks"
+    v-model:show-place-names="layers.placeNames"
     :items="items"
     :selected="selected"
     :focused-risk-id="focusedRiskId"
+    :show-detail="showDetail"
+    :selected-village="selectedVillage"
+    @select-village="v => emit('select-village', v)"
     :mode="amapMode"
     :force-dark="forceDark"
     :compact="compact"
@@ -310,6 +357,7 @@ function selectOfflineRisk(item: RiskItem) {
   <!-- 引擎 2：纯本地离线三维/政务沙盘（断网或手动切换时启用） -->
   <div
     v-else
+    ref="offlineRoot"
     class="sandtable"
     :class="[`mode-${viewMode}`, { 'is-dark': isDark, compact, fullbleed, dragging }]"
     :style="minHeight ? { minHeight: `${minHeight}px` } : undefined"
@@ -317,12 +365,17 @@ function selectOfflineRisk(item: RiskItem) {
     @pointermove="onPointerMove"
     @pointerup="onPointerUp"
     @pointercancel="onPointerUp"
+    @click.capture="onMapClick"
+    @wheel="onWheel"
+    @contextmenu.prevent
   >
+    <div class="offline-status" role="status">离线示意地图 · 业务数据可继续查看</div>
     <div class="st-backdrop" aria-hidden="true" />
     <WeatherCanvas :weather="activeWeather" :is-dark-base="isDark" />
     <div v-if="is3D" class="st-horizon" aria-hidden="true" />
 
     <SolarWeatherHud
+      v-if="legend"
       :forecast="forecast"
       :loading-weather="loadingWeather"
       :weather-sim="weatherSim"
@@ -338,15 +391,15 @@ function selectOfflineRisk(item: RiskItem) {
 
     <div v-if="!fullbleed && !compact" class="st-hint">
       <Radio :size="12" class="hint-ic" />
-      <span>{{ viewMode === 'gov' ? '离线政务底图' : '离线三维沙盘 · 拖拽旋转' }}</span>
+      <span>{{ viewMode === 'gov' ? '离线政务底图' : '离线三维沙盘 · 右键拖动调整视角' }}</span>
     </div>
 
     <div v-if="viewMode === 'gov' && !fullbleed" class="st-scale" aria-hidden="true">
       <Compass :size="13" /><span>北</span><i class="sep" /><span class="num">5 km</span>
     </div>
 
-    <div class="st-stage" :style="{ transform: stageTransform }">
-      <svg :viewBox="`0 0 ${MAP_W} ${MAP_H}`" role="img" aria-label="夏津县乡镇监督风险沙盘图" @mouseleave="hover = ''">
+    <div class="st-stage" :style="offlineStageStyle">
+      <svg :viewBox="offlineViewBox" role="img" aria-label="夏津县乡镇监督风险沙盘图" @mouseleave="hover = ''">
         <defs>
           <linearGradient :id="`${uid}-l-high`" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#E5464A" stop-opacity=".88" /><stop offset="1" stop-color="#B81C28" stop-opacity=".92" /></linearGradient>
           <linearGradient :id="`${uid}-l-mid`" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F4B266" stop-opacity=".86" /><stop offset="1" stop-color="#DF792B" stop-opacity=".88" /></linearGradient>
@@ -452,7 +505,7 @@ function selectOfflineRisk(item: RiskItem) {
         </g>
 
         <g
-          v-for="c in cells"
+          v-for="c in (offlineCameraTarget ? [] : cells)"
           :key="'lbl-' + c.id"
           class="pin-group"
           :class="{ sel: selected === c.id, hov: hover === c.id, high: c.info.level === 'high', edz: c.kind === '开发区' }"
@@ -466,13 +519,23 @@ function selectOfflineRisk(item: RiskItem) {
           <text v-if="c.hasCount" :x="c.pillW / 2 - 4" y="1" text-anchor="end" class="pin-num num" :class="c.info.level || ''">{{ c.info.count }}</text>
         </g>
 
-        <g class="hq-pin" :transform="`translate(${hqPoint[0]},${hqPoint[1]})`" pointer-events="none">
+        <g v-if="!offlineCameraTarget" class="hq-pin" :transform="`translate(${hqPoint[0]},${hqPoint[1]})`" pointer-events="none">
           <circle r="10.5" class="hq-halo" />
           <circle r="6.2" class="hq-core" />
           <text y="2.6" text-anchor="middle" class="hq-seal">纪</text>
           <text x="-9.5" y="2.6" text-anchor="end" class="hq-text">县纪委</text>
         </g>
 
+        <g v-if="!offlineFocusedRisk">
+          <g v-for="g in offlineGroups" :key="g.key" :transform="`translate(${g.xy[0]},${g.xy[1]}) scale(${offlineMarkerScale})`" class="offline-group" role="button" tabindex="0" :aria-label="`查看${g.label}${g.items.length}条问题`" @click.stop="emit('select-village', g.key)" @keydown.enter.prevent="emit('select-village', g.key)" @keydown.space.prevent="emit('select-village', g.key)">
+            <rect x="-32" y="-13" width="64" height="22" rx="5" fill="#fffdf9" stroke="#b81c28" /><text text-anchor="middle" y="1" fill="#a51b25" font-size="8">{{ g.label }} · {{ g.items.length }}条</text>
+          </g>
+        </g>
+        <g v-if="layers.placeNames" class="offline-place-names">
+          <g v-for="p in offlinePlaceLabels.filter(p => !offlineGroups.some(g => g.key === p.village) && offlineFocusedRisk?.village !== p.village)" :key="p.village" :transform="`translate(${p.xy[0]},${p.xy[1]}) scale(${offlineMarkerScale})`" role="button" tabindex="0" :aria-label="`定位${p.village}演示片区`" @click.stop="emit('select-village', p.village)" @keydown.enter.prevent="emit('select-village', p.village)">
+            <text text-anchor="middle" y="-5" fill="#8f252a" stroke="#fffdf9" stroke-width="2" paint-order="stroke" font-size="8">{{ p.village }} · 演示</text>
+          </g>
+        </g>
         <g
           v-for="pt in offlineRiskDots"
           :key="'rp-' + pt.item.id"
@@ -481,14 +544,16 @@ function selectOfflineRisk(item: RiskItem) {
           :transform="`translate(${pt.x.toFixed(1)},${pt.y.toFixed(1)})`"
           @click.stop="selectOfflineRisk(pt.item)"
         >
-          <circle r="6.5" class="orp-ring" />
-          <circle r="3.4" class="orp-dot" />
+          <circle :r="6.5 * offlineMarkerScale" class="orp-ring" :style="{ strokeWidth: .9 * offlineMarkerScale }" />
+          <circle :r="3.4 * offlineMarkerScale" class="orp-dot" :style="{ strokeWidth: offlineMarkerScale }" />
           <title>{{ pt.item.village || pt.item.siteName }} · {{ pt.item.title }}</title>
         </g>
+        <path v-if="offlineBuildingPath" :d="offlineBuildingPath" fill="#b81c28" stroke="#fff" stroke-width=".015"><title>当前事件示意楼栋</title></path>
       </svg>
     </div>
 
     <RiskPointDrawer
+      v-if="showDetail"
       :item="offlineFocusedRisk"
       :dark="isDark"
       :orbiting="orbiting"
@@ -519,10 +584,10 @@ function selectOfflineRisk(item: RiskItem) {
       </div>
     </div>
 
-    <div v-if="legend" class="hud-bar">
+    <div v-if="legend" class="hud-bar map-hud">
       <div class="hud-legend">
         <div class="hl-head">
-          <strong>监督态势 · 风险分级</strong>
+          <strong>风险分级</strong>
           <span class="num">红警镇街 {{ highCount }} · 橙警镇街 {{ midCount }}</span>
         </div>
         <div class="hl-ramp">
@@ -531,40 +596,38 @@ function selectOfflineRisk(item: RiskItem) {
           <span><i class="l" />黄 1–2 条</span>
           <span><i class="n" />平稳</span>
         </div>
-        <div v-if="!compact && settingsOpen" class="hl-layers">
-          <button type="button" :class="{ on: layers.arcs }" @click="layers.arcs = !layers.arcs"><i class="d-arc" />督办光轨</button>
-          <button type="button" :class="{ on: layers.radar }" @click="layers.radar = !layers.radar"><i class="d-rad" />预警雷达</button>
-          <button type="button" :class="{ on: layers.infra }" @click="layers.infra = !layers.infra"><i class="d-inf" />水系干道</button>
-          <button v-if="is3D" type="button" :class="{ on: layers.blocks }" @click="layers.blocks = !layers.blocks"><i class="d-blk" />聚落白模</button>
-        </div>
+
       </div>
 
-      <button type="button" class="map-settings" :aria-expanded="settingsOpen" @click.stop="settingsOpen = !settingsOpen">{{ settingsOpen ? '收起设置' : '地图设置' }}</button>
-      <div v-show="settingsOpen" class="hud-ctrl">
-        <div v-if="!compact && viewMode !== 'gov'" class="hc-row">
-          <div class="hc-seg" role="group" aria-label="视角预设">
-            <button v-for="c in cameraPresets" :key="c.key" type="button" :class="{ on: camKey === c.key }" @click="applyCamera(c.key)">{{ c.label }}</button>
-          </div>
-          <div class="hc-seg">
-            <button type="button" :class="{ on: orbiting }" title="自动环绕巡览" @click="orbiting = !orbiting"><Orbit :size="12" />环绕</button>
-            <button type="button" title="重置视角" @click="resetView"><RotateCcw :size="12" />复位</button>
-          </div>
-        </div>
-        <div class="hc-row modes">
-          <span v-if="!compact" class="hc-note"><Layers :size="12" />离线示意底图</span>
-          <div class="hc-seg primary" role="group" aria-label="底图模式">
+      <MapCameraControls v-model:mouse-rotate="mouseRotate" :tilt="rotX" :bearing="rotZ" @tilt="v => { orbiting = false; rotX = v }" @bearing="v => { orbiting = false; rotZ = ((v + 180) % 360 + 360) % 360 - 180 }" @zoom="d => zoom = Math.max(.65, Math.min(4, zoom + d * .2))" @pan="panMap" @reset="resetView" />
+      <section class="hud-ctrl map-settings-panel" aria-label="地图设置">
+        <div class="map-settings-row">
+          <strong class="map-settings-title">地图设置</strong>
+
+          <div class="hc-seg primary" role="group" aria-label="底图切换">
             <button v-if="isAmapConfigured && !amapFailed" type="button" @click="engine = 'amap'">高德实景</button>
             <button type="button" :class="{ on: viewMode === '3d' }" @click="setMode('3d')">三维沙盘</button>
             <button type="button" :class="{ on: viewMode === 'gov' }" @click="setMode('gov')">政务沙盘</button>
             <button type="button" :class="{ on: viewMode === 'night' }" @click="setMode('night')">暗夜态势</button>
           </div>
         </div>
-      </div>
+        <div v-if="!compact" class="map-settings-row">
+          <span class="map-settings-label">图层显示</span>
+        <div class="hl-layers">
+          <button type="button" :class="{ on: layers.arcs }" @click="layers.arcs = !layers.arcs"><i class="d-arc" />督办光轨</button>
+          <button type="button" :class="{ on: layers.radar }" @click="layers.radar = !layers.radar"><i class="d-rad" />预警雷达</button>
+          <button type="button" :class="{ on: layers.infra }" @click="layers.infra = !layers.infra"><i class="d-inf" />水系干道</button>
+          <button v-if="is3D" type="button" :class="{ on: layers.blocks }" @click="layers.blocks = !layers.blocks"><i class="d-blk" />聚落白模</button>
+          <button type="button" :class="{ on: layers.placeNames }" :aria-pressed="layers.placeNames" @click="layers.placeNames = !layers.placeNames">村社名称</button>
+        </div>
+        </div>
+      </section>
     </div>
   </div>
 </template>
 
 <style scoped>
+.sandtable .st-stage{position:absolute;padding:0!important;transform-origin:center}.sandtable .st-stage svg{height:100%;max-height:none!important;overflow:hidden}
 .sandtable{position:relative;overflow:hidden;border-radius:var(--r-md);background:var(--map-stage-bg);border:1px solid var(--line);min-height:360px;display:flex;flex-direction:column;justify-content:center;user-select:none;touch-action:none}
 .sandtable.mode-3d,.sandtable.mode-night{cursor:grab}
 .sandtable.dragging{cursor:grabbing}
@@ -705,8 +768,6 @@ function selectOfflineRisk(item: RiskItem) {
 @keyframes radarPulse{0%{opacity:.85;transform:scale(.65)}75%{opacity:0;transform:scale(2.1)}100%{opacity:0}}
 @media(prefers-reduced-motion:reduce){.water-flow,.road-flow,.arc-flow,.radar-pulse,.hq-halo{animation:none}}
 @media(max-width:1100px){.sandtable.fullbleed .st-stage{padding:80px 24px 80px}}
-.map-settings{pointer-events:auto;align-self:flex-end;min-height:32px;padding:5px 11px;border:1px solid var(--map-hud-border);border-radius:8px;background:var(--map-hud-bg);color:var(--map-hud-ink);font-size:12px;font-weight:600;white-space:nowrap;backdrop-filter:blur(10px);transition:all 160ms}.hud-bar{flex-wrap:wrap}.map-settings:hover{border-color:var(--red);color:var(--red)}
-.sandtable.is-dark .map-settings{background:rgba(14,20,32,.90);border-color:rgba(242,207,141,.30);color:#E5EDF8}
-.sandtable.is-dark .map-settings:hover{border-color:#F2CF8D;color:#F2CF8D}
-.offline-risk-pt{cursor:pointer}.orp-ring{fill:rgba(225,29,72,.2);stroke:#E11D48;stroke-width:.9}.orp-dot{fill:#E11D48;stroke:#FFF7E6;stroke-width:1}.offline-risk-pt.sel .orp-dot{fill:#F59E0B;r:4.5}
+.offline-risk-pt{cursor:pointer}.orp-ring{fill:rgba(225,29,72,.2);stroke:#E11D48;stroke-width:.9}.orp-dot{fill:#E11D48;stroke:#FFF7E6;stroke-width:1}.offline-risk-pt.sel .orp-dot{fill:#F59E0B}
+.offline-status{position:absolute;left:12px;top:12px;z-index:6;padding:5px 10px;border-radius:7px;background:var(--surface);border:1px solid var(--red-line);color:var(--red);font-size:12px;pointer-events:none}.sandtable.fullbleed .offline-status{left:360px;top:162px}.offline-group{cursor:pointer;outline:none}.offline-group:focus-visible rect{stroke-width:2}
 </style>

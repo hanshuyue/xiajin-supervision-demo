@@ -169,9 +169,9 @@ export interface CameraPreset {
 }
 
 export const cameraPresets: CameraPreset[] = [
-  { key: 'overview', label: '全景', rotateX: 30, rotateZ: -5, scale: 1.02, tx: 0, ty: -4 },
-  { key: 'core', label: '县城', rotateX: 38, rotateZ: -10, scale: 1.24, tx: 6, ty: -24 },
-  { key: 'south', label: '东北', rotateX: 34, rotateZ: 8, scale: 1.18, tx: -26, ty: 16 },
+  { key: 'overview', label: '全景', rotateX: 0, rotateZ: 0, scale: 1, tx: 0, ty: 0 },
+  { key: 'core', label: '县城3D', rotateX: 0, rotateZ: 0, scale: 1, tx: 0, ty: 0 },
+  { key: 'edz', label: '经开区', rotateX: 0, rotateZ: 0, scale: 1, tx: 0, ty: 0 },
   { key: 'top', label: '俯瞰', rotateX: 0, rotateZ: 0, scale: 1.0, tx: 0, ty: 0 },
 ]
 

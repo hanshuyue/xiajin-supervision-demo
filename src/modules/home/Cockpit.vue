@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { useMapScope } from '@/app/useMapScope'
+import MapIssuePanel from '@/charts/MapIssuePanel.vue'
+import RiskPointDrawer from '@/charts/RiskPointDrawer.vue'
 import {
   ArrowRight, Play, Pause, Moon, Sun, Maximize2, Minimize2, Palette,
   Inbox, Siren, ShieldAlert, ClipboardList, AlarmClock, Scale,
@@ -47,13 +50,15 @@ watch(darkScreen, d => {
   else if (mapMode.value === 'night') mapMode.value = '3d'
 })
 
-const selectedTown = ref('')
-const focusedRiskId = ref('')
+const { town: selectedTown, focus: focusedRiskId, village: selectedVillage, selectTown, selectVillage } = useMapScope()
+const focusedItem = computed(() => risk.items.find(i => i.id === focusedRiskId.value) || null)
+watch(focusedItem, item => { if (!item) return; if (item.town) selectedTown.value = item.town; selectedVillage.value = item.village || '' })
 const selectedDomain = ref('')
 const chapter = ref(0)
 const touring = ref(false)
 const tourTick = ref(0)
 const pureMap = ref(false)
+watch([selectedTown, focusedRiskId], ([town, focus]) => { if (town || focus) pureMap.value = false })
 const themePop = ref(false)
 const rightTab = ref<'linkage' | 'opinion'>('linkage')
 const isFs = ref(false)
@@ -119,9 +124,9 @@ watch(touring, on => {
 watch(chapter, idx => {
   selectedDomain.value = ''
   if (idx === 1 && !selectedTown.value && topTowns.value[0]) {
-    selectedTown.value = topTowns.value[0].id
+    selectTown(topTowns.value[0].id)
   } else if (idx !== 1 && !touring.value && !focusedRiskId.value) {
-    selectedTown.value = ''
+    selectTown('')
   }
   if (idx === 4) rightTab.value = 'opinion'
   else if (idx === 0) rightTab.value = 'linkage'
@@ -193,9 +198,9 @@ const kpis = computed(() => [
   { label: '待处置线索', value: pendingClues.value.length, unit: '条', sub: `高价值 ${pendingClues.value.filter(c => c.grading.highValue).length} 条`, tone: '#B81C28', icon: Inbox, to: '/clues/ledger' },
   { label: '预警疑点总数', value: scopedItems.value.length, unit: '条', sub: `待研判 ${openScopedCount.value} 条`, tone: '#D97706', icon: Siren, to: '/supervision/riskmap' },
   { label: '红色疑点总数', value: highRiskCount.value, unit: '条', sub: `橙色 ${scopedItems.value.filter(x => x.level === 'mid').length} 条`, tone: '#DC2626', icon: ShieldAlert, to: '/supervision/riskmap' },
-  { label: '办理中任务', value: doingTasks.value.length, unit: '项', sub: `已办结 ${doneTasks.value.length} 项`, tone: '#237853', icon: ClipboardList, to: '/home/tasks' },
-  { label: '超期督办事项', value: overdueTotal.value, unit: '项', sub: `任务超期 ${system.overdue.length} 项`, tone: '#C8601A', icon: AlarmClock, to: '/clues/linkage' },
-  { label: '在办审查案卷', value: cs.cases.length, unit: '件', sub: `巡察问题 ${insp.issues.length} 项`, tone: '#4B54A4', icon: Scale, to: '/cases/evidence' },
+  { label: '全县办理任务', value: doingTasks.value.length, unit: '项', sub: `已办结 ${doneTasks.value.length} 项`, tone: '#237853', icon: ClipboardList, to: '/home/tasks' },
+  { label: '全县超期督办', value: overdueTotal.value, unit: '项', sub: `任务超期 ${system.overdue.length} 项`, tone: '#C8601A', icon: AlarmClock, to: '/clues/linkage' },
+  { label: '全县在办案卷', value: cs.cases.length, unit: '件', sub: `巡察问题 ${insp.issues.length} 项`, tone: '#4B54A4', icon: Scale, to: '/cases/evidence' },
 ])
 
 // 单行专题研判摘要
@@ -212,7 +217,7 @@ const chapterBrief = computed(() => {
   }
   const mapText = [
     `全县 10 镇 2 乡 2 个街道和 1 个省级经济开发区（${xiajinProfile.villagesCount} 行政村、${xiajinProfile.communitiesCount} 社区）归集有效疑点 ${chapterItems.value.length} 条，红警镇街 ${highT} 个、橙警镇街 ${midT} 个。`,
-    `按 10 镇 2 乡 2 街道 1 省级经开区横向体检：${topTowns.value[0]?.name || '东李镇'}、${topTowns.value[1]?.name || '双庙镇'}疑点集中，点击地图或底部体感带即可直接飞转定位。`,
+    `按 10 镇 2 乡 2 街道 1 省级经开区横向体检：${topTowns.value[0]?.name || '东李镇'}、${topTowns.value[1]?.name || '双庙镇'}疑点集中，点击镇街进入区域问题清单。`,
     `集中整治聚焦农村集体“三资”、惠民资金与群众身边信访，已穿透识别 ${chapterItems.value.length} 条线索疑点，形成核查闭环。`,
     `工程招投标围串标、公务支出异常与巡察台账阅卷共沉淀 ${chapterItems.value.length} 条风险信号，支持一键转核查任务并留痕。`,
     `县乡联动交办覆盖 10 镇 2 乡 2 个街道及经开区，当前超期督办 ${overdueTotal.value} 项，涉纪舆情待研判苗头 ${opinion.pendingTopics.length} 项。`,
@@ -342,7 +347,7 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
 </script>
 
 <template>
-  <div class="cockpit" :class="{ 'ck-dark': darkScreen, 'mode-dispatch': cockpitMode === 'dispatch', 'pure-map': pureMap }">
+  <div class="cockpit" :class="{ 'ck-dark': darkScreen, 'mode-dispatch': cockpitMode === 'dispatch', 'pure-map': pureMap, 'map-selection': selectedTown || focusedRiskId }">
     <!-- 顶栏：居中礼仪牌匾 + 双态/纯图/联动 + 配色/巡演/深浅大屏/工作台 -->
     <header class="ck-head">
       <div class="ck-hl">
@@ -407,7 +412,10 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
           :dispatch-towns="dispatchTowns"
           :town-meta="townMeta"
           fullbleed
-          @select="id => { selectedTown = selectedTown === id ? '' : id; if (!selectedTown) focusedRiskId = '' }"
+          :show-detail="false"
+          :selected-village="selectedVillage"
+          @select-village="selectVillage"
+          @select="selectTown"
           @focus-risk="id => focusedRiskId = id"
           @update:mode="m => mapMode = m"
         />
@@ -451,39 +459,18 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
           <p :title="chapterBrief">{{ businessDateLabel() }} · {{ chapterBrief }}</p>
           <button v-if="selectedDomain" type="button" class="cb-chip" @click="selectedDomain = ''">{{ selectedDomain }} <X :size="11" /></button>
           <RouterLink v-if="selectedTown" :to="`/supervision/riskmap?town=${townName(selectedTown)}`" class="cb-go">下钻明细 ›</RouterLink>
-          <button v-if="selectedTown" type="button" class="cb-clear" @click="selectedTown = ''; focusedRiskId = ''">返回全县</button>
+          <button v-if="selectedTown" type="button" class="cb-clear" @click="selectTown('')">返回全县</button>
         </div>
       </section>
 
       <!-- 选中乡镇浮窗廉情体检卡（聚焦具体可疑点抽屉时自动让位） -->
-      <aside v-if="spotlightTown && !focusedRiskId" class="ck-spotlight" aria-label="选中乡镇廉情速览">
-        <header class="sp-head">
-          <div class="sp-title">
-            <MapPin :size="14" class="sp-ic" />
-            <strong>{{ spotlightTown.name }}</strong>
-            <span class="sp-kind">{{ divisionLabel(spotlightTown.kind) }}</span>
-          </div>
-          <button type="button" class="sp-close" aria-label="关闭乡镇速览" @click="selectedTown = ''; focusedRiskId = ''"><X :size="13" /></button>
-        </header>
-        <div class="sp-nums four">
-          <div><b class="num c-red">{{ spotlightTown.high }}</b><span>红警</span></div>
-          <div><b class="num c-mid">{{ spotlightTown.mid }}</b><span>橙警</span></div>
-          <div><b class="num c-low">{{ spotlightTown.low }}</b><span>黄关</span></div>
-          <div><b class="num c-warn">{{ spotlightTown.overdue }}</b><span>超期</span></div>
-        </div>
-        <p class="sp-meta">高发领域：<b>{{ spotlightTown.topDomain }}</b>（共 {{ spotlightTown.total }} 条）</p>
-        <p class="sp-meta">样例村社：{{ spotlightTown.villages.join('、') }}</p>
-        <div class="sp-acts">
-          <RouterLink :to="`/supervision/riskmap?town=${spotlightTown.name}`" class="sp-btn pri">进入风险明细 →</RouterLink>
-          <RouterLink :to="`/clues/linkage?town=${encodeURIComponent(spotlightTown.name)}`" class="sp-btn">县乡联动</RouterLink>
-        </div>
-      </aside>
+
 
       <!-- 左侧悬浮栏：夏津县情家底 + 领域环形图（可点击过滤地图）+ 集中整治 + 乡镇 TOP5 + 智能减负 -->
       <aside class="ck-rail ck-left scroll-thin">
         <div class="rail-head">
           <span class="rh-ribbon">全域家底与风险穿透</span>
-          <RouterLink to="/supervision/riskmap" class="rh-more">{{ selectedTown ? townName(selectedTown) : '全县' }} · 明细 <ChevronRight :size="12" /></RouterLink>
+          <RouterLink :to="selectedTown ? `/supervision/riskmap?town=${selectedTown}` : '/supervision/riskmap'" class="rh-more">{{ selectedTown ? townName(selectedTown) : '全县' }} · 明细 <ChevronRight :size="12" /></RouterLink>
         </div>
 
         <div class="r-block profile-box" :title="`${xiajinProfile.source}：${xiajinProfile.divisionSummary}，耕地 ${xiajinProfile.farmlandWanMu} 万亩`">
@@ -540,7 +527,7 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
         <div class="r-block">
           <div class="rb-title"><span>重点预警镇街 TOP5<em v-if="selectedTown" class="scope-tag">全县</em></span><small>点击地图飞转</small></div>
           <ol class="t-rank">
-            <li v-for="(t, i) in topTowns" :key="t.id" :class="{ on: selectedTown === t.id }" @click="selectedTown = selectedTown === t.id ? '' : t.id">
+            <li v-for="(t, i) in topTowns" :key="t.id" :class="{ on: selectedTown === t.id }" @click="selectTown(selectedTown === t.id ? '' : t.id)">
               <span class="tr-no num">{{ i + 1 }}</span>
               <span class="tr-nm">{{ t.name }}</span>
               <span class="tr-bar"><i :style="{ width: `${(t.count / (topTowns[0]?.count || 1)) * 100}%` }" :class="t.level || ''" /></span>
@@ -561,87 +548,9 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
       </aside>
 
       <!-- 右侧悬浮栏：办结率仪表 + 8 周趋势 + 重点事项 + 县乡联动/涉纪舆情 -->
-      <aside class="ck-rail ck-right scroll-thin">
-        <div class="rail-head">
-          <span class="rh-ribbon">执纪闭环与线索督办</span>
-          <span class="rh-live"><i />实时联动</span>
-        </div>
-
-        <div class="r-block">
-          <div class="gauge-row">
-            <svg width="76" height="46" viewBox="0 0 78 48" aria-hidden="true">
-              <path d="M9,42 A30,30 0 0 1 69,42" fill="none" class="g-bg" stroke-width="6.5" stroke-linecap="round" />
-              <path d="M9,42 A30,30 0 0 1 69,42" fill="none" class="g-fg" stroke-width="6.5" stroke-linecap="round" :stroke-dasharray="gaugeArc.dash" />
-              <text x="39" y="39" text-anchor="middle" class="g-val num">{{ closureRate }}%</text>
-            </svg>
-            <div class="g-info">
-              <strong>核查任务办结率</strong>
-              <span class="num">已办结 {{ doneTasks.length }} / {{ system.tasks.length }} 项</span>
-              <small>人工确认生成 · 全程审计留痕</small>
-            </div>
-          </div>
-          <div class="tri-stat">
-            <RouterLink to="/home/tasks"><b class="num c-mid">{{ doingTasks.length }}</b><span>核查办理</span></RouterLink>
-            <RouterLink to="/clues/linkage"><b class="num c-red">{{ overdueTotal }}</b><span>超期督办</span></RouterLink>
-            <RouterLink to="/home/tasks"><b class="num c-ok">{{ doneTasks.length }}</b><span>已办结</span></RouterLink>
-          </div>
-          <div class="spark-wrap">
-            <div class="sp-h"><span>近 8 周线索与核查趋势</span><span><i class="s1" />线索 <i class="s2" />任务</span></div>
-            <svg viewBox="0 0 250 50" class="spark">
-              <path :d="sparkPath.a1" class="sp-area" />
-              <path :d="sparkPath.l1" class="sp-l1" />
-              <path :d="sparkPath.l2" class="sp-l2" />
-            </svg>
-          </div>
-        </div>
-
-        <div class="r-block">
-          <div class="rb-title">
-            <span>{{ selectedTown ? `${townName(selectedTown)}疑点线索` : '急办核查与超期督办' }}</span>
-            <RouterLink :to="selectedTown ? `/supervision/riskmap?town=${townName(selectedTown)}` : '/home/tasks'">工作台 ›</RouterLink>
-          </div>
-          <ul class="urg-list">
-            <li v-for="u in urgentList" :key="u.id">
-              <div v-if="u.canFocus" class="ul-row" :class="{ on: focusedRiskId === u.id }" @click="focusedRiskId = u.id">
-                <div class="ul-m">
-                  <strong>{{ u.title }}</strong>
-                  <small>{{ u.sub }}</small>
-                </div>
-                <span class="ul-loc" title="地图精准飞转定位"><Crosshair :size="12" /></span>
-                <span class="ul-tag" :class="u.tone">{{ u.tag }}</span>
-              </div>
-              <RouterLink v-else :to="u.to">
-                <div class="ul-m">
-                  <strong>{{ u.title }}</strong>
-                  <small>{{ u.sub }}</small>
-                </div>
-                <span class="ul-tag" :class="u.tone">{{ u.tag }}</span>
-              </RouterLink>
-            </li>
-          </ul>
-        </div>
-
-        <div class="r-block dual-box">
-          <div class="dual-head">
-            <div class="dh-tabs">
-              <button type="button" :class="{ on: rightTab === 'linkage' }" @click="rightTab = 'linkage'">县乡联动</button>
-              <button type="button" :class="{ on: rightTab === 'opinion' }" @click="rightTab = 'opinion'">涉纪舆情</button>
-            </div>
-            <RouterLink :to="rightTab === 'linkage' ? '/clues/linkage' : '/opinion/overview'">详情 ›</RouterLink>
-          </div>
-          <div v-if="rightTab === 'linkage'" class="dual-list">
-            <RouterLink v-for="c in linkagePreview" :key="c.id" :to="`/clues/linkage?id=${c.id}`" class="dl-item">
-              <div class="dli-h"><span>{{ c.townName }} · {{ c.channel }}</span><b :class="c.dl.state === '已超期' ? 'red' : 'ok'">{{ c.dl.state }}</b></div>
-              <p>{{ c.parsed.fields.accused.value || c.village }}：{{ c.parsed.fields.issue.value }}</p>
-            </RouterLink>
-          </div>
-          <div v-else class="dual-list">
-            <RouterLink v-for="op in opinionPreview" :key="op.id" to="/opinion/alerts" class="dl-item">
-              <div class="dli-h"><span><Radio :size="10" /> {{ op.category }} · {{ op.townName }}</span><b class="red">{{ op.statusText }}</b></div>
-              <p>{{ op.title }}</p>
-            </RouterLink>
-          </div>
-        </div>
+      <aside class="ck-rail ck-right issue-rail">
+        <RiskPointDrawer v-if="focusedItem" :item="focusedItem" inline @close="focusedRiskId = ''" />
+        <MapIssuePanel v-else :items="chapterItems" :selected="selectedTown" :focused-id="focusedRiskId" v-model:village="selectedVillage" @select="selectTown" @focus="id => focusedRiskId = id" />
       </aside>
 
       <!-- 底部中央：14 个官方乡镇街道监督体感带 -->
@@ -651,7 +560,7 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
           :selected="selectedTown"
           :total-override="chapterItems.length"
           :dark="darkScreen"
-          @select="id => { selectedTown = id; if (!id) focusedRiskId = '' }"
+          @select="selectTown"
         />
       </section>
     </main>
@@ -918,4 +827,8 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
   .ck-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
 @media(max-width:1600px){.k-head .k-ic,.k-head .k-ar{display:none}.k-head{white-space:nowrap}}
+.issue-rail{padding:0;overflow:hidden;z-index:30;background:var(--surface);display:flex;flex-direction:column}.issue-rail>*{flex:1;min-height:0}.cockpit .ck-rail.issue-rail{width:var(--issue-rail-w,304px)}
+@media(min-width:1760px){.cockpit .ck-rail.issue-rail{--issue-rail-w:344px}}@media(max-width:1280px){.cockpit .ck-rail.issue-rail{--issue-rail-w:264px}}
+@media(max-width:1000px){.ck-left{display:none}.ck-top-overlay,.ck-bottom-strip,.ck-reticle{left:16px;right:288px}.cockpit:not(.pure-map) :deep(.amap-wrap.fullbleed .hud-bar),.cockpit:not(.pure-map) :deep(.sandtable.fullbleed .hud-bar){left:16px;right:288px;flex-wrap:wrap}}
+@media(max-width:700px){.cockpit .ck-rail.issue-rail{display:none}.cockpit.map-selection:not(.pure-map) .ck-rail.issue-rail{display:flex;top:auto;left:10px;right:10px;bottom:10px;width:auto;height:30%}.ck-top-overlay{left:12px;right:12px}.ck-bottom-strip,.ck-reticle{display:none}.cockpit:not(.pure-map) :deep(.amap-wrap.fullbleed .hud-bar),.cockpit:not(.pure-map) :deep(.sandtable.fullbleed .hud-bar){left:12px;right:12px;bottom:16px;justify-content:flex-end}.cockpit.map-selection:not(.pure-map) :deep(.amap-wrap.fullbleed .hud-bar),.cockpit.map-selection:not(.pure-map) :deep(.sandtable.fullbleed .hud-bar){bottom:calc(30% + 22px)}.cockpit :deep(.hud-legend){display:none}.cockpit :deep(.amap-crumb.fullbleed){top:190px}.cockpit :deep(.map-arrival.fullbleed){top:226px}}
 </style>

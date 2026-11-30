@@ -1,12 +1,13 @@
 /**
  * 夏津县可疑点空间锚点库与全链路案件溯源映射（纯前端确定性配置，零外部接口调用）。
- * - 为全部 15 个属地单元（10镇2乡2街道+1省级经开区）下辖的 30+ 个村社/园区提供精准 GCJ-02 落点，
+ * - 为全部 15 个属地单元（10镇2乡2街道+1省级经开区）下辖的 30+ 个村社/园区提供演示 GCJ-02 片区锚点，
  *   所有落点严格位于对应真实行政区划多边形内，确保地图点击任意可疑点均可俯冲定位到具体村社/楼宇；
  * - 串联“一案到底”标杆主线（东李镇和盛村·张某军、郑保屯镇清源村·李某华），关联三资、信访、
  *   舆情、核查任务、资金流水批次、案件审理与整改销号全流程 ID。
  */
 import { realTownPolygonsLngLat, type LngLatPoint } from './xiajin-boundaries'
 import { townLayoutLngLat, XIAJIN_HQ_LNGLAT, XIAJIN_EDZ_LNGLAT } from './xiajin-map'
+import { towns } from './geo'
 
 export interface CrossModuleLink {
   label: string
@@ -20,6 +21,8 @@ export interface SiteAnchor {
   village: string
   siteName: string
   lngLat: LngLatPoint
+  locationAccuracy: 'demo'
+  locationSource: string
 }
 
 function pip(pt: LngLatPoint, poly: LngLatPoint[]): boolean {
@@ -100,7 +103,7 @@ export function extractVillageName(text: string): string {
   return ''
 }
 
-/** 为任意风险疑点计算确定性的真实地理锚点（确保同一村多个疑点微错开、不重叠，且严格在真实镇界内） */
+/** 为任意风险疑点计算确定性的演示地理锚点（同村事项保持一致，聚合由显示层处理） */
 export function resolveRiskGeo(input: {
   id: string
   town?: string
@@ -131,30 +134,25 @@ export function resolveRiskGeo(input: {
     siteName = `${input.dept || '县直单位'} · 县城办公驻地`
   }
 
-  // 同村多条疑点按黄金角微幅散开（约 110m~260m），避免标点完全叠死，同时确保仍在镇界内
-  const h = hashCode(input.id)
-  const angle = (h % 360) * (Math.PI / 180)
-  const dist = 0.0011 + ((h >> 8) % 10) * 0.00018
-  let lng = baseLng + Math.cos(angle) * dist
-  let lat = baseLat + Math.sin(angle) * dist * 0.82
-
-  if (poly && !pip([lng, lat], poly)) {
-    // 回落到村基点或镇中心
-    if (pip([baseLng, baseLat], poly)) {
-      lng = baseLng
-      lat = baseLat
-    } else {
-      lng = seat[0] + Math.cos(angle) * 0.0012
-      lat = seat[1] + Math.sin(angle) * 0.0010
-    }
-  }
+  // 样例只提供片区锚点。同村事项保持同一坐标，由地图聚合处理重叠。
+  const [lng, lat] = poly && !pip([baseLng, baseLat], poly) ? seat : [baseLng, baseLat]
 
   return {
     townId,
+    locationAccuracy: 'demo',
+    locationSource: '演示片区锚点，未核验为实际资产位置',
     village: detectedVillage || (input.town ? '镇区核心' : '县城核心'),
     siteName,
     lngLat: [Number(lng.toFixed(6)), Number(lat.toFixed(6))],
   }
+}
+
+/** 既有业务演示村社名称及锚点；真实小区/村庄名称交由高德底图标注。 */
+export function businessPlaceLabels(townId?: string) {
+  const town = towns.find(t => t.id === townId)
+  return (town?.villages || []).filter(village => VILLAGE_OFFSETS[village]).map(village =>
+    resolveRiskGeo({ id: `place-${townId}-${village}`, town: townId, title: village, village }),
+  )
 }
 
 /** 跨模块闭环关联检索（将三资、信访、舆情、资金流水、审理案卷、巡察整改互相打通） */

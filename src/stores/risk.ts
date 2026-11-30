@@ -6,8 +6,9 @@ import { useCluesStore } from './clues'
 import { useSystemStore } from './system'
 import { aggregateByTown } from '@/engines/supervision'
 import { resolveCrossLinks, resolveRiskGeo, type CrossModuleLink } from '@/mock/risk-geo'
+import { resolveRiskLocation, type RiskLocationTarget } from '@/mock/risk-location'
 
-export type RiskProcessStage = '待研判' | '核查中' | '已立案' | '已办结'
+export type RiskProcessStage = '待研判' | '核查中' | '核查已完成' | '已立案' | '已办结'
 
 export interface RiskItem {
   id: string
@@ -24,6 +25,9 @@ export interface RiskItem {
   village?: string
   siteName?: string
   lngLat?: [number, number]
+  locationAccuracy?: 'verified' | 'village' | 'demo'
+  locationSource?: string
+  locationTarget?: RiskLocationTarget
   ruleSummary?: string
   featureKey?: string
   taskId?: string
@@ -45,7 +49,7 @@ export const useRiskStore = defineStore('risk', () => {
         const dec = sup.decisions[x.id]?.decision
         const linkedTask = system.taskFor(x.id)
         const stage: RiskProcessStage = linkedTask?.status === '已完成'
-          ? '已办结'
+          ? '核查已完成'
           : linkedTask || dec === 'confirmed'
             ? '核查中'
             : '待研判'
@@ -70,7 +74,7 @@ export const useRiskStore = defineStore('risk', () => {
         const linkedTask = system.taskFor(c.id)
         const stage: RiskProcessStage = c.state.done
           ? '已办结'
-          : /XF-2026-0102|XF-2026-0104/.test(c.id)
+          : c.state.disposition === '立案审查'
             ? '已立案'
             : linkedTask || c.state.node >= 1
               ? '核查中'
@@ -99,14 +103,17 @@ export const useRiskStore = defineStore('risk', () => {
     return raw.map(item => {
       const geo = resolveRiskGeo({ id: item.id, town: item.town, title: item.title, dept: item.dept, village: item.village })
       const crossLinks = resolveCrossLinks({ id: item.id, title: item.title, village: geo.village, domain: item.domain })
-      return {
+      const located = {
         ...item,
         village: item.village || geo.village,
         siteName: item.siteName || geo.siteName,
         lngLat: item.lngLat || geo.lngLat,
+        locationAccuracy: item.locationAccuracy || geo.locationAccuracy,
+        locationSource: item.locationSource || geo.locationSource,
         processStage: item.processStage || (item.status === 'confirmed' ? '核查中' : '待研判'),
         crossLinks,
       }
+      return { ...located, locationTarget: item.locationTarget || resolveRiskLocation(located) }
     })
   })
   const active = computed(() => items.value.filter(i => i.status !== 'dismissed'))

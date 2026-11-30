@@ -19,6 +19,7 @@ const props = defineProps<{
   dark?: boolean
   orbiting?: boolean
   fullbleed?: boolean
+  inline?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -41,20 +42,21 @@ watch(() => props.item?.id, () => {
   if (!props.item) return
   assignee.value = props.item.town ? `${townName(props.item.town)}纪委` : '监督检查室'
   deadline.value = addDays(today(), props.item.level === 'high' ? 7 : 15)
-  note.value = `地图精准定位核查：${props.item.siteName || props.item.village || ''}「${props.item.title}」`
+  note.value = `地图点位核查：${props.item.siteName || props.item.village || ''}「${props.item.title}」`
 }, { immediate: true })
 
 const existingTask = computed(() => (props.item ? system.taskFor(props.item.id) : undefined))
 
 const steps = computed(() => {
-  const stage = props.item?.processStage || '待研判'
-  const idx = stage === '已办结' ? 4 : stage === '已立案' ? 3 : stage === '核查中' ? 2 : 1
+  const task = existingTask.value
+  const researched = Boolean(task || props.item?.status === 'confirmed')
+  const completed = task?.status === '已完成'
   return [
     { label: '预警发现', done: true, active: false },
-    { label: '人工研判', done: idx >= 2, active: idx === 1 },
-    { label: '核查督办', done: idx >= 3, active: idx === 2 },
-    { label: '查账审理', done: idx >= 4, active: idx === 3 },
-    { label: '整改销号', done: idx >= 4, active: idx === 4 },
+    { label: '人工研判', done: researched, active: !researched },
+    { label: '核查办理', done: completed, active: researched && !completed },
+    { label: '后续处置', done: false, active: completed },
+    { label: '整改验收', done: false, active: false },
   ]
 })
 
@@ -95,7 +97,7 @@ function goDetail(path: string) {
 </script>
 
 <template>
-  <aside v-if="item" class="rp-drawer scroll-thin" :class="{ dark, fullbleed }" aria-label="地图可疑点精准穿透处置抽屉">
+  <aside v-if="item" class="rp-drawer scroll-thin" :class="{ dark, fullbleed, inline }" aria-label="问题证据与办理详情">
     <header class="rp-head">
       <div class="rp-badges">
         <span class="rp-lv" :class="item.level"><ShieldAlert :size="11" />{{ levelText }}</span>
@@ -104,7 +106,7 @@ function goDetail(path: string) {
           {{ item.processStage || '待研判' }}
         </span>
       </div>
-      <button type="button" class="rp-close" title="关闭疑点特写" @click="emit('close')"><X :size="14" /></button>
+      <button type="button" class="rp-close" aria-label="返回本镇问题清单" title="返回本镇问题清单" @click="emit('close')"><X :size="14" /></button>
     </header>
 
     <h3 class="rp-title">{{ item.title }}</h3>
@@ -115,11 +117,13 @@ function goDetail(path: string) {
         <strong>{{ item.siteName || `${item.town ? townName(item.town) : '夏津县'} · ${item.village || '核心片区'}` }}</strong>
         <small class="num">
           {{ item.town ? townName(item.town) : '县直机关' }} · {{ item.village || '驻地' }}
-          <template v-if="item.lngLat"> · {{ item.lngLat[0].toFixed(4) }}°E, {{ item.lngLat[1].toFixed(4) }}°N</template>
+          <template v-if="item.locationTarget?.lngLat || item.lngLat"> · {{ (item.locationTarget?.lngLat || item.lngLat)![0].toFixed(4) }}°E, {{ (item.locationTarget?.lngLat || item.lngLat)![1].toFixed(4) }}°N</template>
         </small>
       </div>
     </div>
 
+    <p class="location-note">{{ item.locationAccuracy === 'verified' ? '已核验坐标' : item.locationAccuracy === 'village' ? '村社级位置' : '演示示意位置' }} · {{ item.locationSource || '位置精度待核验' }}</p>
+    <p v-if="item.locationTarget?.buildingId" class="location-note">定位至{{ item.locationTarget.name }}（{{ item.locationTarget.buildingId }}），使用既有沙盘模型展示，未核验实际资产楼栋。</p>
     <!-- 关键信息条 -->
     <div class="rp-kpis">
       <div><span>涉及金额</span><b class="num">{{ item.amount ? `${(item.amount / 10000).toFixed(2)} 万` : '待核实' }}</b></div>
@@ -129,7 +133,7 @@ function goDetail(path: string) {
 
     <!-- 5 步闭环流程进度 -->
     <div class="rp-flow">
-      <div class="rp-sec-h"><span>监督执纪闭环进度</span><small>人工把关 · 留痕可溯</small></div>
+      <div class="rp-sec-h"><span>人工核查与后续进度</span><small>人工把关 · 留痕可溯</small></div>
       <ol class="rp-steps">
         <li v-for="(s, idx) in steps" :key="s.label" :class="{ done: s.done, active: s.active }">
           <i class="num">{{ idx + 1 }}</i>
@@ -138,6 +142,7 @@ function goDetail(path: string) {
       </ol>
     </div>
 
+    <p class="location-note">后续处置及整改验收以对应卷宗的人工记录为准。</p>
     <!-- 规则命中依据 -->
     <div v-if="item.ruleSummary" class="rp-box">
       <div class="rp-sec-h"><span><Sparkles :size="11" />智能预警依据（疑点·非结论）</span></div>
@@ -158,7 +163,7 @@ function goDetail(path: string) {
       <template v-else>
         <div v-if="!showDispatchForm" class="rp-act-row">
           <button type="button" class="rp-btn pri" @click="showDispatchForm = true"><Send :size="13" />现场确认 · 派发核查督办</button>
-          <button type="button" class="rp-btn" :class="{ on: orbiting }" title="围绕该点位低空 360° 环绕特写" @click="emit('toggle-orbit')">
+          <button v-if="!inline" type="button" class="rp-btn" :class="{ on: orbiting }" title="围绕该点位低空 360° 环绕特写" @click="emit('toggle-orbit')">
             <Orbit :size="13" />{{ orbiting ? '停止环绕' : '低空环绕' }}
           </button>
         </div>
@@ -322,4 +327,5 @@ function goDetail(path: string) {
 .rp-drawer.dark .rp-foot{border-color:rgba(255,255,255,.1)}
 
 @keyframes rpSlide{from{opacity:0;transform:translateX(14px)}to{opacity:1;transform:translateX(0)}}
+.rp-drawer.inline{position:static;inset:auto;width:100%;height:100%;min-height:0;box-shadow:none;border-radius:12px;animation:none;padding:14px;box-sizing:border-box}.location-note{font-size:12px;color:var(--text-2);line-height:1.6;margin:0}.rp-drawer.inline .rp-title{font-size:16px}.rp-drawer.inline :is(.rp-lv,.rp-dom,.rp-stage,.rp-loc small,.rp-kpis span,.rp-sec-h small,.rp-steps li,.rp-steps li i,.rp-task-hit small,.rp-lk em){font-size:12px}.rp-drawer.inline :is(.rp-box p,.rp-btn,.rp-task-hit strong,.rp-lk){font-size:13px}.rp-drawer.inline .rp-btn{min-height:36px;height:auto;padding:7px 9px}.rp-drawer.inline .rp-kpis{grid-template-columns:1fr}.rp-drawer.inline .rp-kpis div{display:flex;justify-content:space-between;text-align:left;padding:7px}.rp-drawer.inline .rp-close{width:32px;height:32px}.rp-drawer.inline .rp-lk span{white-space:normal;overflow:visible}.rp-drawer.inline .rp-loc strong{font-size:13px}
 </style>
