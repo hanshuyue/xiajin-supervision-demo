@@ -5,11 +5,13 @@ import { roles, canDo } from '@/app/permissions'
 import { nowText, persisted, resetAll, today, uid } from './persist'
 import { seedTasks, seedAudit } from '@/mock/system'
 import { showCode } from '@/app/code'
+import { registerSearch } from '@/app/search'
 
 export const useSystemStore = defineStore('system', () => {
   const role = persisted<RoleKey>('role', () => 'leader')
   const audit = persisted<AuditEntry[]>('audit', () => seedAudit())
   const tasks = persisted<VerifyTask[]>('tasks', () => seedTasks())
+  registerSearch(() => tasks.value.map(t => ({ id: t.id, title: `${t.title} · ${t.assignee} · ${t.status}`, type: '核查任务', to: `/home/tasks?id=${encodeURIComponent(t.id)}` })))
   const user = computed(() => roles[role.value].user)
 
   function log(module: ModuleKey, action: AuditEntry['action'], target: string, detail = '') {

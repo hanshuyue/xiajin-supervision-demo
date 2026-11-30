@@ -301,4 +301,5 @@ async function submit() {
   .panel{padding:24px 16px 48px}
   .county{left:50%;top:22%;width:120vw;transform:translate(-50%,-40%);opacity:.48}
 }
+@media(max-width:600px){.login{grid-template-columns:minmax(0,1fr)}.intro,.panel,.card{min-width:0}.intro{padding:24px 20px 0}.headline h1{font-size:clamp(26px,7vw,36px);overflow-wrap:anywhere}.brand strong{font-size:20px;letter-spacing:.04em}.brand span{letter-spacing:.04em}.card{padding:26px 22px}.card-top{flex-wrap:wrap}.panel{padding:20px 12px 32px}.headline p{font-size:14px}}
 </style>

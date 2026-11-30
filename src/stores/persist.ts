@@ -26,10 +26,11 @@ export function resetAll() {
   try { Object.keys(localStorage).filter(k => k.startsWith(PREFIX)).forEach(k => localStorage.removeItem(k)) } catch { /* ignore */ }
 }
 export const uid = (prefix: string) => `${prefix}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`.toUpperCase()
-/** 业务日期：固定为汇报当天，保证超期、到期等数字与讲解一致 */
-export const today = () => '2026-11-07'
+/** 演示默认使用固定日期；配置 VITE_BUSINESS_DATE=live 可切换北京时间。 */
+export const isDemoDate = import.meta.env.VITE_BUSINESS_DATE !== 'live'
+export const today = () => isDemoDate ? '2026-11-07' : new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' })
+export const businessDateLabel = () => `${isDemoDate ? '演示基准日 / 数据截止' : '业务日期'}：${today()}`
 export function nowText() {
-  const d = new Date()
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${today()} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+  const time = new Date().toLocaleTimeString('en-GB', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit' })
+  return `${today()} ${time}`
 }

@@ -24,7 +24,7 @@ import { useRiskStore } from '@/stores/risk'
 import { useOpinionStore } from '@/stores/opinion'
 import { aggregateByTown } from '@/engines/supervision'
 import { roles } from '@/app/permissions'
-import { addDays } from '@/engines/deadline'
+import { addDays, taskTimeState } from '@/engines/deadline'
 import { today } from '@/stores/persist'
 import { moduleOf } from '@/app/modules'
 import { towns, townName } from '@/mock/geo'
@@ -51,6 +51,7 @@ const mapTopics = [
   { key: 'gov', label: '招投公务', domains: ['工程招投标', '公务支出'] },
   { key: 'clues', label: '信访巡察', domains: ['信访线索', '巡察问题'] },
 ]
+const mapExpanded = ref(false)
 const topicKey = ref('all')
 const activeTown = ref('')
 const topicItems = computed(() => {
@@ -102,8 +103,8 @@ const highOpen = computed(() => openFindings.value.filter(x => x.level === 'high
 const overdueCount = computed(() => system.overdue.length + clues.list.filter(c => c.dl.state === '已超期').length)
 const kpis = computed(() => [
   { label: '待处置线索', value: pendingClues.value.length, unit: '条', icon: Inbox, to: '/clues/ledger', tone: 'red', hint: `高价值 ${highValue.value.length} 条` },
-  { label: '预警疑点待研判', value: openFindings.value.length, unit: '条', icon: Siren, to: '/supervision/riskmap', tone: 'orange', hint: `红 ${highOpen.value} · 橙 ${openFindings.value.filter(x => x.level === 'mid').length}` },
-  { label: '办理中核查任务', value: doing.value.length, unit: '项', icon: ClipboardList, to: '/home/tasks', tone: 'green', hint: '均由人工确认生成' },
+  { label: '穿透监督待研判', value: openFindings.value.length, unit: '条', icon: Siren, to: '/supervision/riskmap', tone: 'orange', hint: `红 ${highOpen.value} · 橙 ${openFindings.value.filter(x => x.level === 'mid').length}` },
+  { label: '办理中核查任务', value: doing.value.length, unit: '项', icon: ClipboardList, to: '/home/tasks', tone: 'green', hint: `今日到期 ${doing.value.filter(t => t.deadline === today()).length} · 超期 ${system.overdue.length}` },
   { label: '超期督办提醒', value: overdueCount.value, unit: '项', icon: AlarmClock, to: '/clues/linkage', tone: 'gold', hint: `任务 ${system.overdue.length} · 线索 ${clues.list.filter(c => c.dl.state === '已超期').length}` },
 ])
 
@@ -119,17 +120,17 @@ const greet = hour < 11 ? '上午好' : hour < 14 ? '中午好' : hour < 18 ? '�
   <div class="page" :class="{ entering }">
     <Teleport to="body"><div v-if="entering" class="enter-veil" aria-hidden="true"><BrandMark :size="64" /></div></Teleport>
 
-    <!-- 今日监督简报通栏（借鉴长河深墨黑金门户简报 + 驾驶舱直达主按钮） -->
+    <!-- 监督业务简报通栏（借鉴长河深墨黑金门户简报 + 驾驶舱直达主按钮） -->
     <section class="brief-banner">
       <div class="bb-main">
         <div class="bb-copy">
           <div class="bb-meta">
-            <span class="bb-pill">今日监督简报 · 10镇2乡2街道 1经开区 · 470村18社区</span>
+            <span class="bb-pill">监督业务简报 · 10镇2乡2街道 1经开区 · 470村18社区</span>
             <span class="bb-date">{{ dateText }} · {{ roles[system.role].name }}</span>
           </div>
           <h2>{{ greet }}，{{ system.user }}</h2>
           <p class="bb-line">
-            当前待处置线索 <b class="num gold">{{ pendingClues.length }}</b> 条，预警疑点待研判 <b class="num gold">{{ openFindings.length }}</b> 条（红色 <b class="num hot">{{ highOpen }}</b> 条），超期督办 <b class="num hot">{{ overdueCount }}</b> 项<template v-if="opinion.pendingTopics.length">，涉纪舆情苗头 <b class="num gold">{{ opinion.pendingTopics.length }}</b> 项</template>。
+            当前待处置线索 <b class="num gold">{{ pendingClues.length }}</b> 条，穿透监督待研判 <b class="num gold">{{ openFindings.length }}</b> 条（红色 <b class="num hot">{{ highOpen }}</b> 条），超期督办 <b class="num hot">{{ overdueCount }}</b> 项<template v-if="opinion.pendingTopics.length">，涉纪舆情苗头 <b class="num gold">{{ opinion.pendingTopics.length }}</b> 项</template>。
           </p>
           <div class="bb-quick">
             <button type="button" class="qa" @click="router.push('/clues/intake')"><FilePlus2 :size="15" />登记新线索</button>
@@ -159,39 +160,9 @@ const greet = hour < 11 ? '上午好' : hour < 14 ? '中午好' : hour < 18 ? '�
       </div>
     </section>
 
-    <!-- 核心双栏：左 1.65fr 立体监督沙盘 + 14 乡镇体感带 | 右 1fr 辖区核心实数 2×2 + 急办待办 -->
+    <!-- 日常办理优先，地图按需展开；阅读顺序与视觉顺序保持一致。 -->
     <div class="hero-split">
-      <section class="sand-card">
-        <header class="sc-head">
-          <div class="sc-title">
-            <span class="sc-dot" aria-hidden="true" />
-            <strong>夏津县 10镇2乡2街道+1经开区 · 立体沙盘</strong>
-            <span class="sc-scope">{{ activeTown ? townName(activeTown) : '全县' }}</span>
-          </div>
-          <div class="sc-tabs" role="tablist">
-            <button v-for="t in mapTopics" :key="t.key" type="button" :class="{ on: topicKey === t.key }" @click="topicKey = t.key">{{ t.label }}</button>
-          </div>
-          <RouterLink :to="activeTown ? `/supervision/riskmap?town=${townName(activeTown)}` : '/supervision/riskmap'" class="sc-more">
-            {{ activeTown ? `${townName(activeTown)}详情` : '一张图' }} <ArrowUpRight :size="13" />
-          </RouterLink>
-        </header>
-        <div class="sc-body">
-          <TownHeatMap
-            :data="topicHeat"
-            :selected="activeTown"
-            :town-meta="townMeta"
-            :min-height="420"
-            @select="pickTownOnMap"
-          />
-          <TownStrip
-            :data="topicHeat"
-            :selected="activeTown"
-            :total-override="topicItems.length"
-            compact
-            @select="id => activeTown = id"
-          />
-        </div>
-      </section>
+
 
       <aside class="core-panel">
         <div class="cp-head">
@@ -209,24 +180,58 @@ const greet = hour < 11 ? '上午好' : hour < 14 ? '中午好' : hour < 18 ? '�
 
         <div class="todo-sec">
           <div class="ts-head">
-            <h4>急办核查与超期待办 <span class="num">({{ doing.length }})</span></h4>
+            <h4>优先办理 · 核查任务 <span class="num">({{ doing.length }})</span></h4>
             <RouterLink to="/home/tasks" class="more">全部 <ArrowUpRight :size="13" /></RouterLink>
           </div>
+          <div class="todo-shortcuts"><RouterLink to="/home/tasks?view=今日到期">今日到期 {{ doing.filter(t => t.deadline === today()).length }} 项</RouterLink><RouterLink to="/home/tasks?view=超期">超期核查 {{ system.overdue.length }} 项</RouterLink><RouterLink to="/clues/ledger">线索台账</RouterLink></div>
           <UiEmpty v-if="!todo.length" title="暂无待办" />
           <ul v-else class="todo-list">
             <li v-for="t in todo" :key="t.id">
               <RouterLink :to="`/home/tasks?id=${t.id}`">
                 <RiskBadge :level="t.level" />
-                <div class="tl-body">
+                <div class="tl-body" :title="t.title">
                   <strong>{{ t.title }}</strong>
                   <small>{{ moduleOf(t.module)?.short }} · {{ t.assignee }}</small>
                 </div>
-                <UiTag :tone="t.deadline < today() ? 'red' : 'gray'" size="sm">{{ t.deadline < today() ? '已超期' : t.deadline.slice(5) }}</UiTag>
+                <UiTag :tone="t.deadline < today() ? 'red' : 'gray'" size="sm">{{ taskTimeState(t, today()) }}</UiTag>
               </RouterLink>
             </li>
           </ul>
         </div>
       </aside>
+      <section class="sand-card" :class="{ expanded: mapExpanded }">
+        <header class="sc-head">
+          <div class="sc-title">
+            <span class="sc-dot" aria-hidden="true" />
+            <strong>夏津县 10镇2乡2街道+1经开区 · 立体沙盘</strong>
+            <span class="sc-scope">{{ activeTown ? townName(activeTown) : '全县' }}</span>
+          </div>
+          <button type="button" class="sc-more" :aria-expanded="mapExpanded" @click="mapExpanded = !mapExpanded">{{ mapExpanded ? '收起地图' : '展开地图' }}</button>
+          <div v-if="mapExpanded" class="sc-tabs" role="group" aria-label="地图专题">
+            <button v-for="t in mapTopics" :key="t.key" type="button" :class="{ on: topicKey === t.key }" @click="topicKey = t.key">{{ t.label }}</button>
+          </div>
+          <RouterLink :to="activeTown ? `/supervision/riskmap?town=${townName(activeTown)}` : '/supervision/riskmap'" class="sc-more">
+            {{ activeTown ? `${townName(activeTown)}详情` : '一张图' }} <ArrowUpRight :size="13" />
+          </RouterLink>
+        </header>
+        <div v-if="mapExpanded" class="sc-body">
+          <TownHeatMap
+            :data="topicHeat"
+            :selected="activeTown"
+            :town-meta="townMeta"
+            compact
+            :min-height="360"
+            @select="pickTownOnMap"
+          />
+          <TownStrip
+            :data="topicHeat"
+            :selected="activeTown"
+            :total-override="topicItems.length"
+            compact
+            @select="id => activeTown = id"
+          />
+        </div>
+      </section>
     </div>
 
     <!-- 线索全生命周期 7 阶段 -->
@@ -281,7 +286,7 @@ const greet = hour < 11 ? '上午好' : hour < 14 ? '中午好' : hour < 18 ? '�
 @keyframes veilmark{to{opacity:0;transform:scale(1.15)}}
 @media(prefers-reduced-motion:reduce){.entering>*,.enter-veil{animation:none}.enter-veil{display:none}}
 
-/* 今日监督简报通栏（深墨金韵，对标长河门户首屏） */
+/* 监督业务简报通栏（深墨金韵，对标长河门户首屏） */
 .brief-banner{position:relative;overflow:hidden;border-radius:var(--r-lg);background:var(--cta-bg);color:var(--cta-ink);border:1px solid var(--cta-border);box-shadow:0 12px 30px rgba(28,16,16,.18)}
 .brief-banner::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;background:linear-gradient(90deg,var(--red) 0%,#E8C484 48%,transparent 92%)}
 .brief-banner::after{content:"";position:absolute;width:440px;height:440px;right:-140px;top:-220px;border-radius:50%;border:1px solid rgba(242,207,141,.10);box-shadow:0 0 0 56px rgba(242,207,141,.025);pointer-events:none}
@@ -312,12 +317,12 @@ const greet = hour < 11 ? '上午好' : hour < 14 ? '中午好' : hour < 18 ? '�
 .save small{font-size:11px;opacity:.85;margin-left:2px}
 
 /* Hero 双栏：左立体沙盘 + 右核心实数与急办 */
-.hero-split{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(320px,1fr);gap:16px;align-items:stretch}
+.hero-split{display:flex;flex-direction:column;gap:16px}
 .sand-card{background:var(--card-bg,var(--surface));border:1px solid var(--card-border,var(--line));border-radius:var(--r-md);box-shadow:var(--card-edge,none),var(--shadow-1);overflow:hidden;display:flex;flex-direction:column;min-width:0}
 .sc-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 12px;padding:11px 16px;background:var(--cta-bg);color:#FFF8EB;border-bottom:1px solid rgba(242,207,141,.22)}
 .sc-title{display:flex;align-items:center;gap:8px;min-width:0}
 .sc-dot{width:8px;height:8px;border-radius:50%;background:#F7D998;box-shadow:0 0 0 3px rgba(247,217,152,.22);flex:none}
-.sc-title strong{font-size:14.5px;font-weight:700;letter-spacing:.03em;white-space:nowrap}
+.sc-title strong{font-size:14.5px;font-weight:700;letter-spacing:.03em;white-space:normal}
 .sc-scope{font-size:11px;padding:1px 7px;border-radius:999px;background:rgba(247,217,152,.18);color:#F7D998;border:1px solid rgba(247,217,152,.35)}
 .sc-tabs{display:inline-flex;gap:3px;padding:2px;border-radius:7px;background:rgba(255,255,255,.08)}
 .sc-tabs button{height:24px;padding:0 10px;border-radius:5px;font-size:12px;color:rgba(255,255,255,.78);transition:all 160ms}
@@ -395,4 +400,7 @@ const greet = hour < 11 ? '上午好' : hour < 14 ? '中午好' : hour < 18 ? '�
   .stages{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px 6px}
   .stages::before{display:none}
 }
+.core-panel .kpi-2x2{grid-template-columns:repeat(4,minmax(0,1fr))}.todo-list a{min-height:64px}.k-tile em,.tl-body small,.bb-pill,.bb-cta small{font-size:12px}
+@media(max-width:760px){.core-panel .kpi-2x2,.todo-list{grid-template-columns:1fr 1fr}.todo-list{display:flex}.bb-main{padding:16px}.sc-title strong{font-size:13px}}
+.todo-shortcuts{display:flex;gap:8px;flex-wrap:wrap}.todo-shortcuts a{padding:5px 10px;border:1px solid var(--line);border-radius:6px;font-size:13px;color:var(--red)}.todo-shortcuts a:hover{background:var(--red-25)}
 </style>

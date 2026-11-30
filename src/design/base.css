@@ -54,3 +54,9 @@ table.tbl{width:100%;border-collapse:collapse;font-size:14px}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:1ms!important;animation-delay:0ms!important;transition-duration:1ms!important}.paper-grain{display:none}}
 @media(min-width:1700px){body{font-size:15px}.page-head h1{font-size:24px}}
 .w120{width:120px}.w130{width:130px}.w180{width:180px}
+
+/* 业务列表筛选：标签常显，窄屏换行。 */
+.record-filters{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap;padding:14px;border-bottom:1px solid var(--line)}
+.record-filters label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--text-2);flex:1 1 140px;min-width:0;max-width:240px}
+.record-filters label:first-child{flex-basis:200px}.record-filters>span{font-size:12px;align-self:center}
+@media(max-width:650px){.record-filters label{flex-basis:calc(50% - 10px);max-width:none}}

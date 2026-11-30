@@ -23,7 +23,7 @@ import { aggregateByTown } from '@/engines/supervision'
 import { towns, townName, divisionLabel, xiajinProfile } from '@/mock/geo'
 import { archivedWeekly } from '@/mock/clues'
 import { addDays } from '@/engines/deadline'
-import { today } from '@/stores/persist'
+import { today, businessDateLabel } from '@/stores/persist'
 import { moduleOf } from '@/app/modules'
 
 const router = useRouter()
@@ -178,8 +178,8 @@ const overdueTotal = computed(() => system.overdue.length + clues.list.filter(c 
 
 const kpis = computed(() => [
   { label: '待处置线索', value: pendingClues.value.length, unit: '条', sub: `高价值 ${pendingClues.value.filter(c => c.grading.highValue).length} 条`, tone: '#B81C28', icon: Inbox, to: '/clues/ledger' },
-  { label: '预警疑点总数', value: scopedItems.value.length, unit: '条', sub: `待研判 ${openFindings.value.length} 条`, tone: '#D97706', icon: Siren, to: '/supervision/riskmap' },
-  { label: '红色高危预警', value: highRiskCount.value, unit: '条', sub: `橙色 ${scopedItems.value.filter(x => x.level === 'mid').length} 条`, tone: '#DC2626', icon: ShieldAlert, to: '/clues/grading' },
+  { label: '预警疑点总数', value: scopedItems.value.length, unit: '条', sub: `穿透待研判 ${openFindings.value.length} 条`, tone: '#D97706', icon: Siren, to: '/supervision/riskmap' },
+  { label: '红色疑点总数', value: highRiskCount.value, unit: '条', sub: `橙色 ${scopedItems.value.filter(x => x.level === 'mid').length} 条`, tone: '#DC2626', icon: ShieldAlert, to: '/supervision/riskmap' },
   { label: '办理中任务', value: doingTasks.value.length, unit: '项', sub: `已办结 ${doneTasks.value.length} 项`, tone: '#237853', icon: ClipboardList, to: '/home/tasks' },
   { label: '超期督办事项', value: overdueTotal.value, unit: '项', sub: `任务超期 ${system.overdue.length} 项`, tone: '#C8601A', icon: AlarmClock, to: '/clues/linkage' },
   { label: '在办审查案卷', value: cs.cases.length, unit: '件', sub: `巡察问题 ${insp.issues.length} 项`, tone: '#4B54A4', icon: Scale, to: '/cases/evidence' },
@@ -198,7 +198,7 @@ const chapterBrief = computed(() => {
     return `当前聚焦「${selectedDomain.value}」专项穿透：全县共识别 ${chapterItems.value.length} 条有效疑点，涉及红色预警乡镇 ${highT} 个、橙色 ${midT} 个。`
   }
   const mapText = [
-    `全县 10 镇 2 乡 2 个街道和 1 个省级经济开发区（${xiajinProfile.villagesCount} 行政村、${xiajinProfile.communitiesCount} 社区）归集有效疑点 ${chapterItems.value.length} 条，红警 ${highT} 个、橙警 ${midT} 个。`,
+    `全县 10 镇 2 乡 2 个街道和 1 个省级经济开发区（${xiajinProfile.villagesCount} 行政村、${xiajinProfile.communitiesCount} 社区）归集有效疑点 ${chapterItems.value.length} 条，红警镇街 ${highT} 个、橙警镇街 ${midT} 个。`,
     `按 10 镇 2 乡 2 街道 1 省级经开区横向体检：${topTowns.value[0]?.name || '东李镇'}、${topTowns.value[1]?.name || '双庙镇'}疑点集中，点击地图或底部体感带即可直接飞转定位。`,
     `集中整治聚焦农村集体“三资”、惠民资金与群众身边信访，已穿透识别 ${chapterItems.value.length} 条线索疑点，形成核查闭环。`,
     `工程招投标围串标、公务支出异常与巡察台账阅卷共沉淀 ${chapterItems.value.length} 条风险信号，支持一键转核查任务并留痕。`,
@@ -390,7 +390,7 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
       <!-- 中央顶部：6 项核心 KPI + 五章叙事切换（带巡演光条） + 单行专题研判 -->
       <section class="ck-top-overlay" aria-label="核心监督指标与五章叙事">
         <div class="ck-kpis">
-          <RouterLink v-for="k in kpis" :key="k.label" :to="k.to" class="ck-kpi" :style="{ '--kpi-tone': k.tone }">
+          <RouterLink v-for="k in kpis" :key="k.label" :to="k.to" :title="`${k.label}：${k.value}${k.unit}；${k.sub}；按当前专题范围统计`" class="ck-kpi" :style="{ '--kpi-tone': k.tone }">
             <div class="k-head"><span class="k-ic"><component :is="k.icon" :size="12" /></span><span>{{ k.label }}</span><ChevronRight :size="11" class="k-ar" /></div>
             <strong class="num">{{ k.value }}<small>{{ k.unit }}</small></strong>
             <span class="k-sub">{{ k.sub }}</span>
@@ -411,8 +411,8 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
         </nav>
 
         <div class="ck-brief">
-          <span class="cb-tag"><Sparkles :size="11" />{{ touring ? '巡演播报' : '专题研判' }}</span>
-          <p>{{ chapterBrief }}</p>
+          <span class="cb-tag" :title="businessDateLabel()"><Sparkles :size="11" />{{ touring ? '巡演播报' : '专题研判' }}</span>
+          <p :title="chapterBrief">{{ businessDateLabel() }} · {{ chapterBrief }}</p>
           <button v-if="selectedDomain" type="button" class="cb-chip" @click="selectedDomain = ''">{{ selectedDomain }} <X :size="11" /></button>
           <RouterLink v-if="selectedTown" :to="`/supervision/riskmap?town=${townName(selectedTown)}`" class="cb-go">下钻明细 ›</RouterLink>
           <button v-if="selectedTown" type="button" class="cb-clear" @click="selectedTown = ''">返回全县</button>
@@ -626,19 +626,19 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
 .ck-plaque span{font-size:17px;font-weight:700;letter-spacing:.09em;white-space:nowrap}
 
 .ck-seg{display:inline-flex;padding:2px;border-radius:7px;background:var(--surface-3);border:1px solid var(--ck-border)}
-.ck-seg button{height:26px;padding:0 9px;border-radius:5px;font-size:11.5px;font-weight:600;color:var(--text-2);transition:all 160ms;white-space:nowrap}
+.ck-seg button{height:26px;padding:0 9px;border-radius:5px;font-size:12px;font-weight:600;color:var(--text-2);transition:all 160ms;white-space:nowrap}
 .ck-seg button.on{background:var(--red);color:#fff}
 .ck-dark .ck-seg button.on{background:#B81C28;color:#FFF8EB}
 
-.ck-btn{display:inline-flex;align-items:center;gap:4px;height:30px;padding:0 9px;border-radius:7px;background:var(--surface-2);border:1px solid var(--ck-border);color:var(--text);font-size:11.5px;font-weight:600;white-space:nowrap;transition:all 160ms}
+.ck-btn{display:inline-flex;align-items:center;gap:4px;height:30px;padding:0 9px;border-radius:7px;background:var(--surface-2);border:1px solid var(--ck-border);color:var(--text);font-size:12px;font-weight:600;white-space:nowrap;transition:all 160ms}
 .ck-btn:hover,.ck-btn.on{border-color:var(--red-line);color:var(--red);background:var(--red-25)}
 .ck-dark .ck-btn:hover,.ck-dark .ck-btn.on{border-color:#F2CF8D;color:#F2CF8D;background:rgba(242,207,141,.14)}
-.ck-btn b{padding:0 5px;border-radius:999px;background:var(--risk-high-bg);color:var(--risk-high);font-size:10.5px}
+.ck-btn b{padding:0 5px;border-radius:999px;background:var(--risk-high-bg);color:var(--risk-high);font-size:12px}
 .sw{width:13px;height:13px;border-radius:50%;box-shadow:0 0 0 1px rgba(0,0,0,.15) inset}
 
 .ck-theme-wrap{position:relative}
 .ck-tpop{position:absolute;right:0;top:36px;width:236px;padding:8px;border-radius:10px;background:var(--ck-panel-solid);border:1px solid var(--ck-border);box-shadow:var(--shadow-2);z-index:40}
-.ck-tpop p{display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--text-3);margin-bottom:6px;padding:0 4px}
+.ck-tpop p{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--text-3);margin-bottom:6px;padding:0 4px}
 .ck-tpop>div{display:grid;grid-template-columns:repeat(2,1fr);gap:5px}
 .ck-tpop button{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:6px;font-size:12px;background:var(--surface-2);border:1px solid var(--line);color:var(--text)}
 .ck-tpop button.on{border-color:var(--red);color:var(--red);font-weight:600}
@@ -646,7 +646,7 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
 
 .ck-clock{text-align:right;line-height:1.15;padding:0 4px}
 .ck-clock strong{display:block;font-size:13.5px;font-weight:700}
-.ck-clock span{font-size:10px;color:var(--text-3)}
+.ck-clock span{font-size:12px;color:var(--text-3)}
 .ck-wb{display:inline-flex;align-items:center;gap:5px;height:31px;padding:0 12px;border-radius:7px;background:var(--brand-grad);color:#fff;font-size:12px;font-weight:700;box-shadow:var(--shadow-red);white-space:nowrap}
 .ck-wb:hover{filter:brightness(1.06)}
 .ck-icon{width:30px;height:30px;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;background:var(--surface-2);border:1px solid var(--ck-border);color:var(--text-2);transition:all 160ms;flex:none}
@@ -674,12 +674,12 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
 .ck-kpi{position:relative;overflow:hidden;padding:7px 9px 6px;border-radius:8px;background:color-mix(in srgb,var(--kpi-tone) 6%,var(--ck-panel-solid));border:1px solid var(--ck-border);box-shadow:0 4px 12px rgba(20,16,14,.08);display:flex;flex-direction:column;gap:1px;transition:transform 180ms,border-color 180ms}
 .ck-kpi::before{content:"";position:absolute;left:0;right:0;top:0;height:3px;background:var(--kpi-tone)}
 .ck-kpi:hover{transform:translateY(-2px);border-color:var(--kpi-tone)}
-.k-head{display:flex;align-items:center;gap:4px;font-size:11px;color:var(--text-2);font-weight:600}
+.k-head{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--text-2);font-weight:600}
 .k-ic{width:17px;height:17px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--kpi-tone) 15%,transparent);color:var(--kpi-tone);flex:none}
 .k-ar{margin-left:auto;opacity:.5}
 .ck-kpi strong{font-size:20px;line-height:1.15;font-weight:800;color:var(--text);margin-top:1px}
-.ck-kpi strong small{font-size:11px;font-weight:500;color:var(--text-3);margin-left:2px;font-family:var(--font)}
-.k-sub{font-size:10px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ck-kpi strong small{font-size:12px;font-weight:500;color:var(--text-3);margin-left:2px;font-family:var(--font)}
+.k-sub{font-size:12px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 .ck-chapters{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px}
 .ck-chapters button{position:relative;overflow:hidden;height:28px;border-radius:6px;background:var(--ck-panel);border:1px solid var(--ck-border);color:var(--text-2);font-size:12px;font-weight:600;transition:all 160ms;box-shadow:0 2px 6px rgba(0,0,0,.06)}
@@ -688,14 +688,14 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
 .ch-prog{position:absolute;left:0;bottom:0;height:2.5px;width:100%;background:#F7D998;transform-origin:left center;animation:tourFill 6s linear forwards}
 @keyframes tourFill{from{transform:scaleX(0)}to{transform:scaleX(1)}}
 
-.ck-brief{display:flex;align-items:center;gap:8px;height:28px;padding:0 10px;border-radius:6px;background:var(--ck-panel);border:1px solid var(--ck-border);font-size:11.5px;color:var(--text-2);box-shadow:0 2px 8px rgba(0,0,0,.06)}
-.cb-tag{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:4px;background:var(--red-50);color:var(--red);font-size:11px;font-weight:700;flex:none}
+.ck-brief{display:flex;align-items:center;gap:8px;height:28px;padding:0 10px;border-radius:6px;background:var(--ck-panel);border:1px solid var(--ck-border);font-size:12px;color:var(--text-2);box-shadow:0 2px 8px rgba(0,0,0,.06)}
+.cb-tag{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:4px;background:var(--red-50);color:var(--red);font-size:12px;font-weight:700;flex:none}
 .ck-dark .cb-tag{background:rgba(242,207,141,.16);color:#F2CF8D}
 .ck-brief p{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.cb-chip{display:inline-flex;align-items:center;gap:3px;padding:1px 7px;border-radius:4px;background:var(--red);color:#fff;font-size:10.5px;font-weight:600;flex:none}
-.cb-go{font-size:11px;color:var(--red);font-weight:700;flex:none}
+.cb-chip{display:inline-flex;align-items:center;gap:3px;padding:1px 7px;border-radius:4px;background:var(--red);color:#fff;font-size:12px;font-weight:600;flex:none}
+.cb-go{font-size:12px;color:var(--red);font-weight:700;flex:none}
 .ck-dark .cb-go{color:#F2CF8D}
-.cb-clear{font-size:11px;color:var(--text-3);font-weight:600;flex:none}
+.cb-clear{font-size:12px;color:var(--text-3);font-weight:600;flex:none}
 .cb-clear:hover{color:var(--red)}
 
 /* 选中乡镇浮窗廉情体检卡 */
@@ -705,19 +705,19 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
 .sp-ic{color:var(--red);flex:none}
 .ck-dark .sp-ic{color:#F2CF8D}
 .sp-title strong{font-size:13.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.sp-kind{font-size:10px;padding:1px 5px;border-radius:4px;background:var(--red-50);color:var(--red);font-weight:600;flex:none}
+.sp-kind{font-size:12px;padding:1px 5px;border-radius:4px;background:var(--red-50);color:var(--red);font-weight:600;flex:none}
 .ck-dark .sp-kind{background:rgba(242,207,141,.16);color:#F2CF8D}
 .sp-close{width:22px;height:22px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;color:var(--text-3)}
 .sp-close:hover{background:var(--surface-3);color:var(--text)}
 .sp-nums{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
 .sp-nums div{padding:5px 4px;border-radius:6px;background:var(--surface-2);border:1px solid var(--line);text-align:center}
 .sp-nums b{display:block;font-size:16px;font-weight:800;line-height:1.15}
-.sp-nums span{font-size:10px;color:var(--text-3)}
+.sp-nums span{font-size:12px;color:var(--text-3)}
 .c-warn{color:#D97706}
-.sp-meta{font-size:11px;color:var(--text-2);line-height:1.45}
+.sp-meta{font-size:12px;color:var(--text-2);line-height:1.45}
 .sp-meta b{color:var(--text)}
 .sp-acts{display:grid;grid-template-columns:1.35fr 1fr;gap:6px;padding-top:4px}
-.sp-btn{height:27px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:600;background:var(--surface-2);border:1px solid var(--line);color:var(--text-2);transition:all 160ms}
+.sp-btn{height:27px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;background:var(--surface-2);border:1px solid var(--line);color:var(--text-2);transition:all 160ms}
 .sp-btn:hover{border-color:var(--red-line);color:var(--red)}
 .sp-btn.pri{background:var(--brand-grad);border-color:transparent;color:#fff}
 
@@ -735,9 +735,9 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
 
 .rail-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:6px;border-bottom:1px solid var(--line)}
 .rh-ribbon{display:inline-flex;align-items:center;height:23px;padding:0 11px;border-radius:4px 12px 12px 4px;background:linear-gradient(135deg,var(--ck-plaque-start),var(--ck-plaque-end));color:#FFF8EB;font-size:12px;font-weight:700;letter-spacing:.04em}
-.rh-more{display:inline-flex;align-items:center;gap:2px;font-size:11.5px;color:var(--red);font-weight:600}
+.rh-more{display:inline-flex;align-items:center;gap:2px;font-size:12px;color:var(--red);font-weight:600}
 .ck-dark .rh-more{color:#F2CF8D}
-.rh-live{display:inline-flex;align-items:center;gap:5px;font-size:11px;color:var(--ok);font-weight:600}
+.rh-live{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--ok);font-weight:600}
 .rh-live i{width:6px;height:6px;border-radius:50%;background:var(--ok)}
 
 .r-block{display:flex;flex-direction:column;gap:5px;padding-bottom:6px;border-bottom:1px dashed var(--line)}
@@ -750,7 +750,7 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
 
 .rb-title{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:12px;font-weight:700;color:var(--text)}
 .rb-title span{display:inline-flex;align-items:center;gap:4px}
-.rb-title a,.rb-title small{font-size:10.5px;font-weight:500;color:var(--text-3)}
+.rb-title a,.rb-title small{font-size:12px;font-weight:500;color:var(--text-3)}
 .rb-title a{color:var(--red)}
 .ck-dark .rb-title a{color:#F2CF8D}
 
@@ -759,33 +759,33 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
 .md-val{font-size:15px;font-weight:800;fill:var(--text)}
 .md-lbl{font-size:9px;fill:var(--text-3)}
 .mini-donut ul{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
-.mini-donut li{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--text-2);padding:1px 4px;border-radius:4px;cursor:pointer;transition:background 150ms,opacity 150ms}
+.mini-donut li{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--text-2);padding:1px 4px;border-radius:4px;cursor:pointer;transition:background 150ms,opacity 150ms}
 .mini-donut li:hover,.mini-donut li.on{background:var(--red-25);color:var(--text);font-weight:600}
 .mini-donut li.dim{opacity:.45}
 .mini-donut li i{width:7px;height:7px;border-radius:2px;flex:none}
 .mini-donut li span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mini-donut li b{color:var(--text);font-weight:700}
-.mini-donut li small{width:26px;text-align:right;color:var(--text-3);font-size:10px}
+.mini-donut li small{width:26px;text-align:right;color:var(--text-3);font-size:12px}
 
 .camp-list{display:flex;flex-direction:column;gap:5px}
 .camp-item{display:flex;flex-direction:column;gap:2px}
-.ci-top{display:flex;justify-content:space-between;font-size:11px;color:var(--text-2)}
-.ci-top b{color:var(--text);font-size:10.5px}
+.ci-top{display:flex;justify-content:space-between;font-size:12px;color:var(--text-2)}
+.ci-top b{color:var(--text);font-size:12px}
 .ci-bar{height:4.5px;border-radius:3px;background:var(--surface-3);overflow:hidden}
 .ci-bar i{display:block;height:100%;border-radius:3px}
 
 .t-rank{display:flex;flex-direction:column;gap:4px}
-.t-rank li{display:grid;grid-template-columns:16px 66px 1fr 34px;align-items:center;gap:6px;font-size:11px;padding:2px 4px;border-radius:5px;cursor:pointer;transition:background 150ms}
+.t-rank li{display:grid;grid-template-columns:16px 66px 1fr 34px;align-items:center;gap:6px;font-size:12px;padding:2px 4px;border-radius:5px;cursor:pointer;transition:background 150ms}
 .t-rank li:hover,.t-rank li.on{background:var(--red-25)}
-.tr-no{width:16px;height:16px;border-radius:4px;background:var(--surface-3);font-size:10px;display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--text-2)}
+.tr-no{width:16px;height:16px;border-radius:4px;background:var(--surface-3);font-size:12px;display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--text-2)}
 .t-rank li:nth-child(-n+3) .tr-no{background:var(--red);color:#fff}
 .tr-nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
 .tr-bar{height:5.5px;border-radius:3px;background:var(--surface-3);overflow:hidden}
 .tr-bar i{display:block;height:100%;border-radius:3px;background:#E5BD54}
 .tr-bar i.high{background:var(--risk-high)}.tr-bar i.mid{background:var(--risk-mid)}
-.t-rank b{text-align:right;font-size:10.5px;color:var(--text-2)}
+.t-rank b{text-align:right;font-size:12px;color:var(--text-2)}
 
-.ai-box .save{color:var(--red);font-size:11.5px}
+.ai-box .save{color:var(--red);font-size:12px}
 .ck-dark .ai-box .save{color:#F2CF8D}
 .ai-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
 .ai-grid div{padding:5px 3px;border-radius:6px;background:var(--surface-2);border:1px solid var(--line);text-align:center}
@@ -798,18 +798,18 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
 .g-fg{stroke:var(--ok)}
 .g-val{font-size:14px;font-weight:800;fill:var(--text)}
 .g-info strong{display:block;font-size:12.5px}
-.g-info span{display:block;font-size:11.5px;color:var(--text-2)}
-.g-info small{font-size:10px;color:var(--text-3)}
+.g-info span{display:block;font-size:12px;color:var(--text-2)}
+.g-info small{font-size:12px;color:var(--text-3)}
 
 .tri-stat{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
 .tri-stat a{padding:5px 4px;border-radius:6px;background:var(--surface-2);border:1px solid var(--line);text-align:center;transition:border-color 150ms}
 .tri-stat a:hover{border-color:var(--red-line)}
 .tri-stat b{display:block;font-size:16px;line-height:1.15;font-weight:800}
-.tri-stat span{font-size:10px;color:var(--text-3)}
+.tri-stat span{font-size:12px;color:var(--text-3)}
 .c-mid{color:var(--risk-mid)}.c-red{color:var(--risk-high)}.c-ok{color:var(--ok)}
 
 .spark-wrap{padding:6px 8px;border-radius:6px;background:var(--surface-2);border:1px solid var(--line)}
-.sp-h{display:flex;justify-content:space-between;font-size:10px;color:var(--text-3);margin-bottom:2px}
+.sp-h{display:flex;justify-content:space-between;font-size:12px;color:var(--text-3);margin-bottom:2px}
 .sp-h i{display:inline-block;width:7px;height:2px;vertical-align:middle;margin:0 2px 0 6px}
 .sp-h .s1{background:var(--chart-1)}.sp-h .s2{background:var(--chart-2)}
 .spark{width:100%;height:42px;display:block}
@@ -821,25 +821,25 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
 .urg-list a{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;background:var(--surface-2);border:1px solid var(--line);transition:border-color 150ms}
 .urg-list a:hover{border-color:var(--red-line)}
 .ul-m{flex:1;min-width:0}
-.ul-m strong{display:block;font-size:11.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ul-m small{display:block;font-size:10px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ul-tag{font-size:10px;font-weight:600;padding:1px 6px;border-radius:4px;flex:none}
+.ul-m strong{display:block;font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ul-m small{display:block;font-size:12px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ul-tag{font-size:12px;font-weight:600;padding:1px 6px;border-radius:4px;flex:none}
 .ul-tag.high{background:var(--risk-high-bg);color:var(--risk-high)}
 .ul-tag.mid{background:var(--risk-mid-bg);color:var(--risk-mid)}
 
 .dual-head{display:flex;align-items:center;justify-content:space-between;gap:6px}
 .dh-tabs{display:inline-flex;gap:4px}
-.dh-tabs button{height:22px;padding:0 8px;border-radius:4px;font-size:11px;font-weight:600;color:var(--text-2);background:var(--surface-3)}
+.dh-tabs button{height:22px;padding:0 8px;border-radius:4px;font-size:12px;font-weight:600;color:var(--text-2);background:var(--surface-3)}
 .dh-tabs button.on{background:var(--red);color:#fff}
-.dual-head a{font-size:11px;color:var(--red)}
+.dual-head a{font-size:12px;color:var(--red)}
 .ck-dark .dual-head a{color:#F2CF8D}
 .dual-list{display:flex;flex-direction:column;gap:5px}
 .dl-item{padding:6px 8px;border-radius:6px;background:var(--surface-2);border:1px solid var(--line);transition:border-color 150ms}
 .dl-item:hover{border-color:var(--red-line)}
-.dli-h{display:flex;justify-content:space-between;align-items:center;font-size:10px;color:var(--text-3);margin-bottom:2px}
+.dli-h{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--text-3);margin-bottom:2px}
 .dli-h span{display:inline-flex;align-items:center;gap:3px}
 .dli-h b.red{color:var(--risk-high)}.dli-h b.ok{color:var(--ok)}
-.dl-item p{font-size:11px;color:var(--text);line-height:1.45;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.dl-item p{font-size:12px;color:var(--text);line-height:1.45;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 
 /* 底部 14 乡镇体感带 */
 .ck-bottom-strip{position:absolute;left:312px;right:328px;bottom:10px;z-index:10;transition:left 320ms var(--ease),right 320ms var(--ease)}
@@ -860,4 +860,5 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
   .ck-spotlight{right:288px}
   .ck-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
+@media(max-width:1600px){.k-head .k-ic,.k-head .k-ar{display:none}.k-head{white-space:nowrap}}
 </style>

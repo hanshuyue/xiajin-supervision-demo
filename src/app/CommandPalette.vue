@@ -30,7 +30,7 @@ const isCode = (id: string) => /^[A-Z]{2}(-[A-Z]{2})?-\d{4}-\d{2,4}$/.test(id)
   <Teleport to="body">
     <div v-if="open" class="cmd-mask" @click.self="emit('close')">
       <div class="cmd" role="dialog" aria-label="全局检索">
-        <div class="cmd-input"><Search :size="18" /><input ref="input" v-model="q" placeholder="搜索功能、线索编号、合同、案卷、人员…" aria-label="全局检索" @keydown="key" /><kbd>退出</kbd></div>
+        <div class="cmd-input"><Search :size="18" /><input ref="input" v-model="q" placeholder="搜索功能、线索、任务编号、合同、案卷、人员…" aria-label="全局检索" @keydown="key" /><kbd>退出</kbd></div>
         <ul class="cmd-list scroll-thin">
           <li v-for="(item, i) in results" :key="item.id + i"><button :class="{ active: i === index }" @mouseenter="index = i" @click="go(i)"><span class="type">{{ item.type }}</span><strong>{{ item.title }}</strong><small v-if="isCode(item.id)" class="num">{{ item.id }}</small><CornerDownLeft v-if="i === index" :size="14" /></button></li>
           <li v-if="!results.length" class="none">没有匹配结果，换个关键词试试。检索行为会记入审计日志。</li>

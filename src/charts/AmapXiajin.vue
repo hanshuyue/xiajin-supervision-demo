@@ -1,19 +1,28 @@
 <script setup lang="ts">
 import { computed, onActivated, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Orbit, RotateCcw, Radio, Layers, LoaderCircle } from 'lucide-vue-next'
+import { Orbit, RotateCcw, Radio, Building2, LoaderCircle } from 'lucide-vue-next'
 import { loadAmap } from '@/app/amap'
 import { towns, divisionLabel } from '@/mock/geo'
 import {
   countyOutlineLngLat, internalBordersLngLat, townPolygonsLngLat,
-  townLayoutLngLat, townLabelOffsetLngLat, XIAJIN_HQ_LNGLAT, amapCameraPresets, type MapPoint,
+  townLayoutLngLat, townLabelOffsetLngLat, XIAJIN_HQ_LNGLAT,
+  amapCameraPresets, type MapPoint,
 } from '@/mock/xiajin-map'
+import { XIAJIN_BUILDING_COUNT } from '@/mock/xiajin-buildings'
+import { createAmapBuildingLayer, type AmapBuildingLayerHandle } from './amap-buildings-gl'
+import {
+  buildFallbackForecast, fetchXiajinWeather, weatherVisualParams,
+  type WeatherKind, type WeatherSimMode, type XiajinWeatherForecast,
+} from '@/services/weather'
+import WeatherCanvas from './WeatherCanvas.vue'
+import SolarWeatherHud from './SolarWeatherHud.vue'
 import type { RiskLevel } from '@/types'
 
 /**
- * 真实高德地图 JS API 2.0 渲染引擎（严格零费用实现）
- * - 仅调用高德免费基础地图、内置 3D 建筑白模（showBuildingBlock）、内置卫星/路网瓦片层与纯前端矢量覆盖物；
+ * 真实高德地图 JS API 2.0 + 原生 WebGL 三维楼宇白模沙盘引擎（严格零费用实现）
+ * - 仅调用高德免费基础地图、原生 GLCustomLayer 三维楼宇白模、内置建筑图层与卫星/路网瓦片；
  * - 不调用任何收费 WebService / DistrictSearch / Geocoder / 路径规划 / 付费 3DTiles；
- * - 县界与 14 乡镇分区均由本地 DataV 371427 精确 GCJ-02 多边形计算叠加；
+ * - 县界与 14 乡镇街道边界由本地公开四级区划矢量计算叠加，全县 2,400+ 栋三维白模随镜头实时联动；
  * - 如加载超时或无网络自动通知父组件平滑切换至离线政务沙盘。
  */
 export type AmapLayerMode = 'amap-3d' | 'amap-sat' | 'amap-road' | 'amap-night'
@@ -50,11 +59,13 @@ const emit = defineEmits<{
 const mapEl = ref<HTMLDivElement | null>(null)
 const ready = ref(false)
 const camKey = ref('overview')
+const settingsOpen = ref(false)
 const orbiting = ref(false)
 const hoverId = ref('')
 const hoverPos = ref({ x: 50, y: 50 })
 
 const layers = ref({
+  buildings: true,
   borders: true,
   heat: false,
   arcs: true,
@@ -63,6 +74,26 @@ const layers = ref({
 })
 
 const isDark = computed(() => props.forceDark || props.mode === 'amap-night' || props.mode === 'amap-sat')
+
+// ── 夏津县气象系统与天气预报 ──
+const weatherLocId = ref<string>(props.selected || 'county')
+const forecast = ref<XiajinWeatherForecast | null>(buildFallbackForecast(weatherLocId.value))
+const loadingWeather = ref(false)
+const weatherSim = ref<WeatherSimMode>('auto')
+
+const activeWeather = computed<WeatherKind>(() =>
+  weatherSim.value === 'auto' ? (forecast.value?.current.kind || 'clear') : weatherSim.value,
+)
+const weatherFog = computed(() => weatherVisualParams(activeWeather.value).fog)
+
+async function loadWeather(locId = weatherLocId.value, force = false) {
+  loadingWeather.value = true
+  try {
+    forecast.value = await fetchXiajinWeather(locId, force)
+  } finally {
+    loadingWeather.value = false
+  }
+}
 
 // 直接采用夏津县 14 个乡镇街道真实行政区划多边形 + 省级经济开发区片区轮廓（GCJ-02，零 Voronoi 示意直线）
 const geoCells = computed(() => towns.map(t => {
@@ -84,6 +115,8 @@ let AMapRef: any = null
 let map: any = null
 let satLayer: any = null
 let roadNetLayer: any = null
+let nativeBuildings: any = null
+let buildingGl: AmapBuildingLayerHandle | null = null
 let countyBorder: any = null
 let internalBorderLines: any[] = []
 let heatPolygons: any[] = []
@@ -129,7 +162,7 @@ function applyBaseMode() {
     map.setRotation(0, false, 400)
   } else {
     camKey.value = 'overview'
-    fitCounty(42)
+    fitCounty(44)
     map.setRotation(-6, false, 400)
   }
   redrawOverlays()
@@ -145,7 +178,7 @@ function fitCounty(pitchOverride?: number) {
   if (!map) return
   const targetZoom = calcDefaultZoom()
   const targetCenter: MapPoint = props.fullbleed ? [116.012, 37.002] : [116.012, 36.996]
-  const targetPitch = pitchOverride ?? (props.mode === 'amap-road' ? 0 : props.mode === 'amap-sat' ? 18 : 42)
+  const targetPitch = pitchOverride ?? (props.mode === 'amap-road' ? 0 : props.mode === 'amap-sat' ? 18 : 44)
   map.setZoomAndCenter(targetZoom, targetCenter, false, 380)
   map.setPitch(targetPitch, false, 380)
 }
@@ -155,7 +188,7 @@ function applyCamera(key: string) {
   camKey.value = key
   orbiting.value = false
   if (key === 'overview') {
-    fitCounty(props.mode === 'amap-road' ? 0 : props.mode === 'amap-sat' ? 18 : 42)
+    fitCounty(props.mode === 'amap-road' ? 0 : props.mode === 'amap-sat' ? 18 : 44)
     map.setRotation(props.mode === 'amap-road' || props.mode === 'amap-sat' ? 0 : -6, false, 420)
     return
   }
@@ -215,6 +248,15 @@ function updateHoverScreenPos(lnglat: MapPoint) {
 function redrawOverlays() {
   if (!map || !AMapRef) return
   const dark = isDark.value
+
+  // 0. 原生 WebGL 三维楼宇白模 + 街道级高德建筑层联动
+  const highIds = new Set(geoCells.value.filter(c => c.info.level === 'high').map(c => c.id))
+  buildingGl?.sync(dark, weatherFog.value, props.selected || '', highIds, layers.value.buildings)
+  if (nativeBuildings) {
+    try {
+      nativeBuildings[layers.value.buildings ? 'show' : 'hide']()
+    } catch { /* noop */ }
+  }
 
   // 1. 夏津县真实外边界（稳重实线描边，完全透明不压底图）
   if (countyBorder) {
@@ -429,10 +471,22 @@ async function initMap() {
   try {
     satLayer = new AMap.TileLayer.Satellite({ visible: props.mode === 'amap-sat', zIndex: 2 })
     roadNetLayer = new AMap.TileLayer.RoadNet({ visible: props.mode === 'amap-sat', zIndex: 3 })
+    if (typeof AMap.Buildings === 'function') {
+      nativeBuildings = new AMap.Buildings({
+        zooms: [15.4, 20],
+        zIndex: 25,
+        heightFactor: 1.8,
+        opacity: 0.92,
+        visible: layers.value.buildings,
+      })
+    }
 
     const initZoom = calcDefaultZoom()
     const initCenter: MapPoint = props.fullbleed ? [116.012, 37.002] : [116.012, 36.996]
-    const initPitch = props.mode === 'amap-road' ? 0 : props.mode === 'amap-sat' ? 18 : 42
+    const initPitch = props.mode === 'amap-road' ? 0 : props.mode === 'amap-sat' ? 18 : 44
+
+    const baseLayers = [AMap.createDefaultLayer(), satLayer, roadNetLayer]
+    if (nativeBuildings) baseLayers.push(nativeBuildings)
 
     map = new AMap.Map(mapEl.value, {
       viewMode: '3D',
@@ -443,10 +497,16 @@ async function initMap() {
       showBuildingBlock: true,
       buildingAnimation: true,
       mapStyle: resolveMapStyle(),
-      features: ['bg', 'road', 'building', 'point'],
-      layers: [AMap.createDefaultLayer(), satLayer, roadNetLayer],
+      features: nativeBuildings ? ['bg', 'road', 'point'] : ['bg', 'road', 'building', 'point'],
+      layers: baseLayers,
       resizeEnable: true,
     })
+
+    // 挂载原生 WebGL 全县三维楼宇白模沙盘层（零付费 API、零外部 3D 库依赖）
+    buildingGl = createAmapBuildingLayer(AMap, map, isDark.value, weatherFog.value)
+    if (buildingGl) {
+      map.add(buildingGl.layer)
+    }
 
     redrawOverlays()
     ready.value = true
@@ -465,9 +525,14 @@ async function initMap() {
 
 watch(() => props.mode, () => applyBaseMode())
 watch(() => props.forceDark, () => applyBaseMode())
+watch([isDark, weatherFog], () => {
+  buildingGl?.setAppearance(isDark.value, weatherFog.value)
+})
+watch(weatherLocId, id => { void loadWeather(id, false) })
 watch([() => props.data, () => props.selected, () => props.dispatchTowns, layers], () => redrawOverlays(), { deep: true })
 watch(() => props.selected, id => {
   flyToTown(id || '')
+  weatherLocId.value = id || 'county'
 })
 
 watch(orbiting, on => {
@@ -481,11 +546,16 @@ watch(orbiting, on => {
   }, 60)
 })
 
-onMounted(() => { void initMap() })
+onMounted(() => {
+  void initMap()
+  void loadWeather(weatherLocId.value, false)
+})
 onActivated(() => { map?.resize?.() })
 onBeforeUnmount(() => {
   if (orbitTimer) clearInterval(orbitTimer)
   ro?.disconnect()
+  if (buildingGl) { buildingGl.destroy(); buildingGl = null }
+  nativeBuildings = null
   if (map) { map.destroy(); map = null }
 })
 </script>
@@ -493,6 +563,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="amap-wrap" :class="{ 'is-dark': isDark, compact, fullbleed }">
     <div ref="mapEl" class="amap-canvas" />
+    <WeatherCanvas :weather="activeWeather" :is-dark-base="isDark" />
     <div v-if="mode === 'amap-3d' || mode === 'amap-night'" class="amap-horizon" aria-hidden="true" />
 
     <!-- 加载过渡提示（极短，仅首次脚本初始化期间） -->
@@ -501,10 +572,26 @@ onBeforeUnmount(() => {
       <span>正在载入夏津县高德地图底图…</span>
     </div>
 
-    <!-- 左上角轻提示 -->
+    <!-- 气象胶囊与夏津县天气预报查询浮窗 -->
+    <SolarWeatherHud
+      v-if="ready && settingsOpen"
+      :forecast="forecast"
+      :loading-weather="loadingWeather"
+      :weather-sim="weatherSim"
+      :active-weather="activeWeather"
+      :location-id="weatherLocId"
+      :dark="isDark"
+      :fullbleed="fullbleed"
+      :compact="compact"
+      @update:weather-sim="w => { weatherSim = w; buildingGl?.setAppearance(isDark, weatherFog) }"
+      @update:location-id="id => { weatherLocId = id }"
+      @refresh-weather="loadWeather(weatherLocId, true)"
+    />
+
+    <!-- 右上角轻提示（仅非全屏风险一张图模式显示，避免与左上天气预报胶囊重叠） -->
     <div v-if="!fullbleed && !compact && ready" class="amap-hint">
       <Radio :size="12" class="hint-ic" />
-      <span>高德真实地图（10镇2乡2街道+1省级经开区）· 点击任意镇街/经开区地图直达</span>
+      <span>10镇2乡2街道+1省级经开区 · 点击直达</span>
     </div>
 
     <!-- 悬停悬浮详情提示卡 -->
@@ -528,24 +615,26 @@ onBeforeUnmount(() => {
       <div class="hud-legend">
         <div class="hl-head">
           <strong>高德实景 · 风险分级</strong>
-          <span class="num">红 {{ highCount }} · 橙 {{ midCount }}</span>
+          <span class="num">红警镇街 {{ highCount }} · 橙警镇街 {{ midCount }}</span>
         </div>
         <div class="hl-ramp">
-          <span><i class="h" />红 ≥5</span>
-          <span><i class="m" />橙 3–4</span>
-          <span><i class="l" />黄 1–2</span>
+          <span title="镇街疑点数量达到 5 条及以上"><i class="h" />红 ≥5 条</span>
+          <span><i class="m" />橙 3–4 条</span>
+          <span><i class="l" />黄 1–2 条</span>
           <span><i class="n" />平稳</span>
         </div>
-        <div v-if="!compact" class="hl-layers">
-          <button type="button" :class="{ on: layers.borders }" @click="layers.borders = !layers.borders"><i class="d-bdr" />真实虚线界</button>
+        <div v-if="!compact && settingsOpen" class="hl-layers">
+          <button type="button" :class="{ on: layers.buildings }" @click="layers.buildings = !layers.buildings"><i class="d-bld" />三维楼宇</button>
+          <button type="button" :class="{ on: layers.borders }" @click="layers.borders = !layers.borders"><i class="d-bdr" />虚线区界</button>
           <button type="button" :class="{ on: layers.heat }" @click="layers.heat = !layers.heat"><i class="d-heat" />风险着色</button>
           <button type="button" :class="{ on: layers.arcs }" @click="layers.arcs = !layers.arcs"><i class="d-arc" />督办光轨</button>
           <button type="button" :class="{ on: layers.radar }" @click="layers.radar = !layers.radar"><i class="d-rad" />预警雷达</button>
-          <button type="button" :class="{ on: layers.pins }" @click="layers.pins = !layers.pins"><i class="d-pin" />镇街区注记</button>
+          <button type="button" :class="{ on: layers.pins }" @click="layers.pins = !layers.pins"><i class="d-pin" />镇街注记</button>
         </div>
       </div>
 
-      <div class="hud-ctrl">
+      <button type="button" class="map-settings" :aria-expanded="settingsOpen" @click.stop="settingsOpen = !settingsOpen">{{ settingsOpen ? '收起设置' : '地图设置' }}</button>
+      <div v-show="settingsOpen" class="hud-ctrl">
         <div v-if="!compact" class="hc-row">
           <div class="hc-seg" role="group" aria-label="高德镜头预设">
             <button v-for="c in amapCameraPresets" :key="c.key" type="button" :class="{ on: camKey === c.key }" @click="applyCamera(c.key)">{{ c.label }}</button>
@@ -556,7 +645,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div class="hc-row">
-          <span v-if="!compact" class="hc-note"><Layers :size="12" />免费高德基础底图</span>
+          <span v-if="!compact" class="hc-note"><Building2 :size="12" />{{ XIAJIN_BUILDING_COUNT.toLocaleString() }} 栋三维白模</span>
           <div class="hc-seg primary" role="group" aria-label="底图切换">
             <button type="button" :class="{ on: mode === 'amap-3d' }" @click="emit('update:mode', 'amap-3d')">三维实景</button>
             <button type="button" :class="{ on: mode === 'amap-sat' }" @click="emit('update:mode', 'amap-sat')">卫星影像</button>
@@ -574,7 +663,7 @@ onBeforeUnmount(() => {
 .amap-wrap{position:relative;width:100%;height:100%;min-height:420px;overflow:hidden;border-radius:var(--r-md);border:1px solid var(--line);background:var(--map-stage-bg)}
 .amap-wrap.fullbleed{border:0;border-radius:0;min-height:100%}
 .amap-wrap.compact{min-height:320px}
-.amap-canvas{position:absolute;inset:0;width:100%;height:100%}
+.amap-canvas{position:absolute;inset:0;width:100%;height:100%;z-index:1;isolation:isolate}
 .amap-horizon{position:absolute;left:0;right:0;top:0;height:44px;pointer-events:none;z-index:2;background:linear-gradient(180deg,var(--ck-stage-bg,#EFEAE2) 0%,transparent 100%);opacity:.65}
 .amap-wrap.is-dark .amap-horizon{background:linear-gradient(180deg,#0A101C 0%,transparent 100%);opacity:.75}
 
@@ -582,7 +671,7 @@ onBeforeUnmount(() => {
 .amap-wrap.is-dark .amap-loading{background:rgba(10,16,28,.82);color:#DDE6F3}
 .spin{animation:spin 1s linear infinite}
 
-.amap-hint{position:absolute;left:12px;top:10px;z-index:5;display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:var(--map-hud-bg);border:1px solid var(--map-hud-border);color:var(--map-hud-ink);font-size:11.5px;font-weight:500;box-shadow:0 2px 8px rgba(0,0,0,.08);backdrop-filter:blur(8px)}
+.amap-hint{position:absolute;right:12px;top:10px;z-index:5;display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:var(--map-hud-bg);border:1px solid var(--map-hud-border);color:var(--map-hud-ink);font-size:11.5px;font-weight:500;box-shadow:0 2px 8px rgba(0,0,0,.08);backdrop-filter:blur(8px)}
 .amap-wrap.is-dark .amap-hint{background:rgba(14,20,32,.86);border-color:rgba(232,204,154,.24);color:#E2E8F0}
 .hint-ic{color:var(--red)}
 .amap-wrap.is-dark .hint-ic{color:#F2CF8D}
@@ -602,35 +691,36 @@ onBeforeUnmount(() => {
 .tip-warn{color:#FCA5A5 !important;font-weight:600}
 .tip-body small{display:block;color:#B8ACA0;font-size:11px;margin-top:3px}
 
-/* 底部悬浮 HUD */
-.hud-bar{position:absolute;left:10px;right:10px;bottom:24px;z-index:9;display:flex;align-items:flex-end;justify-content:space-between;gap:10px;flex-wrap:wrap;pointer-events:none}
-.amap-wrap.fullbleed .hud-bar{left:312px;right:328px;bottom:74px}
+/* 底部悬浮 HUD（单排左右分布，尽量留出中央三维楼宇沙盘视野） */
+.hud-bar{position:absolute;left:10px;right:10px;bottom:20px;z-index:9;display:flex;align-items:flex-end;justify-content:space-between;gap:8px;flex-wrap:wrap;pointer-events:none}
+.amap-wrap.fullbleed .hud-bar{left:312px;right:328px;bottom:72px;flex-wrap:nowrap}
 .hud-legend,.hud-ctrl{pointer-events:auto}
-.hud-legend{display:flex;flex-direction:column;gap:5px;padding:7px 10px;border-radius:var(--r-sm);background:var(--map-hud-bg);border:1px solid var(--map-hud-border);color:var(--map-hud-ink);box-shadow:0 4px 14px rgba(0,0,0,.10);backdrop-filter:blur(10px)}
+.hud-legend{display:flex;flex-direction:column;gap:4px;padding:6px 8px;max-width:258px;border-radius:var(--r-sm);background:var(--map-hud-bg);border:1px solid var(--map-hud-border);color:var(--map-hud-ink);box-shadow:0 4px 14px rgba(0,0,0,.10);backdrop-filter:blur(10px)}
 .amap-wrap.is-dark .hud-legend{background:rgba(14,20,32,.88);border-color:rgba(232,204,154,.24);color:#E2E8F0}
-.hl-head{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:11px}
+.hl-head{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:10.5px}
 .hl-head strong{font-weight:700}
 .hl-head span{opacity:.8}
-.hl-ramp{display:flex;align-items:center;gap:9px;font-size:11px}
-.hl-ramp span{display:inline-flex;align-items:center;gap:4px}
-.hl-ramp i{width:10px;height:6px;border-radius:2px}
+.hl-ramp{display:flex;align-items:center;gap:8px;font-size:10.5px}
+.hl-ramp span{display:inline-flex;align-items:center;gap:3px}
+.hl-ramp i{width:9px;height:5px;border-radius:2px}
 .hl-ramp .h{background:#C91519}.hl-ramp .m{background:#DF792B}.hl-ramp .l{background:#E5BD54}.hl-ramp .n{background:#237853}
-.hl-layers{display:flex;flex-wrap:wrap;gap:4px;padding-top:4px;border-top:1px solid var(--line)}
+.hl-layers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;padding-top:4px;border-top:1px solid var(--line)}
 .amap-wrap.is-dark .hl-layers{border-color:rgba(255,255,255,.12)}
-.hl-layers button{display:inline-flex;align-items:center;gap:4px;height:21px;padding:0 7px;border-radius:4px;font-size:10.5px;color:var(--text-3);background:var(--surface-2);border:1px solid transparent;transition:all 160ms}
+.hl-layers button{display:inline-flex;align-items:center;justify-content:center;gap:3px;height:20px;padding:0 5px;border-radius:4px;font-size:10px;color:var(--text-3);background:var(--surface-2);border:1px solid transparent;transition:all 160ms;white-space:nowrap}
 .hl-layers button.on{color:var(--text);background:var(--surface);border-color:var(--line-2);font-weight:600}
 .amap-wrap.is-dark .hl-layers button{background:rgba(255,255,255,.06);color:#94A3B8}
 .amap-wrap.is-dark .hl-layers button.on{background:rgba(242,207,141,.18);border-color:rgba(242,207,141,.45);color:#F8FAFC}
 .hl-layers i{width:6px;height:6px;border-radius:50%}
-.d-bdr{background:#9E2429}.d-heat{background:#EF4444}.d-arc{background:#D97706}.d-rad{background:#F97316}.d-pin{background:#38BDF8}
+.d-bld{background:#0F766E}.d-bdr{background:#9E2429}.d-heat{background:#EF4444}.d-arc{background:#D97706}.d-rad{background:#F97316}.d-pin{background:#38BDF8}
 
 .hud-ctrl{display:flex;flex-direction:column;align-items:flex-end;gap:5px}
-.hc-row{display:flex;align-items:center;gap:5px;flex-wrap:wrap;justify-content:flex-end}
+.hc-row{display:flex;align-items:center;gap:4px;flex-wrap:wrap;justify-content:flex-end}
 .hc-note{display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--text-2);background:var(--map-hud-bg);padding:2px 7px;border-radius:5px;border:1px solid var(--map-hud-border)}
 .amap-wrap.is-dark .hc-note{background:rgba(14,20,32,.84);border-color:rgba(232,204,154,.2);color:#CBD5E1}
 .hc-seg{display:inline-flex;align-items:center;padding:2px;gap:2px;border-radius:7px;background:var(--map-hud-bg);border:1px solid var(--map-hud-border);box-shadow:0 4px 12px rgba(0,0,0,.10);backdrop-filter:blur(10px)}
 .amap-wrap.is-dark .hc-seg{background:rgba(14,20,32,.88);border-color:rgba(232,204,154,.24)}
-.hc-seg button{display:inline-flex;align-items:center;gap:3px;height:23px;padding:0 8px;border-radius:5px;font-size:11px;font-weight:500;color:var(--text-2);transition:all 160ms;white-space:nowrap}
+.hc-seg button{display:inline-flex;align-items:center;gap:3px;height:23px;padding:0 7px;border-radius:5px;font-size:11px;font-weight:500;color:var(--text-2);transition:all 160ms;white-space:nowrap}
+.hc-seg.mood-seg button{padding:0 6px}
 .hc-seg button:hover{color:var(--text);background:var(--surface-3)}
 .hc-seg button.on{background:var(--red);color:#fff;font-weight:600}
 .amap-wrap.is-dark .hc-seg button{color:#C4D2E4}
@@ -676,4 +766,5 @@ onBeforeUnmount(() => {
 :deep(.amap-hq-pin.dark .ah-txt){color:#F7D998;text-shadow:0 0 3px rgba(6,10,20,.96),0 0 6px rgba(0,0,0,.92)}
 
 @keyframes pinRipple{0%{opacity:.78;transform:scale(.82)}80%{opacity:0;transform:scale(1.85)}100%{opacity:0}}
+.map-settings{pointer-events:auto;align-self:flex-end;min-height:36px;padding:6px 12px;border:1px solid var(--map-hud-border);border-radius:8px;background:var(--map-hud-bg);color:var(--map-hud-ink);font-size:13px;white-space:nowrap}.hud-bar{flex-wrap:wrap}.map-settings:hover{border-color:var(--red)}
 </style>

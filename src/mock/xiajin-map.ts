@@ -85,28 +85,77 @@ export const trunkRoads: { id: string; d: string }[] = [
   { id: 'road-ne', d: 'M98,154 Q168,198 232,246 Q304,174 398,128' },
 ]
 
-/** 示意聚落与城区白模体块（离线三维沙盘使用） */
-export interface BuildingBlock { x: number; y: number; w: number; h: number; elev: number; core?: boolean }
+/** 示意聚落与城区白模体块（离线三维沙盘使用，围绕县城、省级经开区与 14 镇街真实质心布置） */
+export interface BuildingBlock { x: number; y: number; w: number; h: number; elev: number; core?: boolean; edz?: boolean }
 
 export const sandtableBlocks: BuildingBlock[] = [
-  { x: 222, y: 236, w: 10, h: 6, elev: 11, core: true },
-  { x: 235, y: 238, w: 12, h: 7, elev: 14, core: true },
-  { x: 226, y: 248, w: 11, h: 7, elev: 13, core: true },
-  { x: 240, y: 250, w: 9, h: 6, elev: 10, core: true },
-  { x: 218, y: 200, w: 9, h: 5, elev: 9, core: true },
-  { x: 228, y: 208, w: 8, h: 5, elev: 8, core: true },
-  { x: 258, y: 220, w: 10, h: 6, elev: 10, core: true },
-  { x: 247, y: 106, w: 8, h: 5, elev: 7 }, { x: 258, y: 114, w: 6, h: 4, elev: 5 },
-  { x: 335, y: 95, w: 8, h: 5, elev: 7 }, { x: 346, y: 103, w: 7, h: 4, elev: 6 },
-  { x: 393, y: 125, w: 8, h: 5, elev: 7 }, { x: 404, y: 133, w: 6, h: 4, elev: 5 },
-  { x: 352, y: 211, w: 8, h: 5, elev: 7 }, { x: 363, y: 220, w: 7, h: 5, elev: 6 },
-  { x: 313, y: 277, w: 8, h: 5, elev: 7 }, { x: 324, y: 285, w: 6, h: 4, elev: 5 },
-  { x: 172, y: 290, w: 8, h: 5, elev: 6 }, { x: 183, y: 298, w: 6, h: 4, elev: 5 },
-  { x: 132, y: 215, w: 8, h: 5, elev: 7 }, { x: 143, y: 223, w: 7, h: 5, elev: 6 },
-  { x: 67, y: 199, w: 7, h: 5, elev: 6 }, { x: 78, y: 207, w: 6, h: 4, elev: 5 },
-  { x: 73, y: 243, w: 7, h: 5, elev: 6 }, { x: 84, y: 251, w: 6, h: 4, elev: 5 },
-  { x: 91, y: 144, w: 7, h: 5, elev: 6 }, { x: 102, y: 152, w: 6, h: 4, elev: 5 },
-  { x: 193, y: 158, w: 7, h: 5, elev: 6 }, { x: 204, y: 166, w: 6, h: 4, elev: 5 },
+  // 县城核心区高密度建筑群（银城/北城/南城全片区）
+  { x: 204, y: 230, w: 8, h: 5, elev: 11, core: true }, { x: 213, y: 229, w: 10, h: 5, elev: 14, core: true },
+  { x: 224, y: 228, w: 11, h: 6, elev: 17, core: true }, { x: 237, y: 231, w: 12, h: 6, elev: 19, core: true },
+  { x: 250, y: 234, w: 9, h: 5, elev: 12, core: true }, { x: 206, y: 239, w: 9, h: 5, elev: 13, core: true },
+  { x: 217, y: 240, w: 10, h: 6, elev: 16, core: true }, { x: 229, y: 241, w: 12, h: 6, elev: 21, core: true },
+  { x: 243, y: 243, w: 10, h: 5, elev: 15, core: true }, { x: 255, y: 242, w: 8, h: 5, elev: 11, core: true },
+  { x: 210, y: 249, w: 9, h: 5, elev: 12, core: true }, { x: 221, y: 251, w: 10, h: 6, elev: 15, core: true },
+  { x: 234, y: 252, w: 10, h: 5, elev: 14, core: true }, { x: 246, y: 253, w: 9, h: 5, elev: 11, core: true },
+  { x: 215, y: 220, w: 9, h: 5, elev: 12, core: true }, { x: 227, y: 219, w: 10, h: 5, elev: 15, core: true },
+  { x: 240, y: 222, w: 9, h: 5, elev: 12, core: true }, { x: 196, y: 236, w: 8, h: 5, elev: 10, core: true },
+  { x: 198, y: 246, w: 9, h: 5, elev: 10, core: true }, { x: 226, y: 261, w: 10, h: 5, elev: 11, core: true },
+  // 北城街道聚落群
+  { x: 218, y: 192, w: 9, h: 5, elev: 11, core: true }, { x: 228, y: 195, w: 10, h: 5, elev: 13, core: true },
+  { x: 240, y: 197, w: 10, h: 5, elev: 12, core: true }, { x: 252, y: 193, w: 8, h: 5, elev: 10 },
+  { x: 224, y: 204, w: 9, h: 5, elev: 11, core: true }, { x: 236, y: 206, w: 9, h: 5, elev: 11 },
+  { x: 214, y: 204, w: 8, h: 4, elev: 9 }, { x: 246, y: 205, w: 8, h: 4, elev: 9 },
+  // 夏津经济开发区（省级）高密度标准厂房与科创楼群
+  { x: 257, y: 211, w: 12, h: 5, elev: 11, edz: true }, { x: 271, y: 210, w: 14, h: 6, elev: 11, edz: true },
+  { x: 287, y: 212, w: 13, h: 5, elev: 10, edz: true }, { x: 259, y: 219, w: 12, h: 6, elev: 14, edz: true },
+  { x: 273, y: 219, w: 14, h: 6, elev: 11, edz: true }, { x: 289, y: 220, w: 12, h: 5, elev: 10, edz: true },
+  { x: 262, y: 228, w: 12, h: 5, elev: 10, edz: true }, { x: 276, y: 228, w: 13, h: 5, elev: 9, edz: true },
+  { x: 266, y: 235, w: 11, h: 5, elev: 9, edz: true },
+  // 南城镇
+  { x: 242, y: 276, w: 9, h: 5, elev: 10 }, { x: 253, y: 280, w: 10, h: 5, elev: 11 },
+  { x: 265, y: 283, w: 10, h: 5, elev: 10 }, { x: 247, y: 288, w: 9, h: 5, elev: 9 },
+  { x: 276, y: 279, w: 8, h: 4, elev: 8 },
+  // 新盛店镇
+  { x: 240, y: 98, w: 9, h: 5, elev: 10 }, { x: 251, y: 102, w: 10, h: 5, elev: 11 },
+  { x: 263, y: 99, w: 9, h: 5, elev: 9 }, { x: 246, y: 110, w: 9, h: 5, elev: 9 },
+  { x: 258, y: 111, w: 8, h: 4, elev: 8 }, { x: 232, y: 108, w: 7, h: 4, elev: 7 },
+  // 苏留庄镇
+  { x: 322, y: 108, w: 9, h: 5, elev: 10 }, { x: 334, y: 112, w: 10, h: 5, elev: 11 },
+  { x: 346, y: 109, w: 9, h: 5, elev: 9 }, { x: 328, y: 120, w: 9, h: 5, elev: 9 },
+  { x: 340, y: 122, w: 8, h: 4, elev: 8 }, { x: 354, y: 118, w: 7, h: 4, elev: 7 },
+  // 雷集镇
+  { x: 385, y: 109, w: 9, h: 5, elev: 10 }, { x: 397, y: 113, w: 10, h: 5, elev: 11 },
+  { x: 409, y: 110, w: 8, h: 5, elev: 9 }, { x: 391, y: 121, w: 9, h: 5, elev: 9 },
+  { x: 403, y: 123, w: 8, h: 4, elev: 8 }, { x: 377, y: 118, w: 7, h: 4, elev: 7 },
+  // 东李镇
+  { x: 355, y: 206, w: 10, h: 5, elev: 12, core: true }, { x: 367, y: 210, w: 11, h: 5, elev: 12, core: true },
+  { x: 379, y: 212, w: 9, h: 5, elev: 10 }, { x: 361, y: 218, w: 10, h: 5, elev: 10 },
+  { x: 373, y: 221, w: 9, h: 5, elev: 9 }, { x: 346, y: 215, w: 8, h: 4, elev: 8 },
+  // 香赵庄镇
+  { x: 320, y: 268, w: 9, h: 5, elev: 10 }, { x: 331, y: 272, w: 10, h: 5, elev: 10 },
+  { x: 343, y: 269, w: 8, h: 5, elev: 8 }, { x: 327, y: 280, w: 9, h: 4, elev: 8 },
+  { x: 339, y: 279, w: 7, h: 4, elev: 7 },
+  // 宋楼镇
+  { x: 160, y: 276, w: 9, h: 5, elev: 10 }, { x: 171, y: 280, w: 10, h: 5, elev: 11 },
+  { x: 183, y: 277, w: 9, h: 5, elev: 9 }, { x: 166, y: 288, w: 9, h: 4, elev: 8 },
+  { x: 178, y: 288, w: 8, h: 4, elev: 8 },
+  // 双庙镇
+  { x: 142, y: 218, w: 10, h: 5, elev: 12, core: true }, { x: 154, y: 222, w: 10, h: 5, elev: 11, core: true },
+  { x: 147, y: 230, w: 9, h: 5, elev: 10 }, { x: 133, y: 225, w: 8, h: 5, elev: 9 },
+  { x: 161, y: 232, w: 8, h: 4, elev: 8 },
+  // 郑保屯镇
+  { x: 70, y: 190, w: 9, h: 5, elev: 10 }, { x: 81, y: 194, w: 10, h: 5, elev: 10 },
+  { x: 75, y: 202, w: 8, h: 5, elev: 9 }, { x: 91, y: 198, w: 8, h: 4, elev: 8 },
+  { x: 65, y: 200, w: 7, h: 4, elev: 7 },
+  // 白马湖镇
+  { x: 74, y: 252, w: 9, h: 5, elev: 10 }, { x: 85, y: 256, w: 10, h: 5, elev: 10 },
+  { x: 79, y: 264, w: 8, h: 5, elev: 8 }, { x: 94, y: 261, w: 8, h: 4, elev: 8 },
+  // 渡口驿乡
+  { x: 115, y: 151, w: 9, h: 5, elev: 9 }, { x: 126, y: 155, w: 10, h: 5, elev: 10 },
+  { x: 120, y: 163, w: 8, h: 5, elev: 8 }, { x: 135, y: 160, w: 7, h: 4, elev: 7 },
+  // 田庄乡
+  { x: 175, y: 167, w: 9, h: 5, elev: 9 }, { x: 186, y: 171, w: 10, h: 5, elev: 10 },
+  { x: 180, y: 179, w: 8, h: 5, elev: 8 }, { x: 195, y: 175, w: 7, h: 4, elev: 7 },
 ]
 
 export interface CameraPreset {
@@ -135,12 +184,12 @@ export interface AmapCameraPreset {
   rotation: number
 }
 
-/** 高德真实地图镜头预设（“县城3D”直接俯冲银城街道查看免费 3D 楼宇白模） */
+/** 高德真实地图镜头预设（支持县城3D、经开区厂房白模与全景立体俯瞰） */
 export const amapCameraPresets: AmapCameraPreset[] = [
-  { key: 'overview', label: '全景', center: XIAJIN_CENTER, zoom: 10.95, pitch: 42, rotation: -6 },
-  { key: 'core', label: '县城3D', center: [116.004, 36.9535], zoom: 15.2, pitch: 58, rotation: -18 },
-  { key: 'northeast', label: '东北片区', center: [116.125, 37.048], zoom: 11.4, pitch: 44, rotation: 8 },
-  { key: 'top', label: '正射俯瞰', center: XIAJIN_CENTER, zoom: 10.75, pitch: 0, rotation: 0 },
+  { key: 'overview', label: '全景', center: XIAJIN_CENTER, zoom: 10.95, pitch: 44, rotation: -6 },
+  { key: 'core', label: '县城3D', center: [116.008, 36.956], zoom: 14.3, pitch: 58, rotation: -16 },
+  { key: 'edz', label: '经开区', center: XIAJIN_EDZ_LNGLAT, zoom: 14.2, pitch: 56, rotation: -10 },
+  { key: 'top', label: '俯瞰', center: XIAJIN_CENTER, zoom: 10.75, pitch: 0, rotation: 0 },
 ]
 
 export type LightMood = 'dawn' | 'day' | 'dusk' | 'night'

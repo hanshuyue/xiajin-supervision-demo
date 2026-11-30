@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Bell, ChevronDown, ChevronRight, Lock, LogOut, RotateCcw, Search, Sparkles, Check, ServerCog, Clock3, PanelLeftClose, PanelLeftOpen, Database, Bot, FileCheck2, UserCheck, MonitorPlay, Palette } from 'lucide-vue-next'
 import BrandMark from './BrandMark.vue'
+import BusinessDateNotice from './BusinessDateNotice.vue'
 import CommandPalette from './CommandPalette.vue'
 import AssistantPanel from './AssistantPanel.vue'
 import { dossierRequest } from './useDossierAgent'
@@ -93,7 +94,7 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); document.r
         </template>
       </nav>
       <div class="top-actions">
-        <button class="icon-btn" aria-label="全局搜索" title="搜索功能、线索、合同、案卷 (Ctrl+K)" @click="cmdOpen = true"><Search :size="17" /></button>
+        <button class="icon-btn" aria-label="全局搜索" title="搜索功能、线索、核查任务、合同、案卷 (Ctrl+K)" @click="cmdOpen = true"><Search :size="17" /></button>
         <div class="pop-anchor">
           <button class="theme-chip" aria-label="切换页面配色" :title="`当前配色：${currentTheme.name}`" @click="toggle('theme')">
             <i class="tc-dot" :style="{ background: `linear-gradient(135deg, ${currentTheme.swatch[0]} 0 55%, ${currentTheme.swatch[1]} 55%)` }" />
@@ -179,6 +180,7 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); document.r
           <li v-for="(s, i) in activeFeature.flow.filter(Boolean)" :key="i" :class="`f${i}`"><span class="fi"><component :is="flowIcons[i]" :size="14" /></span><div :title="s"><small>{{ flowLabels[i] }}</small><span>{{ s }}</span></div></li>
         </ol>
       </div>
+      <BusinessDateNotice />
       <RouterView v-slot="{ Component, route: r }">
         <KeepAlive :max="20"><component :is="Component" :key="String(r.name)" /></KeepAlive>
       </RouterView>

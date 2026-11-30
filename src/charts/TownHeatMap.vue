@@ -1,12 +1,18 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Compass, RotateCcw, Orbit, Layers, Radio } from 'lucide-vue-next'
 import AmapXiajin, { type AmapLayerMode } from './AmapXiajin.vue'
+import WeatherCanvas from './WeatherCanvas.vue'
+import SolarWeatherHud from './SolarWeatherHud.vue'
+import {
+  buildFallbackForecast, fetchXiajinWeather,
+  type WeatherKind, type WeatherSimMode, type XiajinWeatherForecast,
+} from '@/services/weather'
 import { isAmapConfigured } from '@/app/amap'
 import { towns, divisionLabel } from '@/mock/geo'
 import {
   countyOutline, townPolygonsSvg, internalBordersSvg, townLayout, townLabelOffsetLngLat, lngLatToSvg, hqPoint, waterways, trunkRoads, sandtableBlocks,
-  cameraPresets, lightMoods, MAP_W, MAP_H, type LightMood,
+  cameraPresets, MAP_W, MAP_H,
 } from '@/mock/xiajin-map'
 import type { RiskLevel } from '@/types'
 
@@ -78,7 +84,25 @@ const isDark = computed(() => props.forceDark || viewMode.value === 'night')
 const is3D = computed(() => viewMode.value === '3d' || (viewMode.value === 'night' && camKey.value !== 'top'))
 
 const camKey = ref('overview')
-const lightMood = ref<LightMood>('day')
+const settingsOpen = ref(false)
+const weatherLocId = ref<string>(props.selected || 'county')
+const forecast = ref<XiajinWeatherForecast | null>(buildFallbackForecast(weatherLocId.value))
+const loadingWeather = ref(false)
+const weatherSim = ref<WeatherSimMode>('auto')
+
+const activeWeather = computed<WeatherKind>(() =>
+  weatherSim.value === 'auto' ? (forecast.value?.current.kind || 'clear') : weatherSim.value,
+)
+
+async function loadOfflineWeather(locId = weatherLocId.value, force = false) {
+  loadingWeather.value = true
+  try {
+    forecast.value = await fetchXiajinWeather(locId, force)
+  } finally {
+    loadingWeather.value = false
+  }
+}
+
 const orbiting = ref(false)
 const rotX = ref(cameraPresets[0]!.rotateX)
 const rotZ = ref(cameraPresets[0]!.rotateZ)
@@ -105,21 +129,14 @@ function setMode(m: MapViewMode) {
   if (m === 'gov') {
     camKey.value = 'top'
     rotX.value = 0; rotZ.value = 0; zoom.value = 1; panX.value = 0; panY.value = 0
-  } else if (m === '3d') {
-    applyCamera('overview')
-    if (lightMood.value === 'night') lightMood.value = 'day'
   } else {
     applyCamera('overview')
-    lightMood.value = 'night'
   }
 }
 
 function resetView() {
   if (viewMode.value === 'gov') setMode('gov')
-  else {
-    applyCamera('overview')
-    lightMood.value = viewMode.value === 'night' ? 'night' : 'day'
-  }
+  else applyCamera('overview')
 }
 
 // 离线沙盘同步支持点击镇街/经开区平滑飞转居中放大
@@ -171,7 +188,19 @@ watch(orbiting, on => {
     rotX.value = 28 + Math.cos(angle * 0.7) * 6
   }, 50)
 })
-onBeforeUnmount(() => { if (orbitTimer) clearInterval(orbitTimer) })
+watch(weatherLocId, id => { void loadOfflineWeather(id, false) })
+watch(() => props.selected, id => {
+  weatherLocId.value = id || 'county'
+})
+onMounted(() => {
+  if (engine.value === 'offline') void loadOfflineWeather(weatherLocId.value, false)
+})
+watch(engine, e => {
+  if (e === 'offline') void loadOfflineWeather(weatherLocId.value, false)
+})
+onBeforeUnmount(() => {
+  if (orbitTimer) clearInterval(orbitTimer)
+})
 
 const outline = countyOutline
 const seeds = townLayout
@@ -225,14 +254,6 @@ const stageTransform = computed(() => {
   return `perspective(1050px) translate3d(${panX.value}px, ${panY.value}px, 0) rotateX(${rotX.value.toFixed(1)}deg) rotateZ(${rotZ.value.toFixed(1)}deg) scale(${zoom.value})`
 })
 
-const stageFilter = computed(() => {
-  if (isDark.value) return 'none'
-  if (lightMood.value === 'dawn') return 'sepia(.06) brightness(1.03) saturate(1.05)'
-  if (lightMood.value === 'dusk') return 'sepia(.16) saturate(1.12) brightness(.96)'
-  if (lightMood.value === 'night') return 'brightness(.88) contrast(1.06)'
-  return 'none'
-})
-
 const highCount = computed(() => cells.value.filter(c => c.info.level === 'high').length)
 const midCount = computed(() => cells.value.filter(c => c.info.level === 'mid').length)
 </script>
@@ -260,7 +281,7 @@ const midCount = computed(() => cells.value.filter(c => c.info.level === 'mid').
   <div
     v-else
     class="sandtable"
-    :class="[`mode-${viewMode}`, `mood-${lightMood}`, { 'is-dark': isDark, compact, fullbleed, dragging }]"
+    :class="[`mode-${viewMode}`, { 'is-dark': isDark, compact, fullbleed, dragging }]"
     :style="minHeight ? { minHeight: `${minHeight}px` } : undefined"
     @pointerdown="onPointerDown"
     @pointermove="onPointerMove"
@@ -268,18 +289,34 @@ const midCount = computed(() => cells.value.filter(c => c.info.level === 'mid').
     @pointercancel="onPointerUp"
   >
     <div class="st-backdrop" aria-hidden="true" />
+    <WeatherCanvas :weather="activeWeather" :is-dark-base="isDark" />
     <div v-if="is3D" class="st-horizon" aria-hidden="true" />
+
+    <SolarWeatherHud
+      v-if="settingsOpen"
+      :forecast="forecast"
+      :loading-weather="loadingWeather"
+      :weather-sim="weatherSim"
+      :active-weather="activeWeather"
+      :location-id="weatherLocId"
+      :dark="isDark"
+      :fullbleed="fullbleed"
+      :compact="compact"
+      @update:weather-sim="w => { weatherSim = w }"
+      @update:location-id="id => { weatherLocId = id }"
+      @refresh-weather="loadOfflineWeather(weatherLocId, true)"
+    />
 
     <div v-if="!fullbleed && !compact" class="st-hint">
       <Radio :size="12" class="hint-ic" />
-      <span>{{ viewMode === 'gov' ? '离线政务底图（10镇2乡2街道+1经开区）' : '离线三维沙盘 · 拖拽旋转 · 点击镇街/经开区飞转定位' }}</span>
+      <span>{{ viewMode === 'gov' ? '离线政务底图' : '离线三维沙盘 · 拖拽旋转' }}</span>
     </div>
 
     <div v-if="viewMode === 'gov' && !fullbleed" class="st-scale" aria-hidden="true">
       <Compass :size="13" /><span>北</span><i class="sep" /><span class="num">5 km</span>
     </div>
 
-    <div class="st-stage" :style="{ transform: stageTransform, filter: stageFilter }">
+    <div class="st-stage" :style="{ transform: stageTransform }">
       <svg :viewBox="`0 0 ${MAP_W} ${MAP_H}`" role="img" aria-label="夏津县乡镇监督风险沙盘图" @mouseleave="hover = ''">
         <defs>
           <linearGradient :id="`${uid}-l-high`" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#E5464A" stop-opacity=".88" /><stop offset="1" stop-color="#B81C28" stop-opacity=".92" /></linearGradient>
@@ -338,8 +375,8 @@ const midCount = computed(() => cells.value.filter(c => c.info.level === 'mid').
           </template>
           <g v-if="layers.blocks && is3D" class="blocks">
             <g v-for="(b, i) in sandtableBlocks" :key="i">
-              <rect :x="b.x" :y="b.y" :width="b.w" :height="b.h" rx="1" :fill="isDark ? (b.core ? '#2A4065' : '#1E3150') : (b.core ? '#D5C7B2' : '#E3D9C9')" opacity=".72" />
-              <rect :x="b.x" :y="b.y - b.elev * 0.48" :width="b.w" :height="b.h" rx="1" :fill="isDark ? (b.core ? '#5A85C0' : '#3C5B8A') : (b.core ? '#FFFDF8' : '#F6F1E7')" :stroke="isDark ? 'rgba(160,205,255,.35)' : 'rgba(130,108,82,.28)'" stroke-width=".55" />
+              <rect :x="b.x" :y="b.y" :width="b.w" :height="b.h" rx="1" :fill="isDark ? (b.edz ? '#114B4A' : b.core ? '#2A4065' : '#1E3150') : (b.edz ? '#8AC5BC' : b.core ? '#CEBFA8' : '#DDD2C1')" opacity=".82" />
+              <rect :x="b.x" :y="b.y - b.elev * 0.52" :width="b.w" :height="b.h" rx="1" :fill="isDark ? (b.edz ? '#2E8F85' : b.core ? '#5A85C0' : '#3C5B8A') : (b.edz ? '#E6F6F2' : b.core ? '#FFFDF8' : '#F6F1E7')" :stroke="isDark ? 'rgba(160,205,255,.38)' : 'rgba(130,108,82,.30)'" stroke-width=".55" />
             </g>
           </g>
         </g>
@@ -435,15 +472,15 @@ const midCount = computed(() => cells.value.filter(c => c.info.level === 'mid').
       <div class="hud-legend">
         <div class="hl-head">
           <strong>监督态势 · 风险分级</strong>
-          <span class="num">红 {{ highCount }} · 橙 {{ midCount }}</span>
+          <span class="num">红警镇街 {{ highCount }} · 橙警镇街 {{ midCount }}</span>
         </div>
         <div class="hl-ramp">
-          <span><i class="h" />红 ≥5</span>
-          <span><i class="m" />橙 3–4</span>
-          <span><i class="l" />黄 1–2</span>
+          <span title="镇街疑点数量达到 5 条及以上"><i class="h" />红 ≥5 条</span>
+          <span><i class="m" />橙 3–4 条</span>
+          <span><i class="l" />黄 1–2 条</span>
           <span><i class="n" />平稳</span>
         </div>
-        <div v-if="!compact" class="hl-layers">
+        <div v-if="!compact && settingsOpen" class="hl-layers">
           <button type="button" :class="{ on: layers.arcs }" @click="layers.arcs = !layers.arcs"><i class="d-arc" />督办光轨</button>
           <button type="button" :class="{ on: layers.radar }" @click="layers.radar = !layers.radar"><i class="d-rad" />预警雷达</button>
           <button type="button" :class="{ on: layers.infra }" @click="layers.infra = !layers.infra"><i class="d-inf" />水系干道</button>
@@ -451,13 +488,11 @@ const midCount = computed(() => cells.value.filter(c => c.info.level === 'mid').
         </div>
       </div>
 
-      <div class="hud-ctrl">
+      <button type="button" class="map-settings" :aria-expanded="settingsOpen" @click.stop="settingsOpen = !settingsOpen">{{ settingsOpen ? '收起设置' : '地图设置' }}</button>
+      <div v-show="settingsOpen" class="hud-ctrl">
         <div v-if="!compact && viewMode !== 'gov'" class="hc-row">
           <div class="hc-seg" role="group" aria-label="视角预设">
             <button v-for="c in cameraPresets" :key="c.key" type="button" :class="{ on: camKey === c.key }" @click="applyCamera(c.key)">{{ c.label }}</button>
-          </div>
-          <div class="hc-seg" role="group" aria-label="氛围光照">
-            <button v-for="m in lightMoods" :key="m.key" type="button" :class="{ on: lightMood === m.key }" @click="lightMood = m.key; if (m.key === 'night' && viewMode === '3d') viewMode = 'night'; else if (m.key !== 'night' && viewMode === 'night') viewMode = '3d'">{{ m.label }}</button>
           </div>
           <div class="hc-seg">
             <button type="button" :class="{ on: orbiting }" title="自动环绕巡览" @click="orbiting = !orbiting"><Orbit :size="12" />环绕</button>
@@ -485,15 +520,13 @@ const midCount = computed(() => cells.value.filter(c => c.info.level === 'mid').
 .sandtable.fullbleed{border:0;border-radius:0;min-height:100%;height:100%}
 .sandtable.compact{min-height:310px}
 .sandtable.is-dark{background:radial-gradient(ellipse 74% 66% at 50% 48%,#142238 0%,#0B1322 60%,#060A13 100%);border-color:rgba(232,204,154,.18)}
-.sandtable.mood-dawn:not(.is-dark){background:radial-gradient(ellipse 74% 66% at 45% 32%,#FFF8EC 0%,#F2E6D6 58%,#E5D6C4 100%)}
-.sandtable.mood-dusk:not(.is-dark){background:radial-gradient(ellipse 74% 66% at 62% 38%,#FCEEE0 0%,#EBD8C6 58%,#DAC2AE 100%)}
 
 .st-backdrop{position:absolute;inset:0;pointer-events:none;background-image:radial-gradient(var(--map-grid-dot) 1.1px,transparent 1.1px);background-size:20px 20px;box-shadow:inset 0 0 64px rgba(84,56,42,.10)}
 .sandtable.is-dark .st-backdrop{background-image:radial-gradient(rgba(110,168,255,.16) 1px,transparent 1px);box-shadow:inset 0 0 90px rgba(2,6,18,.68)}
 .st-horizon{position:absolute;left:0;right:0;top:0;height:54px;pointer-events:none;z-index:2;background:linear-gradient(180deg,var(--ck-stage-bg,#EFEAE2) 0%,transparent 100%);opacity:.75}
 .sandtable.is-dark .st-horizon{background:linear-gradient(180deg,#0A101C 0%,transparent 100%);opacity:.85}
 
-.st-hint{position:absolute;left:12px;top:10px;z-index:5;display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:var(--map-hud-bg);border:1px solid var(--map-hud-border);color:var(--map-hud-ink);font-size:11.5px;font-weight:500;box-shadow:0 2px 8px rgba(0,0,0,.06)}
+.st-hint{position:absolute;right:12px;top:10px;z-index:5;display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:var(--map-hud-bg);border:1px solid var(--map-hud-border);color:var(--map-hud-ink);font-size:11.5px;font-weight:500;box-shadow:0 2px 8px rgba(0,0,0,.06)}
 .sandtable.is-dark .st-hint{background:rgba(14,20,32,.84);border-color:rgba(232,204,154,.22);color:#DDE6F3}
 .hint-ic{color:var(--red)}
 .sandtable.is-dark .hint-ic{color:#F2CF8D}
@@ -621,4 +654,5 @@ const midCount = computed(() => cells.value.filter(c => c.info.level === 'mid').
 @keyframes radarPulse{0%{opacity:.85;transform:scale(.65)}75%{opacity:0;transform:scale(2.1)}100%{opacity:0}}
 @media(prefers-reduced-motion:reduce){.water-flow,.road-flow,.arc-flow,.radar-pulse,.hq-halo{animation:none}}
 @media(max-width:1100px){.sandtable.fullbleed .st-stage{padding:80px 24px 80px}}
+.map-settings{pointer-events:auto;align-self:flex-end;min-height:36px;padding:6px 12px;border:1px solid var(--map-hud-border);border-radius:8px;background:var(--map-hud-bg);color:var(--map-hud-ink);font-size:13px;white-space:nowrap}.hud-bar{flex-wrap:wrap}.map-settings:hover{border-color:var(--red)}
 </style>
