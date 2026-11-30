@@ -19,7 +19,7 @@ const title = ref('')
 const content = ref('')
 const sourceId = ref<MediaSourceId>('wenzheng_sd')
 const town = ref('qingyuan')
-const village = ref('清源村')
+const village = ref('珠西村')
 const result = ref<SimulatedAnalysis | null>(null)
 
 const sourceOptions = mediaSources.map(s => ({ value: s.id, label: `${s.short}（${s.tier}）` }))

@@ -1,7 +1,7 @@
 import type { MapPoint } from '@/mock/xiajin-map'
 
 export interface MapViewport { left: number; top: number; right: number; bottom: number; width: number; height: number; mapWidth: number; mapHeight: number }
-const overlays = '.ck-left,.ck-right,.ck-top-overlay,.ck-bottom-strip,.hud-bar,.amap-crumb,.map-arrival,.offline-status'
+const overlays = '.ck-left,.ck-right,.ck-top-overlay,.ck-bottom-dock,.ck-bottom-strip,.hud-bar,.amap-crumb,.map-arrival,.offline-status'
 
 /** Read the actual free map area, including presentation panels and the map toolbar. */
 export function readMapViewport(element: HTMLElement, fullbleed = false): MapViewport {
@@ -16,7 +16,7 @@ export function readMapViewport(element: HTMLElement, fullbleed = false): MapVie
     if (x1 <= 0 || x0 >= width || y1 <= 0 || y0 >= height) continue
     if (overlay.matches('.ck-left')) left = Math.max(left, x1 + 16)
     else if (overlay.matches('.ck-right') && rect.width < width * .65) right = Math.min(right, x0 - 16)
-    else if (overlay.matches('.ck-bottom-strip,.hud-bar,.ck-right')) bottom = Math.min(bottom, y0 - 16)
+    else if (overlay.matches('.ck-bottom-dock,.ck-bottom-strip,.hud-bar,.ck-right')) bottom = Math.min(bottom, y0 - 16)
     else top = Math.max(top, y1 + 16)
   }
   // Keep a usable viewport when a small embedding surface has not finished laying out.

@@ -24,6 +24,7 @@ import WeatherCanvas from './WeatherCanvas.vue'
 import SolarWeatherHud from './SolarWeatherHud.vue'
 import RiskPointDrawer from './RiskPointDrawer.vue'
 import MapCameraControls from './MapCameraControls.vue'
+import MapPanControls from './MapPanControls.vue'
 import { bindMapMouseCamera } from './map-mouse-camera'
 import { riskLocation } from '@/mock/risk-location'
 import { businessPlaceLabels } from '@/mock/risk-geo'
@@ -58,6 +59,8 @@ const props = withDefaults(defineProps<{
   mode: AmapLayerMode
   forceDark?: boolean
   compact?: boolean
+  hudTarget?: string
+  weatherTarget?: string
   fullbleed?: boolean
   legend?: boolean
   dispatchTowns?: string[]
@@ -169,6 +172,7 @@ let satLayer: any = null
 let roadNetLayer: any = null
 let nativeBuildings: any = null
 let buildingGl: AmapBuildingLayerHandle | null = null
+let countyBackdrop: any = null
 let countyBorder: any = null
 let internalBorderLines: any[] = []
 let heatPolygons: any[] = []
@@ -491,7 +495,7 @@ function redrawOverlays() {
   clearList(placeNameMarkers)
   if (layers.value.placeNames) for (const place of placeLabels.value) {
     if (riskGroups.value.some(g => g.key === place.village) || focusedRisk.value?.village === place.village) continue
-    const marker = new AMapRef.Marker({ position: place.lngLat, content: `<button class="amap-place-label" aria-label="定位${escapeHtml(place.village)}演示片区">${escapeHtml(place.village)}<small>演示</small></button>`, anchor: 'bottom-center', zIndex: 120 })
+    const marker = new AMapRef.Marker({ position: place.lngLat, content: `<button class="amap-place-label" aria-label="定位${escapeHtml(place.village)}村庄位置">${escapeHtml(place.village)}<small>村级定位</small></button>`, anchor: 'bottom-center', zIndex: 120 })
     marker.on('click', () => { if (!ignoreMouseClick()) emit('select-village', place.village) })
     placeNameMarkers.push(marker)
   }
@@ -508,6 +512,14 @@ function redrawOverlays() {
       nativeBuildings[layers.value.buildings ? 'show' : 'hide']()
       applyNativeBuildingStyle()
     } catch { /* noop */ }
+  }
+
+  // A hole follows the complete county boundary; outside geography is softened only.
+  const backdropStyle = { fillColor: dark ? '#090e18' : '#f5f2ee', fillOpacity: dark ? .56 : .48, strokeOpacity: 0 }
+  if (countyBackdrop) countyBackdrop.setOptions(backdropStyle)
+  else {
+    countyBackdrop = new AMapRef.Polygon({ path: [[[110, 42], [122, 42], [122, 32], [110, 32]], countyOutlineLngLat], ...backdropStyle, zIndex: 9, bubble: true })
+    map.add(countyBackdrop)
   }
 
   // 1. 夏津县真实外边界（稳重实线描边，完全透明不压底图）
@@ -878,6 +890,7 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- 气象胶囊与夏津县天气预报查询浮窗（常驻可查） -->
+    <Teleport defer :to="weatherTarget || 'body'" :disabled="!weatherTarget">
     <SolarWeatherHud
       v-if="ready"
       :forecast="forecast"
@@ -892,6 +905,7 @@ onBeforeUnmount(() => {
       @update:location-id="id => { weatherLocId = id }"
       @refresh-weather="loadWeather(weatherLocId, true)"
     />
+    </Teleport>
 
     <!-- 三级空间穿透面包屑（仅下钻至镇街或具体村社疑点时显示） -->
     <nav v-if="ready && (selected || focusedRisk)" class="amap-crumb" :class="{ fullbleed }" aria-label="地图三级穿透路径">
@@ -948,6 +962,7 @@ onBeforeUnmount(() => {
     />
 
     <!-- 底部悬浮 HUD：左图例/图层 + 右镜头/底图模式切换 -->
+    <Teleport defer :to="hudTarget || 'body'" :disabled="!hudTarget">
     <div v-if="legend" class="hud-bar map-hud">
       <div class="hud-legend">
         <div class="hl-head">
@@ -964,10 +979,8 @@ onBeforeUnmount(() => {
       </div>
 
       <MapCameraControls v-model:mouse-rotate="mouseRotate" :tilt="cameraTilt" :bearing="cameraBearing" @tilt="setTilt" @bearing="setBearing" @zoom="changeZoom" @pan="panMap" @reset="resetView" />
-      <section class="hud-ctrl map-settings-panel" aria-label="地图设置">
-        <div class="map-settings-row">
-          <strong class="map-settings-title">地图底图</strong>
-
+      <section class="hud-ctrl map-settings-panel" aria-label="地图工具">
+        <div class="map-settings-row"><strong class="map-settings-title">地图底图</strong>
           <div class="hc-seg primary" role="group" aria-label="底图切换">
             <button type="button" :class="{ on: mode === 'amap-3d' }" @click="emit('update:mode', 'amap-3d')">三维实景</button>
             <button type="button" :class="{ on: mode === 'amap-sat' }" @click="emit('update:mode', 'amap-sat')">卫星影像</button>
@@ -976,20 +989,24 @@ onBeforeUnmount(() => {
             <button type="button" @click="emit('update:mode', 'offline')">离线沙盘</button>
           </div>
         </div>
-        <div v-if="!compact" class="map-settings-row">
-          <span class="map-settings-label">图层显示</span>
+        <div v-if="!compact" class="map-settings-row"><span class="map-settings-label">图层显示</span>
         <div class="hl-layers">
-          <button type="button" :class="{ on: layers.buildings }" @click="layers.buildings = !layers.buildings"><i class="d-bld" />三维楼宇</button>
-          <button type="button" :class="{ on: layers.borders }" @click="layers.borders = !layers.borders"><i class="d-bdr" />3D围栏界</button>
-          <button type="button" :class="{ on: layers.riskPoints }" @click="layers.riskPoints = !layers.riskPoints"><i class="d-pt" />疑点标位</button>
-          <button type="button" :class="{ on: layers.placeNames }" :aria-pressed="layers.placeNames" title="显示高德小区、村庄地名与业务演示村社标签" @click="layers.placeNames = !layers.placeNames">小区 / 村庄名称</button>
-          <button type="button" :class="{ on: layers.arcs }" @click="layers.arcs = !layers.arcs"><i class="d-arc" />督办飞线</button>
-          <button type="button" :class="{ on: layers.radar }" @click="layers.radar = !layers.radar"><i class="d-rad" />风险光柱</button>
-          <button type="button" :class="{ on: layers.heat }" @click="layers.heat = !layers.heat"><i class="d-heat" />风险着色</button>
+          <button type="button" :class="{ on: layers.buildings }" :aria-pressed="layers.buildings" @click="layers.buildings = !layers.buildings"><i class="d-bld" />三维楼宇</button>
+          <button type="button" :class="{ on: layers.borders }" :aria-pressed="layers.borders" @click="layers.borders = !layers.borders"><i class="d-bdr" />3D围栏界</button>
+          <button type="button" :class="{ on: layers.riskPoints }" :aria-pressed="layers.riskPoints" @click="layers.riskPoints = !layers.riskPoints"><i class="d-pt" />疑点标位</button>
+          <button type="button" :class="{ on: layers.placeNames }" :aria-pressed="layers.placeNames" title="显示高德小区、村庄地名与真实村庄定位标签" @click="layers.placeNames = !layers.placeNames">地名标注</button>
+          <button type="button" :class="{ on: layers.arcs }" :aria-pressed="layers.arcs" @click="layers.arcs = !layers.arcs"><i class="d-arc" />督办飞线</button>
+          <button type="button" :class="{ on: layers.radar }" :aria-pressed="layers.radar" @click="layers.radar = !layers.radar"><i class="d-rad" />风险光柱</button>
+          <button type="button" :class="{ on: layers.heat }" :aria-pressed="layers.heat" @click="layers.heat = !layers.heat"><i class="d-heat" />风险着色</button>
         </div>
+        </div>
+        <div class="map-navigation-dock">
+          <MapPanControls @pan="panMap" @reset="resetView" />
+          <div class="map-zoom-tools"><button type="button" aria-label="放大地图" @click="changeZoom(1)">＋</button><button type="button" aria-label="缩小地图" @click="changeZoom(-1)">−</button></div>
         </div>
       </section>
     </div>
+    </Teleport>
   </div>
 </template>
 

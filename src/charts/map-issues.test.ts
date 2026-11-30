@@ -6,9 +6,9 @@ import { groupTownIssues, filterTownIssues, issuesForTown } from './map-issues'
 import type { RiskItem } from '@/stores/risk'
 
 const items: RiskItem[] = [
-  { id: 'one', title: '租金差额', town: 'qinghe', village: '和盛村', lngLat: [116.1, 37], domain: '三资管理', dept: '村级', level: 'high', status: 'open', to: '/one', processStage: '待研判' },
-  { id: 'two', title: '合同低价', town: 'qinghe', village: '和盛村', lngLat: [116.1, 37], domain: '三资管理', dept: '村级', level: 'mid', status: 'confirmed', to: '/two', processStage: '核查中' },
-  { id: 'three', title: '资金问题', town: 'xinqiao', village: '新桥村', lngLat: [116, 37], domain: '惠民资金', dept: '村级', level: 'high', status: 'open', to: '/three', processStage: '待研判' },
+  { id: 'one', title: '租金差额', town: 'qinghe', village: '张法寺村', lngLat: [116.1, 37], domain: '三资管理', dept: '村级', level: 'high', status: 'open', to: '/one', processStage: '待研判' },
+  { id: 'two', title: '合同低价', town: 'qinghe', village: '张法寺村', lngLat: [116.1, 37], domain: '三资管理', dept: '村级', level: 'mid', status: 'confirmed', to: '/two', processStage: '核查中' },
+  { id: 'three', title: '资金问题', town: 'xinqiao', village: '六屯村', lngLat: [116, 37], domain: '惠民资金', dept: '村级', level: 'high', status: 'open', to: '/three', processStage: '待研判' },
 ]
 describe('镇街优先的问题导航', () => {
   it('总览不显示具体点位，聚合同村问题且保持原坐标', () => {
@@ -18,7 +18,7 @@ describe('镇街优先的问题导航', () => {
     expect(groups).toHaveLength(1)
     expect(groups[0]?.items.map(i => i.id)).toEqual(['one', 'two'])
     expect(groups[0]?.position).toEqual([116.1, 37])
-    expect(filterTownIssues(items, 'qinghe', { village: '和盛村', domain: '三资管理', stage: '核查中' }).map(i => i.id)).toEqual(['two'])
+    expect(filterTownIssues(items, 'qinghe', { village: '张法寺村', domain: '三资管理', stage: '核查中' }).map(i => i.id)).toEqual(['two'])
   })
   it('总览进镇后才展示问题，组合筛选和点击定位正确', async () => {
     const wrapper = mount(MapIssuePanel, { props: { items } })

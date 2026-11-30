@@ -1,4 +1,5 @@
 import { ref, watch, type Ref } from 'vue'
+import { replaceLegacyVillageNames } from './legacy-village-names'
 import { replaceLegacyTownNames } from './legacy-town-names'
 
 const PREFIX = 'xiajin-v2:'
@@ -11,7 +12,7 @@ export function persisted<T>(key: string, initial: () => T): Ref<T> {
   try {
     const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(PREFIX + key) : null
     if (raw) {
-      const updated = replaceLegacyTownNames(raw)
+      const updated = replaceLegacyVillageNames(replaceLegacyTownNames(raw))
       start = JSON.parse(updated)
       if (updated !== raw) localStorage.setItem(PREFIX + key, updated)
     }

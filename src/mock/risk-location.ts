@@ -15,7 +15,7 @@ interface LocationInput {
   lngLat?: MapPoint; locationAccuracy?: 'verified' | 'village' | 'demo'
 }
 // Explicit demonstration association only. Never infer an actual asset building by proximity.
-const demoBuildingBindings = [{ records: /^(AS-SZ-HT-2026-021-|XF-2026-0116$)/, town: 'qinghe', village: '禾丰村', modelIndex: 2795 }]
+const demoBuildingBindings = [{ records: /^(AS-SZ-HT-2026-021-|XF-2026-0116$)/, town: 'qinghe', village: '宋桥村', modelIndex: 2795 }]
 
 export function resolveRiskLocation(item: LocationInput): RiskLocationTarget | undefined {
   if (!item.lngLat) return

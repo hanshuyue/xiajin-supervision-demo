@@ -13,7 +13,7 @@ import { toast } from '@/app/toast'
 import type { Finding, RiskLevel } from '@/types'
 
 const props = defineProps<{ findings: Finding[]; rules: string[]; title?: string }>()
-/** 交给智能体的研判对象：取疑点对象的村社或单位（“和盛村 · 村北集体场地”取前者），收起抽屉后在右侧面板展开 */
+/** 交给智能体的研判对象：取疑点对象的村社或单位（“张法寺村 · 村北集体场地”取前者），收起抽屉后在右侧面板展开 */
 function toAgent(x: Finding) { const s = (x.subject.split(/\s*·\s*/)[0] || x.subject).trim(); openId.value = null; requestDossier(s) }
 const store = useSupervisionStore(), system = useSystemStore()
 const openId = useRecordQuery()

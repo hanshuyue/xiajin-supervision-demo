@@ -3,3 +3,5 @@ dist/
 *.tsbuildinfo
 .DS_Store
 *.local
+# 共享网页地图默认配置随仓库分发；本机覆盖仍使用 *.local。
+!.env

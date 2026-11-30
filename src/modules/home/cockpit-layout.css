@@ -1,0 +1,51 @@
+html:has(.cockpit),body:has(.cockpit){overflow:hidden;max-width:100%;scrollbar-gutter:auto}
+.cockpit{--ck-left-width:288px;--ck-right-width:304px;--ck-map-left:calc(var(--ck-left-width) + 24px);--ck-map-right:calc(var(--ck-right-width) + 24px);--ck-map-top:164px}
+.cockpit.pure-map{--ck-map-left:24px;--ck-map-right:24px}
+.cockpit.cockpit .ck-left{width:var(--ck-left-width)}
+.cockpit.cockpit .ck-rail.issue-rail{width:var(--ck-right-width);--issue-rail-w:var(--ck-right-width)}
+.cockpit.cockpit .ck-bottom-dock{position:absolute;left:var(--ck-map-left);right:var(--ck-map-right);bottom:14px;z-index:32;display:flex;flex-direction:column;gap:8px;pointer-events:none;min-width:0}
+.cockpit.cockpit .ck-bottom-dock .ck-bottom-strip{position:static;pointer-events:auto;min-width:0}
+.ck-map-tools-host{min-width:0}
+.cockpit.cockpit .ck-bottom-dock .ck-map-tools-host>.hud-bar{position:relative;left:auto;right:auto;bottom:auto;width:100%}
+.cockpit.cockpit .issue-rail>.issue-panel{border:0;border-radius:0;box-shadow:none}
+.cockpit.cockpit .issue-panel .ip-head{padding:10px 12px;background:transparent;gap:8px}
+.cockpit.cockpit .issue-panel .ip-head h3{display:inline-flex;padding:4px 11px;border-radius:4px 12px 12px 4px;background:var(--brand-grad);color:#fff8eb;font-size:12px;line-height:1.4}
+.cockpit.cockpit .issue-panel .ip-head p{margin-top:5px;font-size:11px;line-height:1.5}
+.cockpit.cockpit .issue-panel .ip-note{font-size:11px;line-height:1.5;padding:8px 12px}
+.cockpit.cockpit .ck-weather-host{position:relative;flex:none;min-width:0}
+.cockpit.cockpit .ck-weather-host .sw-root{position:relative;left:auto;top:auto;right:auto;z-index:18}
+.cockpit.cockpit .ck-weather-host .sw-pill{height:24px;box-shadow:none;font-size:11px;padding-left:6px;gap:4px}
+.cockpit.cockpit .ck-weather-host .sw-expand{height:20px;padding:0 5px}
+.cockpit.cockpit .ck-weather-host .sw-panel{position:absolute;right:0;top:calc(100% + 8px);width:min(356px,calc(100vw - 32px));max-height:min(460px,55vh)}
+.cockpit.cockpit .amap-crumb.fullbleed,.cockpit.cockpit .map-arrival.fullbleed,.cockpit.cockpit .offline-status{top:var(--ck-map-top)}
+.cockpit.cockpit .map-arrival.fullbleed{top:calc(var(--ck-map-top) + 38px)}
+.cockpit.cockpit .k-head>span:nth-child(2){min-width:0;overflow:hidden;text-overflow:ellipsis}
+.cockpit.cockpit .k-head .k-ar{display:block;flex:none;opacity:.75}
+.cockpit.cockpit .mini-donut{align-items:center;min-height:80px}
+.cockpit.cockpit .mini-donut ul{gap:2px}
+.cockpit.cockpit .mini-donut li{line-height:1.4}
+.cockpit.cockpit .ck-reticle{display:none}
+@media(min-width:1760px){.cockpit{--ck-left-width:328px;--ck-right-width:344px}}
+@media(max-width:1360px){.cockpit{--ck-left-width:254px;--ck-right-width:264px}}
+@media(max-width:1600px){
+ .cockpit.cockpit .ck-head{height:auto;min-height:76px;grid-template-columns:1fr 1fr;grid-template-areas:'brand brand' 'left right';gap:4px 8px;padding:5px 12px}
+ .cockpit.cockpit .ck-plaque{grid-area:brand;justify-self:center;margin-top:-5px;height:32px;padding:0 20px;border-radius:0 0 12px 12px}
+ .cockpit.cockpit .ck-plaque span{font-size:14px}
+ .cockpit.cockpit .ck-hl{grid-area:left}.cockpit.cockpit .ck-hr{grid-area:right}
+}
+@media(max-width:1000px){.cockpit{--ck-map-left:16px;--ck-map-right:288px}}
+@media(max-width:700px){
+ .cockpit{--ck-map-left:12px;--ck-map-right:12px}
+ .cockpit.cockpit .ck-head{grid-template-columns:minmax(0,1fr);grid-template-areas:'brand' 'left' 'right'}
+ .cockpit.cockpit .ck-hl,.cockpit.cockpit .ck-hr{overflow-x:auto;justify-content:flex-start;scrollbar-width:none}
+ .cockpit.cockpit .ck-plaque span{font-size:11px;letter-spacing:0}
+ .cockpit.cockpit .ck-plaque{padding:0 10px;gap:6px}
+ .cockpit.cockpit .ck-brief{height:auto;min-height:28px;gap:4px;flex-wrap:wrap;padding:3px 6px}
+ .cockpit.cockpit .ck-brief p{flex-basis:60%;font-size:11px}
+ .cockpit.map-selection .ck-bottom-dock{bottom:calc(30% + 22px)}
+ .cockpit.cockpit .ck-weather-host .sw-panel{right:0}
+}
+
+.cockpit.cockpit .amap-logo{left:var(--ck-map-left)!important;bottom:var(--ck-attribution-bottom,140px)!important}
+.cockpit.cockpit .amap-copyright{left:calc(var(--ck-map-left) + 80px)!important;bottom:var(--ck-attribution-bottom,140px)!important}
+.cockpit.ck-dark{--line-2:rgba(220,229,241,.24)}

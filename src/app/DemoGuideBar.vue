@@ -7,7 +7,7 @@ import {
 import { useSystemStore } from '@/stores/system'
 import { toast } from './toast'
 
-const props = withDefaults(defineProps<{ dark?: boolean; cockpit?: boolean }>(), {
+const props = withDefaults(defineProps<{ dark?: boolean; cockpit?: boolean; inline?: boolean }>(), {
   dark: false,
   cockpit: false,
 })
@@ -41,8 +41,8 @@ const tourSteps = [
   {
     key: 'riskmap',
     short: '② 点位穿透',
-    title: '地图下钻东李镇和盛村可疑标位',
-    talk: '直达和盛村村北集体场地租赁疑点（差额 2.4 万元），地图内打开处置抽屉即可派发核查或查看跨库印证。',
+    title: '地图下钻东李镇张法寺村可疑标位',
+    talk: '直达张法寺村村北集体场地租赁疑点（差额 2.4 万元），地图内打开处置抽屉即可派发核查或查看跨库印证。',
     to: '/supervision/riskmap?town=%E4%B8%9C%E6%9D%8E%E9%95%87&focus=AS-SZ-HT-2026-018-unpaid',
     match: (p: string) => p.startsWith('/supervision/riskmap') || p.startsWith('/supervision/assets'),
   },
@@ -104,8 +104,8 @@ function resetDemo() {
 </script>
 
 <template>
-  <Teleport to="body">
-    <div class="dg-root" :class="{ dark, 'is-cockpit': cockpit, open }">
+  <Teleport to="body" :disabled="inline">
+    <div class="dg-root" :class="{ dark, 'is-cockpit': cockpit, 'is-inline': inline, open }">
       <button
         v-if="!open"
         type="button"
@@ -120,7 +120,7 @@ function resetDemo() {
 
       <section v-else class="dg-bar" aria-label="对外汇报全闭环导览条">
         <div class="dg-top">
-          <span class="dg-badge"><Sparkles :size="12" />对外汇报闭环导览（东李镇和盛村主线）</span>
+          <span class="dg-badge"><Sparkles :size="12" />对外汇报闭环导览（东李镇张法寺村主线）</span>
           <div class="dg-steps" role="tablist">
             <button
               v-for="(st, i) in tourSteps"
@@ -195,4 +195,5 @@ function resetDemo() {
 .dg-talk strong{color:#9E121B}
 .dg-root.dark .dg-talk{color:#CBD5E1;border-top-color:rgba(255,255,255,.1)}
 .dg-root.dark .dg-talk strong{color:#F2CF8D}
+.dg-root.is-inline{position:relative;left:auto;right:auto;top:auto;bottom:auto;transform:none;z-index:45;flex:none}.dg-root.is-inline .dg-fab{border-radius:7px;height:30px;padding:0 9px;box-shadow:none}.dg-root.is-inline.open{position:static;transform:none}.dg-root.is-inline .dg-bar{position:fixed;top:var(--guide-top,80px);left:50%;transform:translateX(-50%);max-height:calc(100dvh - 110px);overflow:auto}
 </style>

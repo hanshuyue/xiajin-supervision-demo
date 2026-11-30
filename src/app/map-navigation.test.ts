@@ -35,7 +35,7 @@ describe('地图与跨库导航回归', () => {
     const wrapper = mount(root, { global: { plugins: [router] } }); await flushPromises()
     await wrapper.get('button').trigger('click'); await flushPromises()
     expect(router.currentRoute.value.query.town).toBe('qinghe')
-    await router.push('/cockpit?town=qinghe&focus=one&village=和盛村'); await flushPromises()
+    await router.push('/cockpit?town=qinghe&focus=one&village=张法寺村'); await flushPromises()
     await router.push('/record'); await flushPromises()
     const saved = JSON.parse(sessionStorage.getItem(MAP_RETURN_KEY)!)
     expect(saved.to).toContain('focus=one')

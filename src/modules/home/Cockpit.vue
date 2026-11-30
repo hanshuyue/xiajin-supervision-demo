@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import './cockpit-layout.css'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useMapScope } from '@/app/useMapScope'
@@ -60,6 +61,29 @@ const tourTick = ref(0)
 const pureMap = ref(false)
 watch([selectedTown, focusedRiskId], ([town, focus]) => { if (town || focus) pureMap.value = false })
 const themePop = ref(false)
+const topOverlayRef = ref<HTMLElement | null>(null)
+const stageRef = ref<HTMLElement | null>(null)
+const bottomDockRef = ref<HTMLElement | null>(null)
+let bottomObserver: ResizeObserver | undefined
+watch(bottomDockRef, element => {
+  bottomObserver?.disconnect()
+  if (!element || typeof ResizeObserver === 'undefined') return
+  bottomObserver = new ResizeObserver(() => {
+    const stage = stageRef.value
+    if (stage) stage.style.setProperty('--ck-attribution-bottom', `${stage.getBoundingClientRect().bottom - element.getBoundingClientRect().top + 8}px`)
+  })
+  bottomObserver.observe(element)
+}, { flush: 'post' })
+let topObserver: ResizeObserver | undefined
+watch(topOverlayRef, element => {
+  topObserver?.disconnect()
+  if (!element || typeof ResizeObserver === 'undefined') return
+  topObserver = new ResizeObserver(() => {
+    const stage = stageRef.value
+    if (stage) stage.style.setProperty('--ck-map-top', `${element.getBoundingClientRect().bottom - stage.getBoundingClientRect().top + 14}px`)
+  })
+  topObserver.observe(element)
+}, { flush: 'post' })
 const rightTab = ref<'linkage' | 'opinion'>('linkage')
 const isFs = ref(false)
 
@@ -90,6 +114,8 @@ onMounted(() => {
   document.addEventListener('click', closePop)
 })
 onBeforeUnmount(() => {
+  topObserver?.disconnect()
+  bottomObserver?.disconnect()
   if (clockTimer) clearInterval(clockTimer)
   if (tourTimer) clearInterval(tourTimer)
   document.removeEventListener('fullscreenchange', syncFs)
@@ -196,11 +222,11 @@ const overdueTotal = computed(() => system.overdue.length + clues.list.filter(c 
 
 const kpis = computed(() => [
   { label: '待处置线索', value: pendingClues.value.length, unit: '条', sub: `高价值 ${pendingClues.value.filter(c => c.grading.highValue).length} 条`, tone: '#B81C28', icon: Inbox, to: '/clues/ledger' },
-  { label: '预警疑点总数', value: scopedItems.value.length, unit: '条', sub: `待研判 ${openScopedCount.value} 条`, tone: '#D97706', icon: Siren, to: '/supervision/riskmap' },
+  { label: '预警疑点总数', value: scopedItems.value.length, unit: '条', sub: `待研判 ${openScopedCount.value} 条`, tone: '#687D7A', icon: Siren, to: '/supervision/riskmap' },
   { label: '红色疑点总数', value: highRiskCount.value, unit: '条', sub: `橙色 ${scopedItems.value.filter(x => x.level === 'mid').length} 条`, tone: '#DC2626', icon: ShieldAlert, to: '/supervision/riskmap' },
-  { label: '全县办理任务', value: doingTasks.value.length, unit: '项', sub: `已办结 ${doneTasks.value.length} 项`, tone: '#237853', icon: ClipboardList, to: '/home/tasks' },
+  { label: '全县办理任务', value: doingTasks.value.length, unit: '项', sub: `已办结 ${doneTasks.value.length} 项`, tone: '#687D7A', icon: ClipboardList, to: '/home/tasks' },
   { label: '全县超期督办', value: overdueTotal.value, unit: '项', sub: `任务超期 ${system.overdue.length} 项`, tone: '#C8601A', icon: AlarmClock, to: '/clues/linkage' },
-  { label: '全县在办案卷', value: cs.cases.length, unit: '件', sub: `巡察问题 ${insp.issues.length} 项`, tone: '#4B54A4', icon: Scale, to: '/cases/evidence' },
+  { label: '全县在办案卷', value: cs.cases.length, unit: '件', sub: `巡察问题 ${insp.issues.length} 项`, tone: '#687D7A', icon: Scale, to: '/cases/evidence' },
 ])
 
 // 单行专题研判摘要
@@ -270,7 +296,7 @@ const campaignBars = computed(() => [
 }))
 
 const topTowns = computed(() => towns
-  .map(t => ({ id: t.id, name: t.name, ...(mapHeat.value[t.id] || { count: 0, level: null }) }))
+  .map(t => ({ id: t.id, name: t.kind === '开发区' ? '夏津经开区' : t.name, ...(mapHeat.value[t.id] || { count: 0, level: null }) }))
   .filter(t => t.count > 0)
   .sort((a, b) => b.count - a.count)
   .slice(0, 5))
@@ -368,6 +394,7 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
       </div>
 
       <div class="ck-hr">
+        <DemoGuideBar :dark="darkScreen" cockpit inline />
         <button type="button" class="ck-btn" :class="{ on: touring }" @click="touring = !touring">
           <component :is="touring ? Pause : Play" :size="13" />{{ touring ? '停止巡演' : '五章巡演' }}
         </button>
@@ -400,7 +427,7 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
     </header>
 
     <!-- 主舞台：底层全幅高德实景地图居中铺满 + 四角金韵景框 + 左/中/右悬浮面板 -->
-    <main class="ck-stage">
+    <main ref="stageRef" class="ck-stage">
       <div class="ck-map-layer">
         <TownHeatMap
           :data="mapHeat"
@@ -411,6 +438,8 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
           :force-dark="darkScreen"
           :dispatch-towns="dispatchTowns"
           :town-meta="townMeta"
+          hud-target="#cockpit-map-tools"
+          weather-target="#cockpit-weather"
           fullbleed
           :show-detail="false"
           :selected-village="selectedVillage"
@@ -427,7 +456,7 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
       </div>
 
       <!-- 中央顶部：6 项核心 KPI + 五章叙事切换（带巡演光条） + 单行专题研判 -->
-      <section class="ck-top-overlay" aria-label="核心监督指标与五章叙事">
+      <section ref="topOverlayRef" class="ck-top-overlay" aria-label="核心监督指标与五章叙事">
         <div class="ck-kpis">
           <RouterLink v-for="k in kpis" :key="k.label" :to="k.to" :title="`${k.label}：${k.value}${k.unit}；${k.sub}；按当前专题范围统计`" class="ck-kpi" :style="{ '--kpi-tone': k.tone }">
             <div class="k-head"><span class="k-ic"><component :is="k.icon" :size="12" /></span><span>{{ k.label }}</span><ChevronRight :size="11" class="k-ar" /></div>
@@ -456,7 +485,8 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
             <button type="button" title="暂停巡演" @click="touring = false"><Pause :size="11" /></button>
             <button type="button" title="下一章" @click="stepChapter(1)"><ChevronRight :size="12" /></button>
           </div>
-          <p :title="chapterBrief">{{ businessDateLabel() }} · {{ chapterBrief }}</p>
+          <p :title="`${businessDateLabel()} · ${chapterBrief}`">{{ chapterBrief }}</p>
+          <div id="cockpit-weather" class="ck-weather-host" />
           <button v-if="selectedDomain" type="button" class="cb-chip" @click="selectedDomain = ''">{{ selectedDomain }} <X :size="11" /></button>
           <RouterLink v-if="selectedTown" :to="`/supervision/riskmap?town=${townName(selectedTown)}`" class="cb-go">下钻明细 ›</RouterLink>
           <button v-if="selectedTown" type="button" class="cb-clear" @click="selectTown('')">返回全县</button>
@@ -503,7 +533,7 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
             </svg>
             <ul>
               <li
-                v-for="d in domainList.slice(0, 5)"
+                v-for="d in domainList"
                 :key="d.label"
                 :class="{ on: selectedDomain === d.label, dim: selectedDomain && selectedDomain !== d.label }"
                 @click="toggleDomain(d.label)"
@@ -554,7 +584,9 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
       </aside>
 
       <!-- 底部中央：14 个官方乡镇街道监督体感带 -->
-      <section class="ck-bottom-strip">
+      <section ref="bottomDockRef" class="ck-bottom-dock">
+        <div id="cockpit-map-tools" class="ck-map-tools-host" />
+        <section v-if="pureMap" class="ck-bottom-strip">
         <TownStrip
           :data="mapHeat"
           :selected="selectedTown"
@@ -562,15 +594,15 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
           :dark="darkScreen"
           @select="selectTown"
         />
+        </section>
       </section>
     </main>
-    <DemoGuideBar :dark="darkScreen" cockpit />
   </div>
 </template>
 
 <style scoped>
-.cockpit{position:relative;height:100vh;width:100vw;overflow:hidden;display:flex;flex-direction:column;background:var(--ck-frame);color:var(--text)}
-.cockpit.ck-dark{--ck-frame:#090C13;--ck-stage-bg:#0D121C;--ck-panel:linear-gradient(160deg,rgba(19,24,36,.92),rgba(11,15,24,.88));--ck-panel-solid:#121826;--ck-border:rgba(232,204,154,.24);--text:#EEF4FB;--text-2:#CBD6E6;--text-3:#A8B9CF;--line:rgba(255,255,255,.11);--surface-2:rgba(255,255,255,.06);--surface-3:rgba(255,255,255,.10);color:#EEF4FB}
+.cockpit{position:relative;height:100dvh;width:100%;overflow:hidden;display:flex;flex-direction:column;background:var(--ck-frame);color:var(--text)}
+.cockpit.ck-dark{--ck-frame:#090C13;--ck-stage-bg:#0D121C;--ck-panel:linear-gradient(160deg,rgba(19,24,36,.92),rgba(11,15,24,.88));--ck-panel-solid:#121826;--ck-border:rgba(232,204,154,.24);--text:#EEF4FB;--text-2:#CBD6E6;--text-3:#A8B9CF;--line:rgba(255,255,255,.11);--surface:#121826;--red-25:rgba(184,28,40,.16);--red-50:rgba(184,28,40,.24);--red-line:rgba(245,139,151,.32);--map-hud-bg:rgba(18,24,38,.94);--map-hud-border:rgba(220,229,241,.20);--map-hud-ink:#EEF4FB;--risk-high:#FF7B87;--risk-mid:#FFB06C;--ok:#8FB6A7;--surface-2:rgba(255,255,255,.06);--surface-3:rgba(255,255,255,.10);color:#EEF4FB}
 
 /* 顶部礼仪通栏 */
 .ck-head{position:relative;z-index:20;height:56px;flex:none;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px;padding:0 14px;background:var(--ck-panel);border-bottom:1px solid var(--ck-border);box-shadow:0 4px 16px rgba(24,14,14,.08)}
@@ -614,7 +646,7 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
 .ck-map-layer{position:absolute;inset:0;z-index:1}
 
 /* 中央指挥景框四角金韵装饰 */
-.ck-reticle{position:absolute;left:312px;right:328px;top:154px;bottom:136px;z-index:4;pointer-events:none;transition:left 320ms var(--ease),right 320ms var(--ease)}
+.ck-reticle{position:absolute;left:var(--ck-map-left);right:var(--ck-map-right);top:154px;bottom:136px;z-index:4;pointer-events:none;transition:left 320ms var(--ease),right 320ms var(--ease)}
 .ck-reticle i{position:absolute;width:16px;height:16px;border-color:rgba(184,28,40,.34);border-style:solid;border-width:0}
 .cockpit.ck-dark .ck-reticle i{border-color:rgba(242,207,141,.48)}
 .ck-reticle .tl{left:0;top:0;border-top-width:2px;border-left-width:2px;border-radius:4px 0 0 0}
@@ -623,7 +655,7 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
 .ck-reticle .br{right:0;bottom:0;border-bottom-width:2px;border-right-width:2px;border-radius:0 0 4px 0}
 
 /* 中央顶部 6 KPI + 五章 + 单行研判 */
-.ck-top-overlay{position:absolute;left:312px;right:328px;top:10px;z-index:10;display:flex;flex-direction:column;gap:6px;pointer-events:none;transition:left 320ms var(--ease),right 320ms var(--ease)}
+.ck-top-overlay{position:absolute;left:var(--ck-map-left);right:var(--ck-map-right);top:10px;z-index:10;display:flex;flex-direction:column;gap:6px;pointer-events:none;transition:left 320ms var(--ease),right 320ms var(--ease)}
 .ck-top-overlay>*{pointer-events:auto}
 .ck-kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
 .ck-kpi{position:relative;overflow:hidden;padding:7px 9px 6px;border-radius:8px;background:color-mix(in srgb,var(--kpi-tone) 6%,var(--ck-panel-solid));border:1px solid var(--ck-border);box-shadow:0 4px 12px rgba(20,16,14,.08);display:flex;flex-direction:column;gap:1px;transition:transform 180ms,border-color 180ms}
@@ -694,9 +726,9 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
 /* 纯图大屏模式 */
 .cockpit.pure-map .ck-left{transform:translateX(-115%);opacity:0;pointer-events:none}
 .cockpit.pure-map .ck-right{transform:translateX(115%);opacity:0;pointer-events:none}
-.cockpit.pure-map .ck-top-overlay,.cockpit.pure-map .ck-bottom-strip,.cockpit.pure-map .ck-reticle{left:24px;right:24px}
+.cockpit.pure-map .ck-top-overlay,.cockpit.pure-map .ck-bottom-strip,.cockpit.pure-map .ck-reticle{left:var(--ck-map-left);right:var(--ck-map-right)}
 .cockpit.pure-map .ck-spotlight{right:24px}
-.cockpit.pure-map :deep(.amap-wrap.fullbleed .hud-bar),.cockpit.pure-map :deep(.sandtable.fullbleed .hud-bar){left:24px;right:24px}
+.cockpit.pure-map :deep(.amap-wrap.fullbleed .hud-bar),.cockpit.pure-map :deep(.sandtable.fullbleed .hud-bar){left:var(--ck-map-left);right:var(--ck-map-right)}
 .cockpit.pure-map :deep(.rp-drawer.fullbleed){right:24px}
 
 .rail-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:6px;border-bottom:1px solid var(--line)}
@@ -712,7 +744,7 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
 .pf-grid div{padding:4px 7px;border-radius:6px;background:var(--surface-2);border:1px solid var(--line);display:flex;flex-direction:column;gap:0}
 .pf-grid strong{font-size:12px;font-weight:800;color:var(--red);line-height:1.25}
 .ck-dark .pf-grid strong{color:#F2CF8D}
-.pf-grid span{font-size:9.5px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pf-grid span{font-size:11px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 .rb-title{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:12px;font-weight:700;color:var(--text)}
 .rb-title span{display:inline-flex;align-items:center;gap:4px}
@@ -737,16 +769,16 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
 .camp-item{display:flex;flex-direction:column;gap:2px}
 .ci-top{display:flex;justify-content:space-between;font-size:12px;color:var(--text-2)}
 .ci-top b{color:var(--text);font-size:12px}
-.ci-bar{height:4.5px;border-radius:3px;background:var(--surface-3);overflow:hidden}
+.ci-bar{height:6px;border-radius:3px;background:color-mix(in srgb,var(--text-3) 20%,var(--surface-2));overflow:hidden}
 .ci-bar i{display:block;height:100%;border-radius:3px}
 
 .t-rank{display:flex;flex-direction:column;gap:4px}
-.t-rank li{display:grid;grid-template-columns:16px 66px 1fr 34px;align-items:center;gap:6px;font-size:12px;padding:2px 4px;border-radius:5px;cursor:pointer;transition:background 150ms}
+.t-rank li{display:grid;grid-template-columns:16px 84px 1fr 38px;align-items:center;gap:6px;font-size:12px;padding:2px 4px;border-radius:5px;cursor:pointer;transition:background 150ms}
 .t-rank li:hover,.t-rank li.on{background:var(--red-25)}
 .tr-no{width:16px;height:16px;border-radius:4px;background:var(--surface-3);font-size:12px;display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--text-2)}
 .t-rank li:nth-child(-n+3) .tr-no{background:var(--red);color:#fff}
 .tr-nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
-.tr-bar{height:5.5px;border-radius:3px;background:var(--surface-3);overflow:hidden}
+.tr-bar{height:6px;border-radius:3px;background:color-mix(in srgb,var(--text-3) 20%,var(--surface-2));overflow:hidden}
 .tr-bar i{display:block;height:100%;border-radius:3px;background:#E5BD54}
 .tr-bar i.high{background:var(--risk-high)}.tr-bar i.mid{background:var(--risk-mid)}
 .t-rank b{text-align:right;font-size:12px;color:var(--text-2)}
@@ -756,7 +788,7 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
 .ai-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
 .ai-grid div{padding:5px 3px;border-radius:6px;background:var(--surface-2);border:1px solid var(--line);text-align:center}
 .ai-grid strong{display:block;font-size:14px;font-weight:800;color:var(--text)}
-.ai-grid span{font-size:9.5px;color:var(--text-3)}
+.ai-grid span{font-size:11px;color:var(--text-2)}
 
 /* 右侧仪表与趋势 */
 .gauge-row{display:flex;align-items:center;gap:10px}
@@ -808,13 +840,13 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
 .dl-item p{font-size:12px;color:var(--text);line-height:1.45;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 
 /* 底部 14 乡镇体感带 */
-.ck-bottom-strip{position:absolute;left:312px;right:328px;bottom:10px;z-index:10;transition:left 320ms var(--ease),right 320ms var(--ease)}
+.ck-bottom-strip{position:absolute;left:var(--ck-map-left);right:var(--ck-map-right);bottom:10px;z-index:10;transition:left 320ms var(--ease),right 320ms var(--ease)}
 
 @media(min-width:1760px){
   .ck-left{width:328px}.ck-right{width:344px}
-  .ck-top-overlay,.ck-bottom-strip,.ck-reticle{left:356px;right:372px}
+  .ck-top-overlay,.ck-bottom-strip,.ck-reticle{left:var(--ck-map-left);right:var(--ck-map-right)}
   .ck-spotlight{right:372px}
-  .cockpit:not(.pure-map) :deep(.amap-wrap.fullbleed .hud-bar),.cockpit:not(.pure-map) :deep(.sandtable.fullbleed .hud-bar){left:356px;right:372px}
+  .cockpit:not(.pure-map) :deep(.amap-wrap.fullbleed .hud-bar),.cockpit:not(.pure-map) :deep(.sandtable.fullbleed .hud-bar){left:var(--ck-map-left);right:var(--ck-map-right)}
   .ck-rail{gap:9px;padding:11px 14px}
 }
 @media(max-width:1460px){
@@ -822,13 +854,13 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
 }
 @media(max-width:1360px){
   .ck-left{width:254px}.ck-right{width:264px}
-  .ck-top-overlay,.ck-bottom-strip,.ck-reticle{left:278px;right:288px}
+  .ck-top-overlay,.ck-bottom-strip,.ck-reticle{left:var(--ck-map-left);right:var(--ck-map-right)}
   .ck-spotlight{right:288px}
   .ck-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
-@media(max-width:1600px){.k-head .k-ic,.k-head .k-ar{display:none}.k-head{white-space:nowrap}}
+@media(max-width:1600px){.k-head{white-space:nowrap;font-size:11px}.k-head .k-ic{width:14px;height:14px}.ck-kpi{padding:7px 6px}.k-ar{flex:none}}
 .issue-rail{padding:0;overflow:hidden;z-index:30;background:var(--surface);display:flex;flex-direction:column}.issue-rail>*{flex:1;min-height:0}.cockpit .ck-rail.issue-rail{width:var(--issue-rail-w,304px)}
 @media(min-width:1760px){.cockpit .ck-rail.issue-rail{--issue-rail-w:344px}}@media(max-width:1280px){.cockpit .ck-rail.issue-rail{--issue-rail-w:264px}}
-@media(max-width:1000px){.ck-left{display:none}.ck-top-overlay,.ck-bottom-strip,.ck-reticle{left:16px;right:288px}.cockpit:not(.pure-map) :deep(.amap-wrap.fullbleed .hud-bar),.cockpit:not(.pure-map) :deep(.sandtable.fullbleed .hud-bar){left:16px;right:288px;flex-wrap:wrap}}
-@media(max-width:700px){.cockpit .ck-rail.issue-rail{display:none}.cockpit.map-selection:not(.pure-map) .ck-rail.issue-rail{display:flex;top:auto;left:10px;right:10px;bottom:10px;width:auto;height:30%}.ck-top-overlay{left:12px;right:12px}.ck-bottom-strip,.ck-reticle{display:none}.cockpit:not(.pure-map) :deep(.amap-wrap.fullbleed .hud-bar),.cockpit:not(.pure-map) :deep(.sandtable.fullbleed .hud-bar){left:12px;right:12px;bottom:16px;justify-content:flex-end}.cockpit.map-selection:not(.pure-map) :deep(.amap-wrap.fullbleed .hud-bar),.cockpit.map-selection:not(.pure-map) :deep(.sandtable.fullbleed .hud-bar){bottom:calc(30% + 22px)}.cockpit :deep(.hud-legend){display:none}.cockpit :deep(.amap-crumb.fullbleed){top:190px}.cockpit :deep(.map-arrival.fullbleed){top:226px}}
+@media(max-width:1000px){.ck-left{display:none}.ck-top-overlay,.ck-bottom-strip,.ck-reticle{left:var(--ck-map-left);right:var(--ck-map-right)}.cockpit:not(.pure-map) :deep(.amap-wrap.fullbleed .hud-bar),.cockpit:not(.pure-map) :deep(.sandtable.fullbleed .hud-bar){left:var(--ck-map-left);right:var(--ck-map-right);flex-wrap:wrap}}
+@media(max-width:700px){.cockpit .ck-rail.issue-rail{display:none}.cockpit.map-selection:not(.pure-map) .ck-rail.issue-rail{display:flex;top:auto;left:10px;right:10px;bottom:10px;width:auto;height:30%}.ck-top-overlay{left:var(--ck-map-left);right:var(--ck-map-right)}.ck-bottom-strip,.ck-reticle{display:none}.cockpit:not(.pure-map) :deep(.amap-wrap.fullbleed .hud-bar),.cockpit:not(.pure-map) :deep(.sandtable.fullbleed .hud-bar){left:var(--ck-map-left);right:var(--ck-map-right);bottom:16px;justify-content:flex-end}.cockpit.map-selection:not(.pure-map) :deep(.amap-wrap.fullbleed .hud-bar),.cockpit.map-selection:not(.pure-map) :deep(.sandtable.fullbleed .hud-bar){bottom:calc(30% + 22px)}.cockpit :deep(.hud-legend){display:none}.cockpit :deep(.amap-crumb.fullbleed){top:190px}.cockpit :deep(.map-arrival.fullbleed){top:226px}}
 </style>

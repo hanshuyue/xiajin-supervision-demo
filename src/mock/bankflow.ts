@@ -225,7 +225,7 @@ export function seedBankBatches(): BankBatch[] {
     tx(b2, 1, {
       bank: '建设银行', sourceFile: '建设银行明细_周某军_2026.xlsx',
       time: '2026-08-05 10:20:11', direction: 'in', amount: 240000, balance: 286400,
-      counterparty: '和盛村村级工程专户', counterpartyAccount: '3700****6612',
+      counterparty: '张法寺村村级工程专户', counterpartyAccount: '3700****6612',
       counterpartyRelation: '企业', summary: '排水沟整治项目拨款', channel: '对公网银',
     }),
     tx(b2, 2, {
@@ -284,14 +284,14 @@ export function seedBankBatches(): BankBatch[] {
     }),
   ]
 
-  // —— 贯通全站头条闭环（SZ-HT-2026-018 / XF-2026-0102 / AJ-2026-012）：东李镇和盛村村主任张某军及关联方资金穿透 ——
+  // —— 贯通全站头条闭环（SZ-HT-2026-018 / XF-2026-0102 / AJ-2026-012）：东李镇张法寺村村主任张某军及关联方资金穿透 ——
   const b3 = 'PC-202611-03'
   const b3Txs: BankTransaction[] = [
     tx(b3, 1, {
       bank: '农商行', sourceFile: '山东农商行明细_张某军_2026.xlsx',
       time: '2026-03-18 11:20:05', direction: 'in', amount: 12000, balance: 58600,
       counterparty: '禾川农机服务社', counterpartyAccount: '6231****5502',
-      counterpartyRelation: '企业', summary: '和盛村村北场地首期租金（入村公账对照）', channel: '对公转入',
+      counterpartyRelation: '企业', summary: '张法寺村村北场地首期租金（入村公账对照）', channel: '对公转入',
     }),
     tx(b3, 2, {
       bank: '农商行', sourceFile: '山东农商行明细_张某军_2026.xlsx',
@@ -385,9 +385,9 @@ export function seedBankBatches(): BankBatch[] {
     },
     {
       id: b2,
-      name: '和盛村村级工程款专项穿透核查批次',
+      name: '张法寺村村级工程款专项穿透核查批次',
       subjectName: '周某军',
-      subjectUnit: '东李镇和盛村村委会',
+      subjectUnit: '东李镇张法寺村村委会',
       importedAt: '2026-10-29 11:05',
       periodStart: '2026-07-22',
       periodEnd: '2026-10-01',
@@ -430,9 +430,9 @@ export function seedBankBatches(): BankBatch[] {
     },
     {
       id: b3,
-      name: '东李镇和盛村张某军（关联 SZ-HT-2026-018 / AJ-2026-012）资金穿透批次',
+      name: '东李镇张法寺村张某军（关联 SZ-HT-2026-018 / AJ-2026-012）资金穿透批次',
       subjectName: '张某军',
-      subjectUnit: '东李镇和盛村村委会（村主任）',
+      subjectUnit: '东李镇张法寺村村委会（村主任）',
       importedAt: '2026-11-06 09:30',
       periodStart: '2026-03-18',
       periodEnd: '2026-10-10',

@@ -7,6 +7,7 @@ import WeatherCanvas from './WeatherCanvas.vue'
 import SolarWeatherHud from './SolarWeatherHud.vue'
 import RiskPointDrawer from './RiskPointDrawer.vue'
 import MapCameraControls from './MapCameraControls.vue'
+import MapPanControls from './MapPanControls.vue'
 import { groupTownIssues } from './map-issues'
 import { riskLocation } from '@/mock/risk-location'
 import { businessPlaceLabels } from '@/mock/risk-geo'
@@ -49,6 +50,8 @@ const props = withDefaults(defineProps<{
   initialMode?: MapViewMode
   forceDark?: boolean
   compact?: boolean
+  hudTarget?: string
+  weatherTarget?: string
   fullbleed?: boolean
   minHeight?: number
   dispatchTowns?: string[]
@@ -133,6 +136,7 @@ watch(offlineRoot, element => {
 }, { flush: 'post' })
 
 const layers = ref({ arcs: false, radar: false, infra: true, blocks: true, placeNames: true })
+function stepZoom(delta: number) { orbiting.value = false; zoom.value = Math.max(.65, Math.min(4, zoom.value + delta * .2)) }
 function panMap(x: number, y: number) { orbiting.value = false; panX.value += x; panY.value += y }
 
 
@@ -344,6 +348,8 @@ function selectOfflineRisk(item: RiskItem) {
     :force-dark="forceDark"
     :compact="compact"
     :fullbleed="fullbleed"
+    :hud-target="hudTarget"
+    :weather-target="weatherTarget"
     :legend="legend"
     :dispatch-towns="dispatchTowns"
     :town-meta="townMeta"
@@ -374,6 +380,7 @@ function selectOfflineRisk(item: RiskItem) {
     <WeatherCanvas :weather="activeWeather" :is-dark-base="isDark" />
     <div v-if="is3D" class="st-horizon" aria-hidden="true" />
 
+    <Teleport defer :to="weatherTarget || 'body'" :disabled="!weatherTarget">
     <SolarWeatherHud
       v-if="legend"
       :forecast="forecast"
@@ -388,6 +395,7 @@ function selectOfflineRisk(item: RiskItem) {
       @update:location-id="id => { weatherLocId = id }"
       @refresh-weather="loadOfflineWeather(weatherLocId, true)"
     />
+    </Teleport>
 
     <div v-if="!fullbleed && !compact" class="st-hint">
       <Radio :size="12" class="hint-ic" />
@@ -532,8 +540,8 @@ function selectOfflineRisk(item: RiskItem) {
           </g>
         </g>
         <g v-if="layers.placeNames" class="offline-place-names">
-          <g v-for="p in offlinePlaceLabels.filter(p => !offlineGroups.some(g => g.key === p.village) && offlineFocusedRisk?.village !== p.village)" :key="p.village" :transform="`translate(${p.xy[0]},${p.xy[1]}) scale(${offlineMarkerScale})`" role="button" tabindex="0" :aria-label="`定位${p.village}演示片区`" @click.stop="emit('select-village', p.village)" @keydown.enter.prevent="emit('select-village', p.village)">
-            <text text-anchor="middle" y="-5" fill="#8f252a" stroke="#fffdf9" stroke-width="2" paint-order="stroke" font-size="8">{{ p.village }} · 演示</text>
+          <g v-for="p in offlinePlaceLabels.filter(p => !offlineGroups.some(g => g.key === p.village) && offlineFocusedRisk?.village !== p.village)" :key="p.village" :transform="`translate(${p.xy[0]},${p.xy[1]}) scale(${offlineMarkerScale})`" role="button" tabindex="0" :aria-label="`定位${p.village}村庄位置`" @click.stop="emit('select-village', p.village)" @keydown.enter.prevent="emit('select-village', p.village)">
+            <text text-anchor="middle" y="-5" fill="#8f252a" stroke="#fffdf9" stroke-width="2" paint-order="stroke" font-size="8">{{ p.village }}</text>
           </g>
         </g>
         <g
@@ -584,6 +592,7 @@ function selectOfflineRisk(item: RiskItem) {
       </div>
     </div>
 
+    <Teleport defer :to="hudTarget || 'body'" :disabled="!hudTarget">
     <div v-if="legend" class="hud-bar map-hud">
       <div class="hud-legend">
         <div class="hl-head">
@@ -600,10 +609,8 @@ function selectOfflineRisk(item: RiskItem) {
       </div>
 
       <MapCameraControls v-model:mouse-rotate="mouseRotate" :tilt="rotX" :bearing="rotZ" @tilt="v => { orbiting = false; rotX = v }" @bearing="v => { orbiting = false; rotZ = ((v + 180) % 360 + 360) % 360 - 180 }" @zoom="d => zoom = Math.max(.65, Math.min(4, zoom + d * .2))" @pan="panMap" @reset="resetView" />
-      <section class="hud-ctrl map-settings-panel" aria-label="地图设置">
-        <div class="map-settings-row">
-          <strong class="map-settings-title">地图底图</strong>
-
+      <section class="hud-ctrl map-settings-panel" aria-label="地图工具">
+        <div class="map-settings-row"><strong class="map-settings-title">地图底图</strong>
           <div class="hc-seg primary" role="group" aria-label="底图切换">
             <button v-if="isAmapConfigured && !amapFailed" type="button" @click="engine = 'amap'">高德实景</button>
             <button type="button" :class="{ on: viewMode === '3d' }" @click="setMode('3d')">三维沙盘</button>
@@ -611,18 +618,22 @@ function selectOfflineRisk(item: RiskItem) {
             <button type="button" :class="{ on: viewMode === 'night' }" @click="setMode('night')">暗夜态势</button>
           </div>
         </div>
-        <div v-if="!compact" class="map-settings-row">
-          <span class="map-settings-label">图层显示</span>
+        <div v-if="!compact" class="map-settings-row"><span class="map-settings-label">图层显示</span>
         <div class="hl-layers">
-          <button type="button" :class="{ on: layers.arcs }" @click="layers.arcs = !layers.arcs"><i class="d-arc" />督办光轨</button>
-          <button type="button" :class="{ on: layers.radar }" @click="layers.radar = !layers.radar"><i class="d-rad" />预警雷达</button>
-          <button type="button" :class="{ on: layers.infra }" @click="layers.infra = !layers.infra"><i class="d-inf" />水系干道</button>
-          <button v-if="is3D" type="button" :class="{ on: layers.blocks }" @click="layers.blocks = !layers.blocks"><i class="d-blk" />聚落白模</button>
+          <button type="button" :class="{ on: layers.arcs }" :aria-pressed="layers.arcs" @click="layers.arcs = !layers.arcs"><i class="d-arc" />督办光轨</button>
+          <button type="button" :class="{ on: layers.radar }" :aria-pressed="layers.radar" @click="layers.radar = !layers.radar"><i class="d-rad" />预警雷达</button>
+          <button type="button" :class="{ on: layers.infra }" :aria-pressed="layers.infra" @click="layers.infra = !layers.infra"><i class="d-inf" />水系干道</button>
+          <button v-if="is3D" type="button" :class="{ on: layers.blocks }" :aria-pressed="layers.blocks" @click="layers.blocks = !layers.blocks"><i class="d-blk" />聚落白模</button>
           <button type="button" :class="{ on: layers.placeNames }" :aria-pressed="layers.placeNames" @click="layers.placeNames = !layers.placeNames">村社名称</button>
         </div>
         </div>
+        <div class="map-navigation-dock">
+          <MapPanControls @pan="panMap" @reset="resetView" />
+          <div class="map-zoom-tools"><button type="button" aria-label="放大地图" @click="stepZoom(1)">＋</button><button type="button" aria-label="缩小地图" @click="stepZoom(-1)">−</button></div>
+        </div>
       </section>
     </div>
+    </Teleport>
   </div>
 </template>
 

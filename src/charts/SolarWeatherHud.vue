@@ -188,7 +188,7 @@ function tempBarStyle(tMin: number, tMax: number) {
 
 <style scoped>
 .sw-root{position:absolute;left:10px;top:10px;z-index:16;display:flex;flex-direction:column;align-items:flex-start;gap:6px;pointer-events:none}
-.sw-root.fullbleed{left:318px;top:156px}
+.sw-root.fullbleed{left:var(--ck-map-left,16px);top:var(--ck-map-top,16px)}
 .sw-root.compact{top:8px;left:8px}
 .sw-pill,.sw-panel{pointer-events:auto}
 

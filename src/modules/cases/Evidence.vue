@@ -23,7 +23,7 @@ function add(name: string) { store.supplement(store.active.id, name); system.log
 const traceSteps = computed(() => {
   if (store.active.id === 'AJ-2026-012') {
     return [
-      { label: '地图靶向定位', detail: '东李镇和盛村', to: '/supervision/riskmap?town=%E4%B8%9C%E6%9D%8E%E9%95%87&focus=AS-SZ-HT-2026-018-unpaid' },
+      { label: '地图靶向定位', detail: '东李镇张法寺村', to: '/supervision/riskmap?town=%E4%B8%9C%E6%9D%8E%E9%95%87&focus=AS-SZ-HT-2026-018-unpaid' },
       { label: '三资穿透预警', detail: 'SZ-HT-2026-018', to: '/supervision/assets?id=AS-SZ-HT-2026-018-unpaid' },
       { label: '信访线索关联', detail: 'XF-2026-0102', to: '/clues/ledger?id=XF-2026-0102' },
       { label: '资金查账印证', detail: 'PC-202611-03', to: '/bankflow/graph?batch=PC-202611-03' },
@@ -31,7 +31,7 @@ const traceSteps = computed(() => {
     ]
   }
   return [
-    { label: '地图靶向定位', detail: '郑保屯镇清源村', to: '/supervision/riskmap?town=%E9%83%91%E4%BF%9D%E5%B1%AF%E9%95%87&focus=SB-multi-BT-001' },
+    { label: '地图靶向定位', detail: '郑保屯镇珠西村', to: '/supervision/riskmap?town=%E9%83%91%E4%BF%9D%E5%B1%AF%E9%95%87&focus=SB-multi-BT-001' },
     { label: '惠民资金预警', detail: 'SB-multi-BT-001', to: '/supervision/subsidy?id=SB-multi-BT-001' },
     { label: '信访线索关联', detail: 'XF-2026-0104', to: '/clues/ledger?id=XF-2026-0104' },
     { label: '本案审理把关', detail: 'AJ-2026-009', to: '' },

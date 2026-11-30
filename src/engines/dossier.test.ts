@@ -13,7 +13,7 @@ const findings = [...screenAssets({ contracts: m.contracts, receipts: m.receipts
 
 describe('对象全景研判', () => {
   it('跨模块汇总张某军的线索、三资疑点、巡察台账与案卷', () => {
-    const d = collectDossier({ subject: '张某军', clues, findings, inspDocs, cases, relations: ['和盛村（发生地）'], kb })
+    const d = collectDossier({ subject: '张某军', clues, findings, inspDocs, cases, relations: ['张法寺村（发生地）'], kb })
     expect(d.clues.length).toBeGreaterThanOrEqual(2)
     expect(d.findings.some(f => f.title.includes('24,000'))).toBe(true)
     expect(d.inspection.length).toBeGreaterThan(0)

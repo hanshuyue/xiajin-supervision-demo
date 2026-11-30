@@ -78,7 +78,7 @@ describe('BankFlow.vue interactive smoke & regression tests', () => {
 
     const store = useBankFlowStore()
     expect(store.currentBatchId).toBe('PC-202610-02')
-    expect(wrapper.text()).toContain('和盛村村级工程专户')
+    expect(wrapper.text()).toContain('张法寺村村级工程专户')
 
     // 点击工作台显眼入口「资金链全景剖析」，展开流式面板并点击 [n] 角标
     const agentBtn = wrapper.findAll('button').find(b => b.text().includes('资金链全景剖析'))!

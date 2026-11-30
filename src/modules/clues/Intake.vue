@@ -25,7 +25,7 @@ const sources = [
   { key: 'web', label: '网络举报', icon: Globe, channel: '网络举报' as Channel },
 ]
 const source = ref('paste')
-const form = reactive({ text: '', channel: '来信' as Channel, town: 'qinghe', village: '和盛村', note: '' })
+const form = reactive({ text: '', channel: '来信' as Channel, town: 'qinghe', village: '张法寺村', note: '' })
 const phase = ref<'edit' | 'parsing' | 'done'>('edit')
 const step = ref(0)
 const parsed = ref<ParsedClue | null>(null)
