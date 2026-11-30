@@ -8,7 +8,8 @@ watch(() => props.settingsOpen, open => { if (open) expanded.value = false })
 function togglePanel() { expanded.value = !expanded.value; if (expanded.value) emit('open') }
 </script>
 <template>
-  <div class="camera-area">
+  <div class="camera-area" :title="mouseRotate ? '左键旋转 · 右键平移 · 滚轮缩放' : '左键平移 · 右键旋转 · 滚轮缩放'">
+    <strong class="camera-section-label">视角操作</strong>
     <div class="camera-navigation">
       <div class="pan-tools" role="group" aria-label="地图上下左右平移">
         <button aria-label="向上平移地图" title="向上平移" @click="emit('pan', 0, -100)"><ArrowUp :size="13" /></button>
@@ -16,7 +17,7 @@ function togglePanel() { expanded.value = !expanded.value; if (expanded.value) e
         <button aria-label="向左平移地图" title="向左平移" @click="emit('pan', -120, 0)"><ArrowLeft :size="13" /></button>
         <button aria-label="向右平移地图" title="向右平移" @click="emit('pan', 120, 0)"><ArrowRight :size="13" /></button>
       </div>
-      <small class="mouse-help">{{ mouseRotate ? '左键旋转 · 右键平移' : '左键平移 · 右键旋转' }} · 滚轮缩放</small>
+
     </div>
   <div class="camera-tools" role="group" aria-label="地图自由视角">
     <div v-if="expanded" class="camera-panel">

@@ -966,7 +966,7 @@ onBeforeUnmount(() => {
       <MapCameraControls v-model:mouse-rotate="mouseRotate" :tilt="cameraTilt" :bearing="cameraBearing" @tilt="setTilt" @bearing="setBearing" @zoom="changeZoom" @pan="panMap" @reset="resetView" />
       <section class="hud-ctrl map-settings-panel" aria-label="地图设置">
         <div class="map-settings-row">
-          <strong class="map-settings-title">地图设置</strong>
+          <strong class="map-settings-title">地图底图</strong>
 
           <div class="hc-seg primary" role="group" aria-label="底图切换">
             <button type="button" :class="{ on: mode === 'amap-3d' }" @click="emit('update:mode', 'amap-3d')">三维实景</button>

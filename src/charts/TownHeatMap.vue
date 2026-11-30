@@ -602,7 +602,7 @@ function selectOfflineRisk(item: RiskItem) {
       <MapCameraControls v-model:mouse-rotate="mouseRotate" :tilt="rotX" :bearing="rotZ" @tilt="v => { orbiting = false; rotX = v }" @bearing="v => { orbiting = false; rotZ = ((v + 180) % 360 + 360) % 360 - 180 }" @zoom="d => zoom = Math.max(.65, Math.min(4, zoom + d * .2))" @pan="panMap" @reset="resetView" />
       <section class="hud-ctrl map-settings-panel" aria-label="地图设置">
         <div class="map-settings-row">
-          <strong class="map-settings-title">地图设置</strong>
+          <strong class="map-settings-title">地图底图</strong>
 
           <div class="hc-seg primary" role="group" aria-label="底图切换">
             <button v-if="isAmapConfigured && !amapFailed" type="button" @click="engine = 'amap'">高德实景</button>

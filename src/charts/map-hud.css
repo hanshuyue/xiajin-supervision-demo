@@ -1,9 +1,15 @@
 /* The two permanent settings rows leave the map's vertical space available. */
 :is(.amap-wrap, .sandtable) .hud-bar.map-hud {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   align-items: end;
-  gap: 8px 12px;
+  gap: 5px;
+  padding: 8px 10px;
+  background: var(--map-hud-bg);
+  border: 1px solid var(--map-hud-border);
+  border-radius: 10px;
+  box-shadow: 0 4px 18px #33222212;
+  backdrop-filter: blur(12px);
 }
 .map-hud.hud-bar > .hud-legend {
   grid-column: 1;
@@ -17,29 +23,35 @@
   white-space: nowrap;
   overflow-x: auto;
   scrollbar-width: thin;
+  padding: 0 0 5px;
+  border: 0;
+  border-bottom: 1px solid var(--map-hud-border);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 .map-hud .hud-legend .hl-head, .map-hud .hud-legend .hl-ramp { flex: none; gap: 7px; font-size: 11px; white-space: nowrap; }
-.map-hud.hud-bar > .camera-area { grid-column: 2; grid-row: 1; min-width: 0; width: 100%; }
+.map-hud.hud-bar > .camera-area { display: none; }
+.map-hud .camera-section-label { flex: none; width: 52px; font-size: 11px; color: var(--map-hud-ink); font-weight: 600; }
 .map-hud.hud-bar > .map-settings-panel {
   grid-column: 1 / -1;
   grid-row: 2;
   display: grid;
   align-items: stretch;
   gap: 4px;
-  padding: 6px 8px;
-  border: 1px solid var(--map-hud-border);
-  border-radius: 9px;
-  background: var(--map-hud-bg);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--map-hud-ink);
-  box-shadow: 0 4px 14px #33222214;
-  backdrop-filter: blur(10px);
+  box-shadow: none;
   min-width: 0;
-  width: max-content;
+  width: 100%;
   max-width: 100%;
   justify-self: end;
 }
 .map-hud .map-settings-row { display: flex; align-items: center; gap: 7px; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
-.map-hud .map-settings-title, .map-hud .map-settings-label { flex: none; width: 48px; font-size: 11px; white-space: nowrap; }
+.map-hud .map-settings-title, .map-hud .map-settings-label { flex: none; width: 52px; font-size: 11px; white-space: nowrap; }
 .map-hud .map-settings-title { font-weight: 700; }
 .map-hud .map-settings-label { color: var(--text-2); }
 .map-hud .map-settings-panel .hc-seg { flex: none; flex-wrap: nowrap; box-shadow: none; background: none; border: 0; padding: 0; }
@@ -47,11 +59,15 @@
 .map-hud .map-settings-panel .hc-seg button { padding: 0 6px; height: 27px; white-space: nowrap; }
 .map-hud .map-settings-panel .hl-layers { display: flex; flex: none; gap: 4px; padding: 0; border: 0; }
 .map-hud .map-settings-panel .hl-layers button { height: 27px; padding: 0 8px; white-space: nowrap; }
-.map-hud.hud-bar .camera-tools { flex-wrap: wrap; max-width: 100%; }
-.map-hud.hud-bar .camera-navigation { flex-wrap: wrap; }
+.map-hud.hud-bar .camera-tools { flex-wrap: nowrap; min-width: 0; padding: 0; border: 0; background: transparent; box-shadow: none; margin-left: auto; }
+.map-hud.hud-bar .camera-tools button { height: 27px; font-size: 11px; min-width: 26px; padding: 0 6px; }
+.map-hud.hud-bar .camera-navigation { width: auto; flex: none; }
+.map-hud.hud-bar .pan-tools { background: transparent; border: 0; padding: 0; border-right: 1px solid var(--map-hud-border); border-radius: 0; padding-right: 7px; }
 .map-hud.hud-bar .mouse-help { font-size: 10px; }
-.is-dark .map-settings-panel { background: rgba(14, 20, 32, .92); color: #E5EDF8; }
+.is-dark .map-hud.hud-bar .map-settings-panel { background: transparent; color: #E5EDF8; }
 @media (max-width: 760px) {
   .map-hud.hud-bar > .hud-legend { display: none; }
   .map-hud.hud-bar > .camera-area { grid-column: 1 / -1; }
+  .map-hud.hud-bar > .camera-area { flex-wrap: wrap; }
+  .map-hud.hud-bar .camera-tools { flex-wrap: wrap; }
 }
