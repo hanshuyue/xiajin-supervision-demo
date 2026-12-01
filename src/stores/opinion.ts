@@ -25,7 +25,9 @@ import {
   type OpinionReport,
   type ReportKind,
 } from '@/engines/opinion'
-import { townName } from '@/mock/geo'
+import { townName, towns } from '@/mock/geo'
+import { collectionPlatforms, type CollectedPost } from '@/types/opinion-collection'
+import { safeCollectedUrl } from '@/engines/opinion-collection'
 import { registerSearch } from '@/app/search'
 import { registerRisk } from './risk'
 import { nowText, persisted, today, uid } from './persist'
@@ -80,6 +82,7 @@ export interface EnrichedPost extends OpinionPost {
 }
 
 export interface EnrichedTopic {
+  origin?: 'collected'
   id: string
   title: string
   originalTitle: string
@@ -143,6 +146,9 @@ export const useOpinionStore = defineStore('opinion', () => {
   ])
   const savedReports = persisted<OpinionReport[]>('opinion.reports', () => [])
   const reportLlmDrafts = persisted<Record<string, string>>('opinion.reportDrafts', () => ({}))
+  // 真实记录保留真实日期；首次导入后，舆情统计切换至北京时间，不改动其他演示模块的日期。
+  const referenceDate = computed(() => addedPosts.value.some(p => p.collection)
+    ? new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' }) : today())
 
   /** 主站实时跨库数据池 */
   const crossPool = computed<CrossSourcePool>(() => ({
@@ -241,7 +247,7 @@ export const useOpinionStore = defineStore('opinion', () => {
       const sortedAsc = [...members].sort((a, b) => a.publishedAt.localeCompare(b.publishedAt))
       const firstSeen = sortedAsc[0]!.publishedAt.slice(0, 10)
       const lastSeen = sortedAsc[sortedAsc.length - 1]!.publishedAt.slice(0, 10)
-      const historical = isHistoricalTopic(lastSeen, today())
+      const historical = isHistoricalTopic(lastSeen, referenceDate.value)
       const platformIds = [...new Set(members.map(m => m.sourceId))]
       const repostCount = members.reduce((s, m) => s + m.reposts.length, 0)
       const snapshotCount = members.filter(m => m.evidenceStatus !== '原帖在架').length
@@ -258,7 +264,7 @@ export const useOpinionStore = defineStore('opinion', () => {
         codes: [...new Set([...seed.entities.codes, ...members.flatMap(m => m.entities.codes)])],
         companies: [...new Set([...seed.entities.companies, ...members.flatMap(m => m.entities.companies)])],
       }
-      const crossMatches = findCrossMatches(entities, seed.town, crossPool.value)
+      const crossMatches = seed.origin === 'collected' ? [] : findCrossMatches(entities, seed.town, crossPool.value)
       const disp = dispositions.value[seed.id]
       const statusBucket: EnrichedTopic['statusBucket'] = historical
         ? 'historical'
@@ -273,6 +279,7 @@ export const useOpinionStore = defineStore('opinion', () => {
           : '待人工研判'
 
       out.push({
+        origin: seed.origin,
         id: seed.id,
         title: ov?.title || seed.title,
         originalTitle: seed.title,
@@ -311,11 +318,16 @@ export const useOpinionStore = defineStore('opinion', () => {
 
   /** 单条帖文的跨库印证 */
   function postCrossMatches(post: EnrichedPost): CrossMatch[] {
+    if (post.collection) return []
     return findCrossMatches(post.entities, post.town, crossPool.value)
   }
 
   /** 近 14 日活跃统计与一句话态势结论 */
-  const recentPosts = computed(() => posts.value.filter(p => !isHistoricalTopic(p.publishedAt.slice(0, 10), today())))
+  const recentPosts = computed(() => posts.value.filter(p => {
+    const day = p.publishedAt.slice(0, 10)
+    const age = (new Date(`${referenceDate.value}T00:00:00+08:00`).getTime() - new Date(`${day}T00:00:00+08:00`).getTime()) / 86400000
+    return age >= 0 && age < 14
+  }))
   const activeTopics = computed(() => topics.value.filter(t => !t.historical))
   const pendingTopics = computed(() => topics.value.filter(t => t.statusBucket === 'pending'))
   const handledTopics = computed(() => topics.value.filter(t => t.statusBucket === 'handled'))
@@ -324,9 +336,13 @@ export const useOpinionStore = defineStore('opinion', () => {
   const midPendingCount = computed(() => pendingTopics.value.filter(t => t.level === 'mid').length)
   const crossMatchedTopics = computed(() => activeTopics.value.filter(t => t.crossMatches.length > 0))
   const snapshotPosts = computed(() => posts.value.filter(p => p.evidenceStatus !== '原帖在架'))
-  const series14d = computed(() => build14DaySeries(recentPosts.value, today()))
+  const series14d = computed(() => build14DaySeries(recentPosts.value, referenceDate.value))
 
   const headline = computed(() => {
+    if (posts.value.some(p => p.collection)) {
+      const collected = topics.value.filter(t => t.origin === 'collected')
+      return `已导入 ${collected.length} 个公开采集话题，其中 ${collected.filter(t => t.statusBucket === 'pending').length} 个待人工研判；采集按任务手动执行，属地与反映事项均须核实。`
+    }
     const clarifyReady = pendingTopics.value.filter(t => t.category === '涉纪不实传言').length
     if (!pendingTopics.value.length) {
       return `近 14 日属地公开监测平稳，${activeTopics.value.length} 个活跃话题均已完成人工研判分流，系统持续保持公开渠道巡检。`
@@ -342,7 +358,7 @@ export const useOpinionStore = defineStore('opinion', () => {
     const clueId = clues.register(
       {
         channel: '舆情转办',
-        receivedAt: today(),
+        receivedAt: t.origin === 'collected' ? referenceDate.value : today(),
         town: t.town,
         village: t.village || '村居待核实',
         reporter: `公开舆情研判转办 · ${t.id}`,
@@ -455,7 +471,7 @@ export const useOpinionStore = defineStore('opinion', () => {
   function mergeTopicInto(sourceTopicId: string, targetTopicId: string, reason: string) {
     if (sourceTopicId === targetTopicId) return
     const src = topicById(sourceTopicId), dst = topicById(targetTopicId)
-    if (!src || !dst) return
+    if (!src || !dst || src.id === dst.id || src.origin !== dst.origin) return
     topicOverrides.value[src.id] = {
       ...topicOverrides.value[src.id],
       mergedInto: dst.id,
@@ -495,7 +511,7 @@ export const useOpinionStore = defineStore('opinion', () => {
   function ingestSimulatedPost(input: { title: string; content: string; sourceId: MediaSourceId; town: string; village: string }) {
     const res = simulatePost(input)
     // 判断是否能并入同村同类别的已有活跃话题，否则创建新话题
-    const matchedTopic = activeTopics.value.find(t => t.category === res.category && (t.town === input.town || (input.village && t.village === input.village)))
+    const matchedTopic = activeTopics.value.find(t => t.origin !== 'collected' && t.category === res.category && (t.town === input.town || (input.village && t.village === input.village)))
     let topicId = matchedTopic?.id
     if (!topicId) {
       topicId = `TP-SIM-${String(addedTopics.value.length + 1).padStart(2, '0')}`
@@ -540,6 +556,39 @@ export const useOpinionStore = defineStore('opinion', () => {
     return { postId, topicId, analysis: res }
   }
 
+  /** 实际采集记录按平台 ID 幂等导入；不与演示样本聚类或跨库印证。 */
+  function ingestCollectedPost(row: CollectedPost, location: { town: string; village: string; taskId: string }) {
+    if (posts.value.some(p => p.collection?.key === row.key)) return null
+    if (!row.externalId || !row.content.trim() || !row.key || !row.capturedAt) return null
+    if (location.town !== 'county' && !towns.some(t => t.id === location.town)) return null
+    const source = collectionPlatforms.find(p => p.key === row.platform)
+    if (!source) return null
+    const town = location.town === 'county' ? '夏津县（乡镇待核实）' : location.town
+    const emptyPool: CrossSourcePool = { clues: [], findings: [], inspDocs: [], cadres: [], bankHits: [] }
+    const analysis = analyzeSimulatedPost(row.title, row.content, source.sourceId, town, location.village, keywordGroups.value, emptyPool)
+    // 规则引擎现有姓名/企业样本不作为真实采集实体。
+    const entities = { people: [], companies: [], villages: location.village ? [location.village] : [], codes: analysis.entities.codes }
+    const topicId = uid('TP-COL')
+    const postId = `OP-COL-${row.platform}-${row.externalId}`
+    const importedAt = new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Shanghai' })
+    addedTopics.value.unshift({
+      id: topicId, origin: 'collected', title: row.title, summary: analysis.aiReason,
+      category: analysis.category, acceptance: analysis.acceptance, baseLevel: analysis.level,
+      town, village: location.village || undefined, firstSeen: row.publishedAt.slice(0, 10), lastSeen: row.publishedAt.slice(0, 10), entities,
+    })
+    addedPosts.value.unshift({
+      id: postId, topicId, title: row.title, content: row.content, sourceId: source.sourceId,
+      author: row.author, publishedAt: row.publishedAt, capturedAt: row.capturedAt,
+      town, village: location.village || undefined, category: analysis.category, acceptance: analysis.acceptance,
+      evidenceStatus: '原帖在架', reposts: [], comments: row.comments.map(c => ({ ...c })),
+      engagement: { reads: 0, likes: row.likes, shares: row.shares, comments: row.commentCount },
+      entities, aiReason: analysis.aiReason, aiQuote: analysis.aiQuote,
+      collection: { key: row.key, taskId: location.taskId, url: safeCollectedUrl(row.platform, row.url, row.externalId), sourceKeyword: row.sourceKeyword, importedAt },
+    })
+    system.log('opinion', '生成', row.title.slice(0, 40), `人工确认属地后导入采集记录 ${row.key}；来源任务 ${location.taskId}；与演示库隔离关联`)
+    return { postId, topicId }
+  }
+
   // ───────── 关键词词包实时维护 ─────────
 
   function addKeyword(groupId: string, word: string, isExclude = false) {
@@ -580,9 +629,12 @@ export const useOpinionStore = defineStore('opinion', () => {
   // ───────── 专报实时合成与存档 ─────────
 
   function buildLiveReport(kind: ReportKind): OpinionReport {
+    const hasCollected = posts.value.some(p => p.collection)
+    const reportTopics = topics.value.filter(t => hasCollected ? t.origin === 'collected' : t.origin !== 'collected')
+    const reportPosts = posts.value.filter(p => hasCollected ? Boolean(p.collection) : !p.collection)
     const base = buildReportData(
       kind,
-      topics.value.map(t => ({
+      reportTopics.map(t => ({
         id: t.id,
         title: t.title,
         summary: t.summary,
@@ -600,8 +652,8 @@ export const useOpinionStore = defineStore('opinion', () => {
         crossCount: t.crossMatches.length,
         historical: t.historical,
       })),
-      posts.value,
-      today(),
+      reportPosts.map(p => ({ ...p, category: p.effectiveCategory, acceptance: p.effectiveAcceptance })),
+      referenceDate.value,
       nowText(),
     )
     if (reportLlmDrafts.value[base.id]) base.llmDraft = reportLlmDrafts.value[base.id]
@@ -697,6 +749,8 @@ export const useOpinionStore = defineStore('opinion', () => {
     resetPostTag,
     simulatePost,
     ingestSimulatedPost,
+    ingestCollectedPost,
+    referenceDate,
     addKeyword,
     removeKeyword,
     toggleKeywordGroup,

@@ -129,15 +129,21 @@ function toneOfSource(type: string): 'red' | 'orange' | 'blue' | 'green' | 'ai' 
         <div class="meta-left">
           <MediaBadge :source-id="post.sourceId" size="md" show-tier />
           <span class="meta-item">{{ post.author }}</span>
-          <span class="meta-item num">发布 {{ post.publishedAt }}</span>
+          <UiTag v-if="post.collection" tone="blue">公开采集</UiTag>
+          <span class="meta-item num">发布 {{ post.publishedAt || '时间待核实' }}</span>
           <span class="meta-item num">抓取 {{ post.capturedAt }}</span>
         </div>
         <div class="meta-stats num">
-          <span>阅读 {{ post.engagement.reads }}</span>
+          <span>阅读 {{ post.collection ? '未提供' : post.engagement.reads }}</span>
           <span>点赞 {{ post.engagement.likes }}</span>
           <span>评论 {{ post.engagement.comments }}</span>
           <span>转发 {{ post.engagement.shares }}</span>
         </div>
+      </div>
+
+      <div v-if="post.collection" class="tag-bar">
+        <a :href="post.collection.url" target="_blank" rel="noopener noreferrer">查看平台原帖 ↗</a>
+        <span>关键词：{{ post.collection.sourceKeyword || '未提供' }} · 采集内容待核实，不自动关联演示库</span>
       </div>
 
       <div class="tag-bar">
@@ -197,7 +203,7 @@ function toneOfSource(type: string): 'red' | 'orange' | 'blue' | 'green' | 'ai' 
           <span>该帖文于 <b class="num">{{ post.editedAt }}</b> 发生正文编辑（删除或淡化了关键主体表述），已保留改文前后完整留痕。</span>
         </div>
 
-        <div class="snap-paper" data-wm="演示样例 · 非真实公开帖文">
+        <div class="snap-paper" :data-wm="post.collection ? '公开采集内容 · 待核实' : '演示样例 · 非真实公开帖文'">
           <template v-if="snapTab === 'diff' && post.originalContent">
             <p class="diff-body">
               <span v-for="(d, i) in diffParts" :key="i" :class="`df-${d.kind}`">{{ d.text }}</span>

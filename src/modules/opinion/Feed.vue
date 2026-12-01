@@ -171,7 +171,8 @@ function hlWords(postWords: string[]) {
 
         <div class="fi-foot">
           <div class="fi-nums num">
-            <span>阅读 {{ p.engagement.reads }}</span>
+            <UiTag v-if="p.collection" tone="blue" size="sm">公开采集</UiTag>
+            <span>阅读 {{ p.collection ? '未提供' : p.engagement.reads }}</span>
             <span>点赞 {{ p.engagement.likes }}</span>
             <span>评论 {{ p.engagement.comments }}</span>
             <span v-if="p.matchedWords.length" class="fi-hits">命中词：{{ p.matchedWords.slice(0, 4).join('、') }}</span>

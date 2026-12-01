@@ -18,7 +18,6 @@ import { useOpinionStore } from '@/stores/opinion'
 import { useSystemStore } from '@/stores/system'
 import { mediaSources, opinionCategories, type MediaTier } from '@/mock/opinion'
 import { presenting, setPresenting } from '@/app/opinionBus'
-import { today } from '@/stores/persist'
 
 const router = useRouter()
 const store = useOpinionStore()
@@ -112,7 +111,7 @@ function onDonutSelect(label: string) {
       <div class="hb-main">
         <div class="hb-top">
           <span class="hb-pill"><Radio :size="14" />涉纪舆情态势总览</span>
-          <span class="hb-date num">业务基准日 {{ today() }} · 统计近 14 日属地合法公开渠道</span>
+          <span class="hb-date num">业务基准日 {{ store.referenceDate }} · 统计近 14 日属地合法公开渠道</span>
         </div>
         <p class="hb-conclusion">{{ store.headline }}</p>
         <p class="hb-compliance">合规边界：仅面向合法公开平台与政务问政栏目开展涉纪苗头研判；不采集个人隐私、不做网民画像、不删帖控评；未核实网帖不计入廉政档案与风险一张图。</p>

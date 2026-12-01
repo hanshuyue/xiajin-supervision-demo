@@ -44,7 +44,7 @@ watch(() => [props.modelValue, props.topicId], () => {
   issue.value = t.category
   clueContent.value = `【涉纪公开舆情转办】${t.townName}${t.village || ''}：${t.title}。${t.summary} 代表性公开原文摘录：“${t.primaryPost.aiQuote}”`
   assignee.value = t.category === '作风效能' ? '党风政风监督室' : '监督检查室'
-  deadline.value = addDays(today(), 10)
+  deadline.value = addDays(t.origin === 'collected' ? store.referenceDate : today(), 10)
   targetName.value = t.entities.people[0] || `${t.townName}相关履职干部`
   clarifyScope.value = '书面澄清并在适当范围公布核实情况'
   reasonType.value = '非纪检受理·市政维修与便民诉求'

@@ -182,12 +182,15 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); document.r
           <li v-for="(s, i) in activeFeature.flow.filter(Boolean)" :key="i" :class="`f${i}`"><span class="fi"><component :is="flowIcons[i]" :size="14" /></span><div :title="s"><small>{{ flowLabels[i] }}</small><span>{{ s }}</span></div></li>
         </ol>
       </div>
-      <BusinessDateNotice />
+      <BusinessDateNotice
+        :date="activeModule?.key === 'opinion' ? (activeFeature?.key === 'collection' ? new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' }) : opinion.referenceDate) : undefined"
+        :message="activeModule?.key === 'opinion' ? (activeFeature?.key === 'collection' ? '采集任务采用真实北京时间，原帖发布时间以平台数据为准' : '舆情统计按此日期计算；公开采集记录独立标识，待人工核实') : undefined"
+      />
       <ReturnToMap />
       <RouterView v-slot="{ Component, route: r }">
         <KeepAlive :max="20"><component :is="Component" :key="String(r.name)" /></KeepAlive>
       </RouterView>
-      <footer class="main-foot">本系统所示人员、单位、金额与材料均为样例 · 智能引擎输出仅为疑点、初稿与参考，定性、量纪、审批与处置权由纪检干部行使</footer>
+      <footer class="main-foot">内置数据为演示样例，公开采集记录另行标识并须核实 · 智能引擎输出仅为疑点、初稿与参考，定性、量纪、审批与处置权由纪检干部行使</footer>
       <button v-if="presenting" type="button" class="exit-present" @click="setPresenting(false)">退出全屏汇报</button>
     </main>
 

@@ -27,7 +27,7 @@ export type MediaSourceId =
   | 'liuyan' | 'wenzheng_sd' | 'hotline_12345' | 'gov_board'
   | 'people' | 'xinhuanet' | 'cctv' | 'thepaper'
   | 'dzwww' | 'sdnews' | 'ql1d' | 'sdchina' | 'dezhoudaily'
-  | 'douyin' | 'wechat' | 'weibo' | 'toutiao' | 'tieba'
+  | 'douyin' | 'wechat' | 'weibo' | 'toutiao' | 'tieba' | 'xhs'
 
 export interface MediaSourceDef {
   id: MediaSourceId
@@ -60,6 +60,7 @@ export const mediaSources: MediaSourceDef[] = [
   { id: 'weibo', name: '微博同城话题', short: '微博同城', tier: '公开社交短视频', logo: weiboLogo, badgeColor: '#B85A2A', syncCycle: '每 30 分钟公开巡检', scopeNote: '公开属地广场帖文与民生话题讨论', enabled: true },
   { id: 'toutiao', name: '今日头条本地资讯', short: '今日头条', tier: '公开社交短视频', logo: toutiaoLogo, badgeColor: '#B53838', syncCycle: '每 30 分钟公开巡检', scopeNote: '本地微头条与公开资讯评论', enabled: true },
   { id: 'tieba', name: '县域本地贴吧', short: '本地贴吧', tier: '公开社交短视频', logo: undefined, badgeColor: '#3D63A8', syncCycle: '每小时公开巡检', scopeNote: '公开民生讨论帖（不采集私信与个人资料）', enabled: true },
+  { id: 'xhs', name: '小红书公开笔记', short: '小红书', tier: '公开社交短视频', badgeColor: '#E53A51', syncCycle: '手动任务采集', scopeNote: '公开笔记标题、正文与一级评论，人工确认属地后导入', enabled: true },
 ]
 
 export const sourceById = (id: MediaSourceId) => mediaSources.find(s => s.id === id) || mediaSources[0]!
@@ -108,6 +109,7 @@ export interface OpinionComment {
 }
 
 export interface OpinionPost {
+  collection?: { key: string; taskId: string; url: string; sourceKeyword: string; importedAt: string }
   id: string
   topicId: string
   title: string
@@ -134,6 +136,7 @@ export interface OpinionPost {
 }
 
 export interface OpinionTopicSeed {
+  origin?: 'collected'
   id: string
   title: string
   summary: string

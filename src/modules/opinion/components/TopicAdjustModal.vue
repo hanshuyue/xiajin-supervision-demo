@@ -19,7 +19,7 @@ const reason = ref('')
 
 const mergeTargets = computed(() =>
   store.activeTopics
-    .filter(t => t.id !== topic.value?.id)
+    .filter(t => t.id !== topic.value?.id && t.origin === topic.value?.origin)
     .map(t => ({ value: t.id, label: `${t.title}（${t.townName} · ${t.postCount}条）` })),
 )
 

@@ -40,6 +40,10 @@ export function buildOpinionAgentContext(
   mode: OpinionAgentMode,
   focusTopicId?: string | null,
 ): OpinionAgentContext {
+  // 聚焦采集数据时仅使用采集资料，避免把演示案例作为真实研判依据。
+  const requested = focusTopicId ? allActiveTopics.find(t => t.id === focusTopicId) : undefined
+  const origin = requested?.origin || (!focusTopicId && allActiveTopics.some(t => t.origin === 'collected') ? 'collected' : undefined)
+  allActiveTopics = allActiveTopics.filter(t => t.origin === origin)
   const focusTopic = focusTopicId
     ? allActiveTopics.find(t => t.id === focusTopicId)
     : mode === 'clarify'
@@ -119,6 +123,19 @@ export function buildOpinionAgentLocalReport(ctx: OpinionAgentContext, question 
   }
   const focus = ctx.focusTopic || ctx.topics[0]
   const extraNote = question.trim() ? `\n补充回应（针对“${question.trim()}”）：结合当前在库公开帖文与跨库印证记录，建议在核查时同步固定对应时段公开快照与原始台账，避免单凭网帖片段下结论。` : ''
+
+  if (ctx.topics.some(t => t.origin === 'collected')) {
+    const items = ctx.topics.map(t => `「${t.title}」（${t.townName}${t.village || ''}，${t.postCount} 条公开内容）${citeByTopic(t.id)}`).join('\n')
+    const heading = ctx.mode === 'clarify' ? '网传争议点梳理' : ctx.mode === 'verify' ? '反映焦点与证据保全情况' : '总体态势判断'
+    return [
+      `${heading}\n本次基于人工确认属地后导入的公开采集内容整理，共 ${ctx.topics.length} 个话题。\n${items}`,
+      '客观资料与核实边界\n现有材料为平台公开正文和本次取得的评论，仅反映网络表述。尚未接入相应真实信访、监督和审计资料，无法据此判断所述事实真伪。',
+      '核查提纲与取证路径\n核对原帖发布时间、上下文及涉及事项，依法依规调阅相应公开公示、业务台账和原始凭证；对必要事实逐项核实，记录来源与核实结果。',
+      ctx.mode === 'clarify' ? '澄清正名建议\n先核实争议事实及相关履职材料，再由有权人员按程序决定是否提出澄清建议；资料不足时保持待核实状态。' : '分流处置建议\n根据人工核实结果决定转问题线索、交办核查、持续关注或非涉纪归档。',
+      question.trim() ? `追问重点\n${question.trim()}：当前材料不足以补充事实结论，建议纳入后续人工核实。` : '',
+      '使用提醒\n本稿为公开信息整理和核实提纲，不构成事实认定或处置决定。',
+    ].filter(Boolean).join('\n\n')
+  }
 
   if (ctx.mode === 'clarify' && focus) {
     const postCites = citeByTopic(focus.id, 'post')

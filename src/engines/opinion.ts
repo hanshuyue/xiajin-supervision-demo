@@ -334,7 +334,7 @@ export function analyzeSimulatedPost(
 export function build14DaySeries(posts: OpinionPost[], todayStr: string): { labels: string[]; total: number[]; discipline: number[] } {
   const days = Array.from({ length: 14 }, (_, i) => addDays(todayStr, i - 13))
   const total = days.map(d => posts.filter(p => p.publishedAt.slice(0, 10) === d).length)
-  const discipline = days.map(d => posts.filter(p => p.publishedAt.slice(0, 10) === d && p.acceptance !== '非纪检受理·民生咨询').length)
+  const discipline = days.map(d => posts.filter(p => p.publishedAt.slice(0, 10) === d && ((p as OpinionPost & { effectiveAcceptance?: string }).effectiveAcceptance || p.acceptance) !== '非纪检受理·民生咨询').length)
   return { labels: days.map(d => d.slice(5)), total, discipline }
 }
 
@@ -370,13 +370,15 @@ export function buildReportData(
   todayStr: string,
   generatedAt: string,
 ): OpinionReport {
-  const recentPosts = posts.filter(p => !isHistoricalTopic(p.publishedAt.slice(0, 10), todayStr))
+  const firstDay = addDays(todayStr, -13)
+  const recentPosts = posts.filter(p => p.publishedAt.slice(0, 10) >= firstDay && p.publishedAt.slice(0, 10) <= todayStr)
   const activeTopics = topics.filter(t => !t.historical)
   const highTopics = activeTopics.filter(t => t.level === 'high')
   const midTopics = activeTopics.filter(t => t.level === 'mid')
   const snapshotPosts = posts.filter(p => p.evidenceStatus !== '原帖在架')
   const crossTopics = activeTopics.filter(t => t.crossCount > 0)
   const clarifyTopics = activeTopics.filter(t => t.category === '涉纪不实传言')
+  const collected = posts.some(p => p.collection)
 
   const meta = {
     weekly: {
@@ -400,7 +402,7 @@ export function buildReportData(
   }[kind]
 
   const selectedTopics = kind === 'clarify'
-    ? (clarifyTopics.length ? clarifyTopics : activeTopics.slice(0, 2))
+    ? (clarifyTopics.length ? clarifyTopics : collected ? [] : activeTopics.slice(0, 2))
     : kind === 'campaign'
       ? activeTopics.filter(t => ['农村三资', '作风效能', '工程招投标', '校园餐与民生', '惠民补贴'].includes(t.category))
       : activeTopics
@@ -438,7 +440,7 @@ export function buildReportData(
     ? [
         { label: '疑似不实传言话题', value: clarifyTopics.length, unit: '个', hint: '经语义与现场跟帖交叉初筛' },
         { label: '关联公开帖文', value: recentPosts.filter(p => p.category === '涉纪不实传言').length, unit: '条', hint: '含现场目击还原与权威评论' },
-        { label: '跨库异常记录', value: 0, unit: '条', hint: '廉政档案与审计均无异常' },
+        { label: collected ? '已核实结论' : '跨库异常记录', value: 0, unit: '条', hint: collected ? '尚未接入真实核实材料，不能判断有无异常' : '廉政档案与审计均无异常' },
         { label: '建议澄清对象', value: clarifyTopics.length, unit: '名', hint: '须按程序核实审批后实施' },
       ]
     : [
@@ -448,7 +450,11 @@ export function buildReportData(
         { label: '证据保全快照', value: snapshotPosts.length, unit: '份', hint: '含删帖保全与改文留痕对比' },
       ]
 
-  const conclusions = kind === 'clarify'
+  const conclusions = collected ? [
+    `本期（${meta.period}）汇集公开采集内容 ${recentPosts.length} 条；现有 ${activeTopics.length} 个未沉底话题，按当前人工研判状态列示。`,
+    kind === 'clarify' ? `其中 ${clarifyTopics.length} 个话题涉及疑似不实传言，相关事实及是否具备澄清条件均待核实。` : `红色关注 ${highTopics.length} 项，橙色关注 ${midTopics.length} 项；关注等级属于初筛参考。`,
+    '本专报仅使用公开采集记录，不引用演示线索作为印证；未取得真实信访、审计等核实资料，不作事实结论。',
+  ] : kind === 'clarify'
     ? [
         `监测发现 ${clarifyTopics.length} 起针对基层一线干部的断章取义短视频网传，评论区多名目击群众自发还原完整执法公告过程。`,
         '经跨库核对涉事干部廉政档案、年度个人事项及经济责任审计结果，均未见违纪违法或异常信访记录。',
@@ -460,7 +466,11 @@ export function buildReportData(
         '同步识别 1 起针对基层合规拆违的断章取义传言（建议核实澄清）及 1 类市政路灯/改造咨询（建议按非纪检受理范围归档并转民生参考），严守受理边界与留痕规范。',
       ]
 
-  const recommendations = kind === 'clarify'
+  const recommendations = collected ? [
+    '核对原帖上下文、时间与属地，将关键反映事项逐项列入人工核实清单。',
+    '依据事项实际情况调取对应公示、业务台账及原始凭证，记录来源和核实结果。',
+    '经人工核实后按程序选择转问题线索、交办核查、持续关注、澄清建议或非涉纪归档。',
+  ] : kind === 'clarify'
     ? [
         '核实执法全过程视频、前期限期整改公告及规划红线图，形成客观书面核查结论。',
         '按《纪检监察机关处理检举控告工作规则》履行审批程序，采取书面或会议形式在适当范围予以澄清正名。',

@@ -180,6 +180,7 @@ function reopen(t: EnrichedTopic) {
         >
           <div class="ac-top">
             <div class="ac-badges">
+              <UiTag v-if="t.origin === 'collected'" tone="blue" size="sm">公开采集 · 待核实</UiTag>
               <RiskBadge v-if="t.level !== 'info'" :level="t.level" />
               <UiTag v-else tone="gray">日常参考</UiTag>
               <UiTag v-if="t.snapshotCount" tone="red" size="sm" :icon="ShieldAlert">含 {{ t.snapshotCount }} 份保全快照</UiTag>
