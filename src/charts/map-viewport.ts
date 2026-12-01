@@ -38,17 +38,21 @@ export function geographicBounds(points: MapPoint[]) {
 }
 
 export function observeMapViewport(element: HTMLElement, fullbleed: boolean, onChange: (viewport: MapViewport) => void) {
-  let timer: ReturnType<typeof setTimeout> | undefined, last = ''
+  let timer: ReturnType<typeof setTimeout> | undefined, last = '', settlingUntil = 0
   const notify = () => {
     const viewport = readMapViewport(element, fullbleed), key = JSON.stringify(viewport)
     if (key !== last) { last = key; onChange(viewport) }
   }
-  const schedule = (delay = 40) => { clearTimeout(timer); timer = setTimeout(notify, delay) }
+  // 切换双栏/纯图时，ResizeObserver 不能抢在侧栏过渡结束前反复适配镜头。
+  const schedule = (delay = 40) => { clearTimeout(timer); timer = setTimeout(notify, Math.max(delay, settlingUntil - Date.now())) }
   const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => schedule())
   const stage = fullbleed ? element.closest('.ck-stage') : element
   resize?.observe(element)
   for (const overlay of stage?.querySelectorAll<HTMLElement>(overlays) || []) resize?.observe(overlay)
-  const mutation = typeof MutationObserver === 'undefined' ? null : new MutationObserver(() => schedule(360))
+  const mutation = typeof MutationObserver === 'undefined' ? null : new MutationObserver(() => {
+    settlingUntil = Date.now() + 360
+    schedule()
+  })
   const cockpit = element.closest('.cockpit')
   if (cockpit) mutation?.observe(cockpit, { attributes: true, attributeFilter: ['class'] })
   notify()

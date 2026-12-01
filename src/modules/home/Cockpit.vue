@@ -586,7 +586,7 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
       <!-- 底部中央：14 个官方乡镇街道监督体感带 -->
       <section ref="bottomDockRef" class="ck-bottom-dock">
         <div id="cockpit-map-tools" class="ck-map-tools-host" />
-        <section v-if="pureMap" class="ck-bottom-strip">
+        <section class="ck-bottom-strip">
         <TownStrip
           :data="mapHeat"
           :selected="selectedTown"

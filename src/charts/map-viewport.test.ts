@@ -1,13 +1,40 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { geographicBounds, readMapViewport, viewportMargins } from './map-viewport'
+import { geographicBounds, observeMapViewport, readMapViewport, viewportMargins } from './map-viewport'
 import { countyOutlineLngLat } from '@/mock/xiajin-map'
 
-afterEach(() => { document.body.innerHTML = ''; vi.restoreAllMocks() })
+afterEach(() => { document.body.innerHTML = ''; vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers() })
 function rect(element: Element, x: number, y: number, width: number, height: number) {
   vi.spyOn(element, 'getBoundingClientRect').mockReturnValue({ x, y, left: x, top: y, right: x + width, bottom: y + height, width, height, toJSON: () => ({}) })
 }
 describe('县域完整适配与面板避让', () => {
+  it('纯图切换期间合并尺寸变化，等侧栏收起后只适配一次', () => {
+    vi.useFakeTimers()
+    let resized: () => void = () => {}, mutated: () => void = () => {}
+    vi.stubGlobal('ResizeObserver', class { constructor(callback: () => void) { resized = callback } observe() {} disconnect() {} })
+    vi.stubGlobal('MutationObserver', class { constructor(callback: () => void) { mutated = callback } observe() {} disconnect() {} })
+    document.body.innerHTML = '<div class="cockpit"><main class="ck-stage"><div id="map"></div><aside class="ck-left"></aside></main></div>'
+    const map = document.querySelector<HTMLElement>('#map')!, rail = document.querySelector<HTMLElement>('.ck-left')!
+    rect(map, 0, 0, 1440, 900)
+    rect(rail, 14, 10, 288, 880)
+    const changed = vi.fn(), stop = observeMapViewport(map, true, changed)
+    expect(changed).toHaveBeenCalledTimes(1)
+    mutated()
+    vi.advanceTimersByTime(80)
+    resized()
+    vi.advanceTimersByTime(200)
+    expect(changed).toHaveBeenCalledTimes(1)
+    rail.style.opacity = '0'
+    resized()
+    vi.advanceTimersByTime(80)
+    expect(changed).toHaveBeenCalledTimes(2)
+    expect(changed.mock.lastCall![0].left).toBe(16)
+    stop()
+    resized()
+    stop()
+    vi.advanceTimersByTime(500)
+    expect(changed).toHaveBeenCalledTimes(2)
+  })
   it.each([[1440, 900, 288, 304], [1920, 1080, 328, 344], [2560, 1440, 328, 344]])('在 %d×%d 大屏上避开面板和工具栏，使用整条真实县界', (width, height, leftWidth, rightWidth) => {
     document.body.innerHTML = '<main class="ck-stage"><div id="map"><div class="hud-bar"></div></div><aside class="ck-left"></aside><aside class="ck-right"></aside><div class="ck-top-overlay"></div><div class="ck-bottom-strip"></div></main>'
     const map = document.querySelector<HTMLElement>('#map')!
