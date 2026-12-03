@@ -22,16 +22,26 @@ function saveAccount(area: StorageArea, username: string) {
 export const useSessionStore = defineStore('session', () => {
   const signedIn = ref(!__SERVER_SESSION__ && readAccount('sessionStorage') === 'admin')
   const justSignedIn = ref(false)
+  let checkedUntil = 0
+  let checking: Promise<boolean> | undefined
 
   function rememberedUsername() { return readAccount('localStorage') }
   function forgetUsername() { saveAccount('localStorage', '') }
 
   async function checkSession() {
     if (__SERVER_SESSION__) {
-      try {
-        const response = await fetch('/api/session', { cache: 'no-store' })
-        signedIn.value = response.ok && (await response.json()).authenticated === true
-      } catch { signedIn.value = false }
+      if (signedIn.value && Date.now() < checkedUntil) return true
+      if (checking) return checking
+      checking = (async () => {
+        try {
+          const response = await fetch('/api/session', { cache: 'no-store' })
+          signedIn.value = response.ok && (await response.json()).authenticated === true
+          checkedUntil = signedIn.value ? Date.now() + 30000 : 0
+        } catch { signedIn.value = false; checkedUntil = 0 }
+        finally { checking = undefined }
+        return signedIn.value
+      })()
+      return checking
     }
     return signedIn.value
   }
@@ -53,6 +63,7 @@ export const useSessionStore = defineStore('session', () => {
     }
     saveAccount('localStorage', remember ? account : '')
     signedIn.value = true
+    checkedUntil = Date.now() + 30000
     justSignedIn.value = true
     return true
   }
@@ -64,6 +75,7 @@ export const useSessionStore = defineStore('session', () => {
     }
     saveAccount('sessionStorage', '')
     signedIn.value = false
+    checkedUntil = 0
   }
 
   return { signedIn, justSignedIn, rememberedUsername, forgetUsername, checkSession, signIn, signOut }

@@ -6,7 +6,7 @@ import type { ModuleKey } from '@/types'
 export interface FeatureDef { key: string; icon: Component; title: string; desc: string; flow?: [string, string, string, string?]; load: () => Promise<{ default: Component }> }
 export interface ModuleDef { key: ModuleKey; title: string; short: string; icon: Component; group: string; hideInTopbar?: boolean; features: FeatureDef[] }
 
-const pages = import.meta.glob('../modules/**/*.vue')
+const pages = import.meta.glob('../modules/*/*.vue')
 const page = (path: string) => pages[`../modules/${path}.vue`] as () => Promise<{ default: Component }>
 
 /** 左侧导航分组，按“发现问题 → 审查审理 → 日常监督 → 平台支撑”的业务链排列 */
@@ -59,6 +59,7 @@ export const modules: ModuleDef[] = [
   ] },
   { key: 'opinion', title: '涉纪舆情监测', short: '舆情监测', icon: Radio, group: '日常监督', features: [
     { key: 'overview', icon: Monitor, title: '舆情态势总览', desc: '一句话态势结论、14日趋势、监督领域分布与跨库印证摘要', load: page('opinion/Overview') },
+    { key: 'accounts', icon: UserCog, title: '平台账号管理', desc: '统一登录并验证采集平台账号', load: page('opinion/Accounts') },
     { key: 'collection', icon: Radio, title: '公开信息采集', desc: '抖音、微博、贴吧、小红书手动采集，查看任务日志，筛选去重后导入舆情池', flow: ['夏津关键词与公开平台', '本机采集正文评论与去重', '保留原帖来源的待筛选列表', '确认属地后导入研判'], load: page('opinion/Collection') },
     { key: 'alerts', icon: Siren, title: '苗头预警研判', desc: '领域导航、同事件合并、证据保全快照、话题纠偏与四分流闭环', flow: ['公开渠道聚类话题', '受理边界初筛与跨库碰撞', '红橙黄预警与证据快照', '转线索、核查、澄清或填理由归档'], load: page('opinion/Alerts') },
     { key: 'feed', icon: Newspaper, title: '涉纪信息检索', desc: '全量公开原声检索、关键词高亮、多站转载折叠与现场模拟研判', flow: ['属地合法公开平台与问政件', '词包命中高亮与转载折叠', '可追溯原声流与跨库徽标', '人工纠偏标签与核查取证'], load: page('opinion/Feed') },

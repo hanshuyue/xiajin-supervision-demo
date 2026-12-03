@@ -14,6 +14,7 @@ const routes: RouteRecordRaw[] = [
     component: () => import('./AppShell.vue'),
     children: [
       { path: '', redirect: '/cockpit' },
+      { path: 'opinion/clarify', redirect: to => ({ path: '/opinion/reports', query: { ...to.query, kind: 'clarify' } }) },
       { path: 'outreach/opinion', redirect: '/opinion/overview' },
       { path: 'outreach/materials', redirect: '/archive/materials' },
       { path: 'outreach', redirect: '/opinion/overview' },

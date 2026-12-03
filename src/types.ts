@@ -8,7 +8,7 @@ export type TaskConclusion = '属实' | '部分属实' | '失实'
 export interface VerifyTask {
   id: string; title: string; module: ModuleKey; feature: string; sourceId: string; sourceLabel: string
   level: RiskLevel; assignee: string; deadline: string; status: '处理中' | '已完成'; createdAt: string; completedAt?: string; result?: string
-  conclusion?: TaskConclusion; attachments?: string[]; escalatedTo?: string
+  conclusion?: TaskConclusion; attachments?: string[]; escalatedTo?: string; rectifyId?: string; caseId?: string
 }
 /** 统一的疑点结构：规则引擎输出，界面展示，人工决定。 */
 export interface Finding {

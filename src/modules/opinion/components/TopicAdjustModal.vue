@@ -16,10 +16,12 @@ const title = ref('')
 const level = ref<RiskLevel | 'info'>('mid')
 const targetTopicId = ref('')
 const reason = ref('')
+const candidates = computed(() => topic.value ? store.mergeCandidates(topic.value.id) : [])
+const merged = computed(() => store.mergedSources.filter(s => s.targetId === props.topicId))
 
 const mergeTargets = computed(() =>
   store.activeTopics
-    .filter(t => t.id !== topic.value?.id && t.origin === topic.value?.origin)
+    .filter(t => t.id !== topic.value?.id && t.origin === topic.value?.origin && t.stage === '待研判' && !t.disposition)
     .map(t => ({ value: t.id, label: `${t.title}（${t.townName} · ${t.postCount}条）` })),
 )
 
@@ -28,7 +30,7 @@ watch(() => [props.modelValue, props.topicId], () => {
   tab.value = 'edit'
   title.value = topic.value.title
   level.value = topic.value.level
-  targetTopicId.value = mergeTargets.value[0]?.value || ''
+  targetTopicId.value = ''
   reason.value = ''
 })
 
@@ -38,7 +40,7 @@ function submit() {
     store.editTopic(topic.value.id, { title: title.value, level: level.value, reason: reason.value })
     toast('已保存话题人工纠偏，并写入审计日志', 'ok')
   } else if (targetTopicId.value) {
-    store.mergeTopicInto(topic.value.id, targetTopicId.value, reason.value)
+    if (!store.mergeTopicInto(topic.value.id, targetTopicId.value, reason.value)) { toast('已有办理记录的事件请保留独立工作单，避免丢失进度；仅未办理事件支持归并', 'warn'); return }
     toast('已人工合并至目标话题，相关公开帖文已自动归集', 'ok')
   }
   emit('update:modelValue', false)
@@ -69,16 +71,19 @@ function submit() {
       </template>
 
       <template v-else>
+        <div v-if="candidates.length" class="ta-hint"><b>疑似同事件（请人工核对）</b><p v-for="candidate in candidates" :key="candidate.id"><button type="button" @click="targetTopicId = candidate.id">选择：{{ candidate.title }}</button><br />{{ candidate.reason }}</p></div>
         <p class="ta-hint">将「{{ topic.title }}」下的 {{ topic.postCount }} 条公开帖文合并归入以下目标话题：</p>
         <UiSelect v-model="targetTopicId" :options="mergeTargets" />
       </template>
+
+      <div v-if="merged.length" class="ta-hint"><b>已归并来源</b><p v-for="source in merged" :key="source.id">{{ source.id }} · {{ source.reason }} <button type="button" @click="store.undoMerge(source.id)">撤销归并</button></p></div>
 
       <label class="label mt">纠偏依据（必填，记录审计留痕）</label>
       <textarea v-model="reason" class="textarea" rows="3" placeholder="说明修改标题、调整级别或跨话题归并的业务理由" />
     </div>
     <template #footer>
       <UiButton @click="emit('update:modelValue', false)">取消</UiButton>
-      <UiButton variant="primary" :disabled="!reason.trim()" @click="submit">确认纠偏</UiButton>
+      <UiButton variant="primary" :disabled="!reason.trim() || (tab === 'merge' && !targetTopicId)" @click="submit">确认纠偏</UiButton>
     </template>
   </UiModal>
 </template>

@@ -1,20 +1,21 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onDeactivated, watch } from 'vue'
+import { onDeactivated, ref } from 'vue'
+import { useOverlay } from './useOverlay'
+const dialog = ref<HTMLElement>()
 const props = defineProps<{ modelValue: boolean; title?: string; width?: number }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
 let downOnMask = false
 function onMaskDown(e: MouseEvent) { downOnMask = e.target === e.currentTarget }
 function onMaskUp(e: MouseEvent) { if (downOnMask && e.target === e.currentTarget) emit('update:modelValue', false); downOnMask = false }
-function onKey(e: KeyboardEvent) { if (e.key === 'Escape') emit('update:modelValue', false) }
-watch(() => props.modelValue, open => open ? window.addEventListener('keydown', onKey) : window.removeEventListener('keydown', onKey), { immediate: true })
+useOverlay(() => props.modelValue, dialog, () => emit('update:modelValue', false))
 // 页面被缓存隐藏时关闭弹窗，避免浮层留在其他页面上
 onDeactivated(() => { if (props.modelValue) emit('update:modelValue', false) })
-onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
+
 </script>
 <template>
   <Teleport to="body">
     <div v-if="modelValue" class="modal-mask" @mousedown="onMaskDown" @mouseup="onMaskUp">
-      <div class="modal" role="dialog" :aria-label="title" :style="{ width: `min(${width || 480}px, 94vw)` }">
+      <div class="modal" ref="dialog" role="dialog" aria-modal="true" tabindex="-1" :aria-label="title" :style="{ width: `min(${width || 480}px, 94vw)` }">
         <h2 v-if="title">{{ title }}</h2>
         <div class="modal-body"><slot /></div>
         <footer v-if="$slots.footer"><slot name="footer" /></footer>

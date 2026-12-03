@@ -1,14 +1,14 @@
 import { describe, it, expect } from 'vitest'
 import { towns } from './geo'
 import { REAL_GEO_BOUNDS } from './xiajin-boundaries'
-import { getXiajinBuildings, getXiajinScene, XIAJIN_BUILDING_COUNT } from './xiajin-buildings'
+import { getXiajinBuildings, getXiajinScene, getXiajinBuildingCount } from './xiajin-buildings'
 
 describe('夏津县全域完整三维楼宇与景观沙盘建模', () => {
   it('覆盖全部 15 个属地单元、具备复合屋顶构件与公园/水系/树阵景观，且坐标合法稳定', () => {
     const scene = getXiajinScene()
     const list = getXiajinBuildings()
     expect(scene.buildings).toBe(list)
-    expect(scene.buildingCount).toBe(XIAJIN_BUILDING_COUNT)
+    expect(scene.buildingCount).toBe(getXiajinBuildingCount())
     expect(scene.buildingCount).toBeGreaterThanOrEqual(3000)
 
     // 已彻底移除手绘假公园与假池塘覆盖（避免遮挡华夏新城 A 区等真实小区与高德真实水系）
@@ -21,6 +21,7 @@ describe('夏津县全域完整三维楼宇与景观沙盘建模', () => {
     let hasEdz = false
     let hasCivic = false
     let hasPodiumTower = false
+    const invalid: string[] = []
 
     for (const b of list) {
       countsByTown.set(b.townId, (countsByTown.get(b.townId) || 0) + 1)
@@ -30,20 +31,14 @@ describe('夏津县全域完整三维楼宇与景观沙盘建模', () => {
       if (b.kind === 4) hasCivic = true
       if ((b.baseHeight ?? 0) > 0) hasPodiumTower = true
 
-      expect(b.height).toBeGreaterThan(b.baseHeight ?? 0)
-      expect(b.height).toBeLessThanOrEqual(160)
-      expect(b.corners).toHaveLength(4)
+      if (!(b.height > (b.baseHeight ?? 0)) || b.height > 160 || b.corners.length !== 4) invalid.push(`建筑形状不合法：${b.townId}`)
 
       for (const [lng, lat] of b.corners) {
-        expect(Number.isFinite(lng)).toBe(true)
-        expect(Number.isFinite(lat)).toBe(true)
-        expect(lng).toBeGreaterThanOrEqual(REAL_GEO_BOUNDS.minLng - 0.01)
-        expect(lng).toBeLessThanOrEqual(REAL_GEO_BOUNDS.maxLng + 0.01)
-        expect(lat).toBeGreaterThanOrEqual(REAL_GEO_BOUNDS.minLat - 0.01)
-        expect(lat).toBeLessThanOrEqual(REAL_GEO_BOUNDS.maxLat + 0.01)
+        if (!Number.isFinite(lng) || !Number.isFinite(lat) || lng < REAL_GEO_BOUNDS.minLng - 0.01 || lng > REAL_GEO_BOUNDS.maxLng + 0.01 || lat < REAL_GEO_BOUNDS.minLat - 0.01 || lat > REAL_GEO_BOUNDS.maxLat + 0.01) invalid.push(`建筑坐标不合法：${lng},${lat}`)
       }
     }
 
+    expect(invalid).toEqual([])
     expect(hasHq).toBe(true)
     expect(hasEdz).toBe(true)
     expect(hasCivic).toBe(true)

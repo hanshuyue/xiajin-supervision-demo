@@ -8,6 +8,7 @@ import SolarWeatherHud from './SolarWeatherHud.vue'
 import RiskPointDrawer from './RiskPointDrawer.vue'
 import MapCameraControls from './MapCameraControls.vue'
 import MapPanControls from './MapPanControls.vue'
+import { useMapKeyboard } from './useMapKeyboard'
 import { groupTownIssues } from './map-issues'
 import { riskLocation } from '@/mock/risk-location'
 import { businessPlaceLabels } from '@/mock/risk-geo'
@@ -24,6 +25,7 @@ import {
   countyOutline, townPolygonsSvg, internalBordersSvg, townLayout, townLabelOffsetLngLat, lngLatToSvg, hqPoint, waterways, trunkRoads, sandtableBlocks,
   MAP_W, MAP_H,
 } from '@/mock/xiajin-map'
+import { getXiajinScene } from '@/mock/xiajin-buildings'
 import type { RiskLevel } from '@/types'
 
 /**
@@ -125,7 +127,7 @@ async function loadOfflineWeather(locId = weatherLocId.value, force = false) {
 }
 
 const orbiting = ref(false)
-const mouseRotate = ref(true)
+const mouseRotate = ref(false)
 const rotX = ref(DEFAULT_MAP_TILT), rotZ = ref(0), zoom = ref(1), panX = ref(0), panY = ref(0)
 const offlineRoot = ref<HTMLDivElement | null>(null)
 const offlineViewport = ref<MapViewport>({ left: 16, top: 16, right: 464, bottom: 334, width: 448, height: 318, mapWidth: 480, mapHeight: 350 })
@@ -138,6 +140,7 @@ watch(offlineRoot, element => {
 const layers = ref({ arcs: false, radar: false, infra: true, blocks: true, placeNames: true })
 function stepZoom(delta: number) { orbiting.value = false; zoom.value = Math.max(.65, Math.min(4, zoom.value + delta * .2)) }
 function panMap(x: number, y: number) { orbiting.value = false; panX.value += x; panY.value += y }
+useMapKeyboard(() => engine.value === 'offline' ? offlineRoot.value : null, panMap)
 
 
 function setMode(m: MapViewMode) {
@@ -151,6 +154,13 @@ function resetView() {
 }
 
 const dragging = ref(false)
+const zooming = ref(false)
+let zoomResetTimer: number | null = null
+function markOfflineZoom() {
+  zooming.value = true
+  if (zoomResetTimer) clearTimeout(zoomResetTimer)
+  zoomResetTimer = window.setTimeout(() => { zooming.value = false; zoomResetTimer = null }, 160)
+}
 let dragStart: { x: number; y: number; rx: number; rz: number; px: number; py: number; rotate: boolean; pointerId: number } | null = null
 let suppressClick = false
 const isMapControl = (target: EventTarget | null) => target instanceof Element && Boolean(target.closest('button, input, select, textarea, a, .camera-area, .hud-ctrl, .hud-legend, .tip, .risk-drawer'))
@@ -194,6 +204,7 @@ function onWheel(e: WheelEvent) {
   if (isMapControl(e.target) || !e.deltaY) return
   e.preventDefault()
   orbiting.value = false
+  markOfflineZoom()
   zoom.value = Math.max(.65, Math.min(4, zoom.value * (e.deltaY < 0 ? 1.12 : 1 / 1.12)))
 }
 
@@ -221,6 +232,7 @@ watch(engine, e => {
 })
 onBeforeUnmount(() => {
   stopOfflineViewport?.()
+  if (zoomResetTimer) clearTimeout(zoomResetTimer)
   if (orbitTimer) clearInterval(orbitTimer)
 })
 onDeactivated(() => { orbiting.value = false })
@@ -246,6 +258,21 @@ const cells = computed(() => towns.map(t => {
 const internalBorderPaths = internalBordersSvg.map(arc => 'M' + arc.map(p => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join('L'))
 
 const outlinePath = 'M' + outline.map(p => p.join(',')).join('L') + 'Z'
+const offlineScene = getXiajinScene()
+const offlineLandscapeZones = offlineScene.zones.map(z => ({
+  id: z.id,
+  kind: z.kind,
+  d: 'M' + z.polygon.map(pt => { const [x, y] = lngLatToSvg(pt); return `${x.toFixed(1)},${y.toFixed(1)}` }).join('L') + 'Z',
+}))
+const offlineTrees = offlineScene.trees
+  .filter((_, idx) => idx % 2 === 0)
+  .slice(0, 220)
+  .map((t, idx) => {
+    const [x, y] = lngLatToSvg(t.center)
+    const hash = (idx * 2654435761) >>> 0
+    const tone = (hash % 100) < 12 ? 'ginkgo' : (hash % 2 === 0 ? 'pine' : 'sage')
+    return { x, y, r: Math.max(1.2, Math.min(2.6, t.radius * 0.11)), tone }
+  })
 const hover = ref('')
 const hot = computed(() => cells.value.find(c => c.id === hover.value))
 const total = computed(() => cells.value.reduce((s, c) => s + c.info.count, 0))
@@ -365,7 +392,7 @@ function selectOfflineRisk(item: RiskItem) {
     v-else
     ref="offlineRoot"
     class="sandtable"
-    :class="[`mode-${viewMode}`, { 'is-dark': isDark, compact, fullbleed, dragging }]"
+    :class="[`mode-${viewMode}`, { 'is-dark': isDark, compact, fullbleed, dragging, zooming }]"
     :style="minHeight ? { minHeight: `${minHeight}px` } : undefined"
     @pointerdown="onPointerDown"
     @pointermove="onPointerMove"
@@ -409,14 +436,14 @@ function selectOfflineRisk(item: RiskItem) {
     <div class="st-stage" :style="offlineStageStyle">
       <svg :viewBox="offlineViewBox" role="img" aria-label="夏津县乡镇监督风险沙盘图" @mouseleave="hover = ''">
         <defs>
-          <linearGradient :id="`${uid}-l-high`" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#E5464A" stop-opacity=".88" /><stop offset="1" stop-color="#B81C28" stop-opacity=".92" /></linearGradient>
-          <linearGradient :id="`${uid}-l-mid`" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F4B266" stop-opacity=".86" /><stop offset="1" stop-color="#DF792B" stop-opacity=".88" /></linearGradient>
-          <linearGradient :id="`${uid}-l-low`" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F7E3A1" stop-opacity=".86" /><stop offset="1" stop-color="#E5BD54" stop-opacity=".88" /></linearGradient>
+          <linearGradient :id="`${uid}-l-high`" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F8EFE6" /><stop offset="1" stop-color="#F2DDD4" /></linearGradient>
+          <linearGradient :id="`${uid}-l-mid`" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FAF4E8" /><stop offset="1" stop-color="#F4E7D2" /></linearGradient>
+          <linearGradient :id="`${uid}-l-low`" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FBF7EB" /><stop offset="1" stop-color="#F4ECD6" /></linearGradient>
           <linearGradient :id="`${uid}-l-none`" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--map-none-1)" /><stop offset="1" stop-color="var(--map-none-2)" /></linearGradient>
-          <linearGradient :id="`${uid}-d-high`" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#DC2626" stop-opacity=".76" /><stop offset="1" stop-color="#7F1D1D" stop-opacity=".88" /></linearGradient>
-          <linearGradient :id="`${uid}-d-mid`" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#EA580C" stop-opacity=".68" /><stop offset="1" stop-color="#9A3412" stop-opacity=".82" /></linearGradient>
-          <linearGradient :id="`${uid}-d-low`" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#CA8A04" stop-opacity=".56" /><stop offset="1" stop-color="#713F12" stop-opacity=".76" /></linearGradient>
-          <linearGradient :id="`${uid}-d-none`" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1E2D45" stop-opacity=".92" /><stop offset="1" stop-color="#121E33" stop-opacity=".95" /></linearGradient>
+          <linearGradient :id="`${uid}-d-high`" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#272A3E" /><stop offset="1" stop-color="#1D2234" /></linearGradient>
+          <linearGradient :id="`${uid}-d-mid`" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#242C40" /><stop offset="1" stop-color="#192336" /></linearGradient>
+          <linearGradient :id="`${uid}-d-low`" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#202D44" /><stop offset="1" stop-color="#162238" /></linearGradient>
+          <linearGradient :id="`${uid}-d-none`" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1C2A40" /><stop offset="1" stop-color="#121E33" /></linearGradient>
           <clipPath :id="`${uid}-clip`"><path :d="outlinePath" /></clipPath>
           <filter :id="`${uid}-shadow`" x="-20%" y="-20%" width="140%" height="145%">
             <feDropShadow dx="0" dy="14" stdDeviation="11" :flood-color="isDark ? '#020617' : '#5C2B1E'" :flood-opacity="isDark ? '.68' : '.24'" />
@@ -458,6 +485,13 @@ function selectOfflineRisk(item: RiskItem) {
 
         <g :clip-path="`url(#${uid}-clip)`" pointer-events="none">
           <template v-if="layers.infra">
+            <path
+              v-for="z in offlineLandscapeZones"
+              :key="z.id"
+              :d="z.d"
+              :fill="z.kind === 'water' ? (isDark ? '#1A3A54' : '#B5D3DC') : (isDark ? '#19322E' : '#D5E3CC')"
+              :opacity="z.kind === 'water' ? '.86' : '.76'"
+            />
             <path v-for="w in waterways" :key="w.id" :d="w.d" class="water-base" />
             <path v-for="w in waterways" :key="w.id + '-f'" :d="w.d" class="water-flow" />
             <path v-for="r in trunkRoads" :key="r.id" :d="r.d" class="road-base" />
@@ -465,9 +499,18 @@ function selectOfflineRisk(item: RiskItem) {
           </template>
           <g v-if="layers.blocks && is3D" class="blocks">
             <g v-for="(b, i) in sandtableBlocks" :key="i">
-              <rect :x="b.x" :y="b.y" :width="b.w" :height="b.h" rx="1" :fill="isDark ? (b.edz ? '#114B4A' : b.core ? '#2A4065' : '#1E3150') : (b.edz ? '#8AC5BC' : b.core ? '#CEBFA8' : '#DDD2C1')" opacity=".82" />
-              <rect :x="b.x" :y="b.y - b.elev * 0.52" :width="b.w" :height="b.h" rx="1" :fill="isDark ? (b.edz ? '#2E8F85' : b.core ? '#5A85C0' : '#3C5B8A') : (b.edz ? '#E6F6F2' : b.core ? '#FFFDF8' : '#F6F1E7')" :stroke="isDark ? 'rgba(160,205,255,.38)' : 'rgba(130,108,82,.30)'" stroke-width=".55" />
+              <rect :x="b.x" :y="b.y" :width="b.w" :height="b.h" rx="1" :fill="isDark ? (b.edz ? '#1E4C4A' : b.core ? '#2D415E' : '#20314B') : (b.edz ? '#A4C8BF' : b.core ? '#C9C1B3' : '#DCD4C7')" opacity=".84" />
+              <rect :x="b.x" :y="b.y - b.elev * 0.52" :width="b.w" :height="b.h" rx="1" :fill="isDark ? (b.edz ? '#387A74' : b.core ? '#4D6B8A' : '#3B5070') : (b.edz ? '#B7D5CE' : b.core ? '#849BAC' : '#FAF7F0')" :stroke="isDark ? 'rgba(180,210,242,.32)' : 'rgba(148,132,110,.28)'" stroke-width=".5" />
             </g>
+            <circle
+              v-for="(t, ti) in offlineTrees"
+              :key="'tr-' + ti"
+              :cx="t.x.toFixed(1)"
+              :cy="t.y.toFixed(1)"
+              :r="t.r.toFixed(1)"
+              :fill="t.tone === 'ginkgo' ? (isDark ? '#A89458' : '#CBB672') : t.tone === 'pine' ? (isDark ? '#2E5444' : '#5F8467') : (isDark ? '#3F6A54' : '#85A77F')"
+              opacity=".88"
+            />
           </g>
         </g>
 
@@ -623,12 +666,12 @@ function selectOfflineRisk(item: RiskItem) {
           <button type="button" :class="{ on: layers.arcs }" :aria-pressed="layers.arcs" @click="layers.arcs = !layers.arcs"><i class="d-arc" />督办光轨</button>
           <button type="button" :class="{ on: layers.radar }" :aria-pressed="layers.radar" @click="layers.radar = !layers.radar"><i class="d-rad" />预警雷达</button>
           <button type="button" :class="{ on: layers.infra }" :aria-pressed="layers.infra" @click="layers.infra = !layers.infra"><i class="d-inf" />水系干道</button>
-          <button v-if="is3D" type="button" :class="{ on: layers.blocks }" :aria-pressed="layers.blocks" @click="layers.blocks = !layers.blocks"><i class="d-blk" />聚落白模</button>
+          <button v-if="is3D" type="button" :class="{ on: layers.blocks }" :aria-pressed="layers.blocks" @click="layers.blocks = !layers.blocks"><i class="d-blk" />建筑绿植</button>
           <button type="button" :class="{ on: layers.placeNames }" :aria-pressed="layers.placeNames" @click="layers.placeNames = !layers.placeNames">村社名称</button>
         </div>
         </div>
         <div class="map-navigation-dock">
-          <MapPanControls @pan="panMap" @reset="resetView" />
+          <MapPanControls v-model:mouse-rotate="mouseRotate" @pan="panMap" @reset="resetView" />
           <div class="map-zoom-tools"><button type="button" aria-label="放大地图" @click="stepZoom(1)">＋</button><button type="button" aria-label="缩小地图" @click="stepZoom(-1)">−</button></div>
         </div>
       </section>
@@ -659,8 +702,8 @@ function selectOfflineRisk(item: RiskItem) {
 .st-scale{position:absolute;right:12px;top:10px;z-index:5;display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:6px;background:var(--map-hud-bg);border:1px solid var(--map-hud-border);color:var(--map-hud-ink);font-size:11px;font-weight:600}
 .st-scale .sep{width:1px;height:10px;background:var(--line-2)}
 
-.st-stage{position:relative;z-index:1;width:100%;padding:18px 14px 96px;transition:transform 460ms var(--ease),filter 320ms var(--ease);transform-origin:center 52%}
-.sandtable.dragging .st-stage{transition:none}
+.st-stage{position:relative;z-index:1;width:100%;padding:18px 14px 96px;transition:transform 280ms var(--ease),filter 260ms var(--ease);transform-origin:center 52%;will-change:transform}
+.sandtable.dragging .st-stage,.sandtable.zooming .st-stage{transition:none}
 .sandtable.fullbleed .st-stage{padding:146px 318px 134px 302px}
 .sandtable.fullbleed .hud-bar{left:312px;right:328px;bottom:74px}
 .sandtable.compact .st-stage{padding:8px 8px 54px}
@@ -744,8 +787,8 @@ function selectOfflineRisk(item: RiskItem) {
 
 .hud-bar{position:absolute;left:10px;right:10px;bottom:10px;z-index:6;display:flex;align-items:flex-end;justify-content:space-between;gap:10px;flex-wrap:wrap;pointer-events:none}
 .hud-legend,.hud-ctrl{pointer-events:auto}
-.hud-legend{display:flex;flex-direction:column;gap:5px;padding:7px 10px;border-radius:var(--r-sm);background:var(--map-hud-bg);border:1px solid var(--map-hud-border);color:var(--map-hud-ink);box-shadow:0 4px 14px rgba(0,0,0,.08);backdrop-filter:blur(10px)}
-.sandtable.is-dark .hud-legend{background:rgba(14,20,32,.86);border-color:rgba(232,204,154,.20);color:#E2E8F0}
+.hud-legend{display:flex;flex-direction:column;gap:5px;padding:7px 10px;border-radius:var(--r-sm);background:var(--map-hud-bg);border:1px solid var(--map-hud-border);color:var(--map-hud-ink);box-shadow:0 4px 14px rgba(0,0,0,.08)}
+.sandtable.is-dark .hud-legend{background:rgba(14,20,32,.95);border-color:rgba(232,204,154,.20);color:#E2E8F0}
 .hl-head{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:11px}
 .hl-head strong{font-weight:700}
 .hl-head span{opacity:.78}
@@ -766,8 +809,8 @@ function selectOfflineRisk(item: RiskItem) {
 .hc-row{display:flex;align-items:center;gap:5px;flex-wrap:wrap;justify-content:flex-end}
 .hc-note{display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--text-3);padding:0 6px}
 .sandtable.is-dark .hc-note{color:#94A3B8}
-.hc-seg{display:inline-flex;align-items:center;padding:2px;gap:2px;border-radius:7px;background:var(--map-hud-bg);border:1px solid var(--map-hud-border);box-shadow:0 4px 12px rgba(0,0,0,.08);backdrop-filter:blur(10px)}
-.sandtable.is-dark .hc-seg{background:rgba(14,20,32,.86);border-color:rgba(232,204,154,.22)}
+.hc-seg{display:inline-flex;align-items:center;padding:2px;gap:2px;border-radius:7px;background:var(--map-hud-bg);border:1px solid var(--map-hud-border);box-shadow:0 4px 12px rgba(0,0,0,.08)}
+.sandtable.is-dark .hc-seg{background:rgba(14,20,32,.95);border-color:rgba(232,204,154,.22)}
 .hc-seg button{display:inline-flex;align-items:center;gap:3px;height:23px;padding:0 8px;border-radius:5px;font-size:11px;font-weight:500;color:var(--text-2);transition:all 160ms}
 .hc-seg button:hover{color:var(--text);background:var(--surface-3)}
 .hc-seg button.on{background:var(--red);color:#fff;font-weight:600}

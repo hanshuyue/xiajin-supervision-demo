@@ -1,9 +1,10 @@
 /** 监督分析月报：按领域或乡镇汇总疑点与处置进展，生成可编辑的 HTML 初稿。 */
 import type { RiskLevel } from '@/types'
-export interface ReportItem { domain: string; townName: string; level: RiskLevel; title: string; status: 'open' | 'confirmed' | 'dismissed'; amount?: number }
+export interface ReportItem { date?: string; domain: string; townName: string; level: RiskLevel; title: string; status: 'open' | 'confirmed' | 'dismissed'; amount?: number }
 const lv = { high: '红色', mid: '橙色', low: '黄色' }
 export function buildReport(items: ReportItem[], opts: { month: string; scope: '领域' | '乡镇'; focus?: string }) {
-  const list = opts.focus ? items.filter(i => (opts.scope === '领域' ? i.domain : i.townName) === opts.focus) : items
+  const monthly = items.filter(i => i.date?.slice(0, 7) === opts.month)
+  const list = opts.focus ? monthly.filter(i => (opts.scope === '领域' ? i.domain : i.townName) === opts.focus) : monthly
   const key = (i: ReportItem) => opts.scope === '领域' ? i.domain : i.townName
   const groups = [...new Set(list.map(key))].map(k => ({ name: k, items: list.filter(i => key(i) === k) })).sort((a, b) => b.items.length - a.items.length)
   const count = (l: RiskLevel) => list.filter(i => i.level === l).length

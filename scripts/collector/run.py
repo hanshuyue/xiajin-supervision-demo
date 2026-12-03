@@ -16,13 +16,23 @@ root = os.getcwd()
 sys.path.insert(0, root)
 import config  # noqa: E402
 
+def _configured_sleep(default=5.0):
+    raw = os.environ.get('OPINION_SLEEP_SECONDS')
+    if not raw:
+        return default
+    try:
+        return max(1.0, min(60.0, float(raw)))
+    except ValueError:
+        return default
+
+
 # Do not connect to the operator's everyday browser or reuse its cookies.
 config.ENABLE_CDP_MODE = False
 config.CDP_CONNECT_EXISTING = False
 config.USER_DATA_DIR = os.path.join(os.environ['OPINION_PROFILE_DIR'], '%s')
 config.SAVE_LOGIN_STATE = True
 config.ENABLE_GET_WORDCLOUD = False
-config.CRAWLER_MAX_SLEEP_SEC = 5
+config.CRAWLER_MAX_SLEEP_SEC = _configured_sleep()
 config.DISABLE_SSL_VERIFY = False
 config.AUTO_CLOSE_BROWSER = True
 # Avoid waiting for all third-party resources on login pages before showing them.

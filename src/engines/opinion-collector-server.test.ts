@@ -14,6 +14,19 @@ function workspace() { const root = mkdtempSync(path.join(tmpdir(), 'opinion-col
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }) })
 
 describe('local collector boundary', () => {
+  it('runs different platform verification jobs independently and blocks a duplicate platform', async () => {
+    const jobs: any[] = []
+    const collector = new OpinionCollector(workspace(), undefined, (() => {
+      const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() })
+      jobs.push(child); return child
+    }) as unknown as typeof spawn)
+    vi.spyOn(collector, 'status').mockReturnValue({ ready: true, checks: [], tasks: [] })
+    const first = collector.startLogin('dy', 'verify')
+    const second = collector.startLogin('wb', 'verify')
+    expect(() => collector.startLogin('dy', 'verify')).toThrow('对应平台')
+    for (const child of jobs) { child.stdout.write('OPINION_EVENT {"kind":"login_confirmed"}\n'); child.emit('close', 0) }
+    await vi.waitFor(() => { expect(first.state).toBe('completed'); expect(second.state).toBe('completed') })
+  })
   it('shows complete live records before process exit and replaces snapshots as comments arrive', async () => {
     const root = workspace()
     const fake = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() })
@@ -68,7 +81,7 @@ describe('local collector boundary', () => {
     fake.emit('close', 0)
     await vi.waitFor(() => expect(task.state).toBe('completed'))
     expect(task.results).toHaveLength(1)
-    expect(task.logs.some(l => l.text.includes('按所设上限截取'))).toBe(true)
+    expect(task.logs.some(l => l.text.includes('按日期及数量条件保留'))).toBe(true)
     expect(launch).toHaveBeenCalledTimes(1)
   })
   it('continues only to the other selected platforms when the operator enabled continuation', async () => {
@@ -134,6 +147,65 @@ describe('local collector boundary', () => {
     expect(collectorProgress('OPINION_EVENT {"kind":"error","code":"page_timeout"}')?.error).toContain('60 秒')
     expect(collectorProgress('search douyin keyword 夏津 failed')?.error).toContain('搜索请求失败')
   })
+  it('enforces strict region filtering on server sync, preserves Tieba forumName, and formats irrelevant stop-loss warnings', async () => {
+    const root = workspace()
+    const fake = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() })
+    const launch = vi.fn(() => fake)
+    const collector = new OpinionCollector(root, undefined, launch as unknown as typeof spawn)
+    vi.spyOn(collector, 'status').mockReturnValue({ ready: true, checks: [], tasks: [] })
+    const task = collector.start({ ...defaultCollectionConfig, platforms: ['tieba'], keywords: ['夏津 补贴'], maxNotes: 0, strictRegion: true, region: '夏津', tiebaForumScan: true })
+    const invocation = (launch.mock.calls as unknown as unknown[][])[0]!
+    const args = invocation[1] as string[]
+    const options = invocation[2] as { env: Record<string, string> }
+    expect(options.env.OPINION_STRICT_REGION).toBe('1')
+    expect(options.env.OPINION_REGION).toBe('夏津')
+    expect(options.env.OPINION_TIEBA_FORUM_SCAN).toBe('1')
+    const output = args[args.indexOf('--save_data_path') + 1]!
+    writeFileSync(path.join(output, 'search_contents_tb.jsonl'), [
+      JSON.stringify({ note_id: 'local-bar', title: '合作医疗补贴咨询', desc: '有的村有补贴是怎么回事', tieba_name: '夏津吧' }),
+      JSON.stringify({ note_id: 'spam-ln', title: '辽宁拆迁补偿', desc: '沈阳厂房征收律师咨询', tieba_name: '公义瞭望吧' }),
+    ].join('\n'))
+    fake.stdout.write('OPINION_EVENT {"kind":"page_filtered","platform":"tieba","index":1,"count":1,"excluded":0,"duplicates":0,"irrelevant":5}\n')
+    fake.stdout.write('OPINION_EVENT {"kind":"warning","platform":"tieba","code":"irrelevant_pages_reached","keyword":"夏津 补贴","index":2}\n')
+    fake.emit('close', 0)
+    await vi.waitFor(() => expect(task.state).toBe('completed'))
+    expect(task.results).toHaveLength(1)
+    expect(task.results[0]!.externalId).toBe('local-bar')
+    expect(task.results[0]!.forumName).toBe('夏津吧')
+    expect(task.logs.some(l => l.text.includes('属地/词不符跳过 5 条'))).toBe(true)
+    expect(task.logs.some(l => l.text.includes('连续多页均为非属地泛推荐内容'))).toBe(true)
+    const inPageWarn = collectorProgress('OPINION_EVENT {"kind":"warning","platform":"xhs","code":"in_page_irrelevant_stopped","keyword":"夏津 廉政教育","index":1}')
+    expect(inPageWarn?.message).toContain('提前跳过本页剩余卡片')
+    expect(inPageWarn?.error).toBeUndefined()
+  })
+  it('supports unlimited collection config, custom sleep pacing, large progress counts, and non-fatal warnings', async () => {
+    const root = workspace()
+    const fake = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() })
+    const launch = vi.fn(() => fake)
+    const collector = new OpinionCollector(root, undefined, launch as unknown as typeof spawn)
+    vi.spyOn(collector, 'status').mockReturnValue({ ready: true, checks: [], tasks: [] })
+    const task = collector.start({ ...defaultCollectionConfig, platforms: ['wb'], keywords: ['夏津'], maxNotes: 0, maxComments: 0, comments: true, sleepSeconds: 2.5 })
+    const invocation = (launch.mock.calls as unknown as unknown[][])[0]!
+    const args = invocation[1] as string[]
+    const options = invocation[2] as { env: Record<string, string> }
+    expect(args[args.indexOf('--crawler_max_notes_count') + 1]).toBe('1000000')
+    expect(args[args.indexOf('--get_comment') + 1]).toBe('true')
+    expect(args[args.indexOf('--max_comments_count_singlenotes') + 1]).toBe('1000000')
+    expect(options.env.OPINION_UNLIMITED_NOTES).toBe('1')
+    expect(options.env.OPINION_UNLIMITED_COMMENTS).toBe('1')
+    expect(options.env.OPINION_SLEEP_SECONDS).toBe('2.5')
+    const output = args[args.indexOf('--save_data_path') + 1]!
+    writeFileSync(path.join(output, 'search_contents_unlim.jsonl'), Array.from({ length: 45 }, (_, i) => JSON.stringify({ note_id: `u-${i}`, content: `夏津正文 ${i}`, create_time: 1796083200 })).join('\n'))
+    writeFileSync(path.join(output, 'search_comments_unlim.jsonl'), Array.from({ length: 25 }, (_, i) => JSON.stringify({ note_id: 'u-0', comment_id: `c-${i}`, content: `评论 ${i}`, create_time: 1796083200 })).join('\n'))
+    fake.stdout.write('OPINION_EVENT {"kind":"warning","platform":"wb","code":"comments_skipped","index":2,"reason":"comments_timeout"}\n')
+    fake.stdout.write('OPINION_EVENT {"kind":"result_saved","platform":"wb","count":1500}\n')
+    fake.emit('close', 0)
+    await vi.waitFor(() => expect(task.state).toBe('completed'))
+    expect(task.results).toHaveLength(45)
+    expect(task.results.find(r => r.externalId === 'u-0')?.comments).toHaveLength(25)
+    expect(task.logs.some(l => l.text.includes('已跳过该帖评论'))).toBe(true)
+    expect(task.logs.some(l => l.text.includes('已保存 1500 条正文'))).toBe(true)
+  })
   it('builds explicit shell-free arguments with bounded comments and dedicated result directories', () => {
     const config = { ...defaultCollectionConfig, keywords: ['夏津 $(not-a-command)'] }
     const args = crawlerArguments(config, 'dy', 'C:/local output/run-1', 'C:/app/run.py')
@@ -163,7 +235,44 @@ describe('local collector boundary', () => {
     fake.emit('close', 0)
     await vi.waitFor(() => expect(task.state).toBe('completed'))
     expect(task.logs.some(l => l.text.includes('0 条去重正文'))).toBe(false)
-    expect(new OpinionCollector(root).status().profiles?.wb?.lastCheckedAt).toBeTruthy()
+    expect(new OpinionCollector(root).status().profiles?.wb?.lastLoginAt).toBeTruthy()
+    expect(new OpinionCollector(root).status().profiles?.wb?.verification).toBe('unverified')
+  })
+  it('imports pasted cookies via a temporary file without leaking secrets and marks platform ready', async () => {
+    const root = workspace()
+    const fake = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() })
+    const launch = vi.fn(() => fake)
+    const collector = new OpinionCollector(root, undefined, launch as unknown as typeof spawn)
+    vi.spyOn(collector, 'status').mockReturnValue({ ready: true, checks: [], tasks: [] })
+    const secret = 'web_session=secret_xhs_cookie_value_123'
+    const task = collector.importCookie('xhs', secret)
+    expect(task.accountAction).toBe('cookie')
+    const invocation = (launch.mock.calls as unknown as unknown[][])[0]!
+    const args = invocation[1] as string[]
+    const options = invocation[2] as { env: Record<string, string> }
+    expect(args.join(' ')).not.toContain(secret)
+    expect(options.env.OPINION_ACCOUNT_ACTION).toBe('cookie')
+    expect(options.env.OPINION_COOKIE_FILE).toBeTruthy()
+    expect(readFileSync(options.env.OPINION_COOKIE_FILE!, 'utf8')).toBe(secret)
+    fake.stdout.write('OPINION_EVENT {"kind":"login_confirmed","platform":"xhs","imported":true}\n')
+    fake.emit('close', 0)
+    await vi.waitFor(() => expect(task.state).toBe('completed'))
+    expect(JSON.stringify(task)).not.toContain(secret)
+    expect(new OpinionCollector(root).status().profiles?.xhs?.verification).toBe('ready')
+  })
+  it('supports direct official window login and marks platform ready when confirmed', async () => {
+    const root = workspace()
+    const fake = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() })
+    const launch = vi.fn(() => fake)
+    const collector = new OpinionCollector(root, undefined, launch as unknown as typeof spawn)
+    vi.spyOn(collector, 'status').mockReturnValue({ ready: true, checks: [], tasks: [] })
+    const task = collector.startLogin('dy', 'window')
+    expect(task.accountAction).toBe('window')
+    expect(task.officialWindowOpen).toBe(true)
+    fake.stdout.write('OPINION_EVENT {"kind":"login_confirmed","platform":"dy"}\n')
+    fake.emit('close', 0)
+    await vi.waitFor(() => expect(task.state).toBe('completed'))
+    expect(new OpinionCollector(root).status().profiles?.dy?.verification).toBe('ready')
   })
   it('rejects unsupported login settings and never completes an unchecked login-only job', async () => {
     const fake = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough() })

@@ -10,6 +10,7 @@ import LineChart from '@/charts/LineChart.vue'
 import BarList from '@/charts/BarList.vue'
 import OpinionEvidenceDrawer from './components/OpinionEvidenceDrawer.vue'
 import DispositionModal from './components/DispositionModal.vue'
+import OpinionScopeBar from './components/OpinionScopeBar.vue'
 import { useOpinionStore } from '@/stores/opinion'
 import { useAssistantStore } from '@/stores/assistant'
 import { useSystemStore } from '@/stores/system'
@@ -32,6 +33,18 @@ const drawerOpen = ref(false)
 const drawerPostId = ref<string | null>(null)
 const disposeOpen = ref(false)
 const disposeTopicId = ref<string | null>(null)
+const reviewNote = ref('')
+const rangeError = ref('')
+const fromDate = ref(store.reportFrom), toDate = ref(store.reportTo)
+const sourceTask = computed(() => system.tasks.find(t => t.id === route.query.task))
+const sourceTopic = computed(() => store.topicById(String(route.query.topic || '')))
+function applyRange() {
+  if (!fromDate.value || !toDate.value || fromDate.value > toDate.value || toDate.value > store.referenceDate || (Date.parse(toDate.value) - Date.parse(fromDate.value)) / 86400000 > 365) { rangeError.value = '请选择截止日期以内、起止顺序正确且不超过366天的统计周期'; return }
+  rangeError.value = ''; store.reportFrom = fromDate.value; store.reportTo = toDate.value
+}
+function changeReview(approve: boolean) {
+  if (store.reviewReport(report.value.id, approve, reviewNote.value)) { reviewNote.value = ''; toast(approve ? '已审核定稿，内容已锁定' : '已提交审核') }
+}
 
 watch(() => route.query.kind, k => {
   if (!k) return
@@ -39,9 +52,11 @@ watch(() => route.query.kind, k => {
   if (target) selectedId.value = target.id
 }, { immediate: true })
 
-const report = computed<OpinionReport>(() =>
-  store.allReports.find(r => r.id === selectedId.value) || store.presetReports[0]!,
-)
+const report = computed<OpinionReport>(() => {
+  const selected = store.allReports.find(r => r.id === selectedId.value) || store.presetReports[0]!
+  if (sourceTopic.value && selected.kind === 'clarify' && !store.savedReports.some(r => r.id === selected.id)) return store.buildLiveReport('clarify', sourceTopic.value.id)
+  return selected
+})
 
 const kindLabel: Record<ReportKind, string> = {
   weekly: '周期周报',
@@ -62,13 +77,13 @@ const categoryBars = computed(() => {
 })
 
 function createArchive(kind: ReportKind) {
-  const archived = store.snapshotReport(kind)
+  const archived = store.snapshotReport(kind, kind === 'clarify' ? sourceTopic.value?.id : undefined)
   selectedId.value = archived.id
   toast(`已按当前最新研判状态生成冻结存档专报（${archived.id}）`, 'ok')
 }
 
 async function polishReport() {
-  if (polishing.value) return
+  if (polishing.value || report.value.reviewStatus === '已定稿') return
   polishing.value = true
   const cur = report.value
   let out = ''
@@ -88,6 +103,7 @@ async function polishReport() {
       else assistant.status = 'offline'
     } catch {
       assistant.status = 'offline'
+      if (out.trim()) { store.saveReportLlmDraft(cur.id, `${out}\n\n【生成中断，内容不完整，请重试】`); polishing.value = false; toast('生成中断，已保留不完整草稿，请重新生成', 'warn'); return }
     }
   }
   if (!out.trim()) {
@@ -148,6 +164,12 @@ function openRefPost(postId: string) {
 </script>
 
 <template>
+  <div class="report-controls no-print">
+    <OpinionScopeBar />
+    <div class="date-controls"><label>开始日期<input v-model="fromDate" type="date" class="input" :max="toDate || store.referenceDate" /></label><label>截止日期<input v-model="toDate" type="date" class="input" :min="fromDate" :max="store.referenceDate" /></label><UiButton size="sm" @click="applyRange">应用周期</UiButton><UiButton size="sm" @click="store.reportFrom = ''; store.reportTo = ''; fromDate = ''; toDate = ''; rangeError = ''">默认周期</UiButton></div>
+    <p v-if="rangeError" role="alert">{{ rangeError }}</p>
+    <p v-if="sourceTask || sourceTopic">来源事项：{{ sourceTask?.title || sourceTopic?.title }} · {{ sourceTask?.result || sourceTopic?.statusText }} <RouterLink v-if="sourceTopic" :to="`/opinion/alerts?topic=${sourceTopic.id}`">返回事件工作单</RouterLink></p>
+  </div>
   <div class="rep-layout">
     <!-- 左侧专报清单与冻结生成区（打印时自动隐藏） -->
     <aside class="rep-aside no-print">
@@ -215,7 +237,7 @@ function openRefPost(postId: string) {
           <span class="num rt-meta">{{ report.id }} · {{ report.generatedAt.slice(5) }}</span>
         </div>
         <div class="rt-r">
-          <UiButton size="sm" variant="soft" :icon="Sparkles" :loading="polishing" @click="polishReport">智能润色</UiButton>
+          <UiButton size="sm" variant="soft" :icon="Sparkles" :loading="polishing" :disabled="report.reviewStatus === '已定稿'" @click="polishReport">智能润色</UiButton>
           <UiButton size="sm" variant="secondary" :icon="Copy" @click="copyMarkdown">复制</UiButton>
           <UiButton size="sm" variant="secondary" :icon="Download" @click="downloadMd">导出</UiButton>
           <UiButton size="sm" variant="primary" :icon="Printer" @click="printReport">打印 / PDF</UiButton>
@@ -229,6 +251,7 @@ function openRefPost(postId: string) {
         <header class="rs-head">
           <div class="rs-kicker">夏津县纪检监察涉纪舆情研判专报（演示样例）</div>
           <h2>{{ report.title }}</h2>
+          <p>数据范围：{{ report.dataScope || '演示样例' }} · 文稿状态：{{ report.reviewStatus || '实时预览，未存档' }}</p>
           <p class="rs-sub">{{ report.subtitle }}</p>
           <div class="rs-meta num">
             <span>统计周期：{{ report.period }}</span>
@@ -236,6 +259,12 @@ function openRefPost(postId: string) {
             <span>仅限内部研判参考 · 须人工审核定稿</span>
           </div>
         </header>
+        <section v-if="store.savedReports.some(r => r.id === report.id)" class="rs-sec no-print">
+          <label for="report-review-note">提交 / 审核意见</label>
+          <input id="report-review-note" v-model="reviewNote" class="input" :disabled="report.reviewStatus === '已定稿'" placeholder="填写本次审核意见，定稿后锁定内容" />
+          <div class="date-controls"><UiButton v-if="report.reviewStatus !== '已定稿'" size="sm" :disabled="!reviewNote.trim() || report.reviewStatus === '待审核'" @click="changeReview(false)">提交审核</UiButton><UiButton v-if="report.reviewStatus === '待审核'" size="sm" :disabled="!reviewNote.trim()" @click="changeReview(true)">审核定稿</UiButton></div>
+          <p v-for="(item,index) in report.reviewHistory" :key="index">{{ item.time }} · {{ item.actor }} · {{ item.action }}：{{ item.note }}</p>
+        </section>
 
         <!-- 结论前置 4 数字卡 -->
         <section class="rs-sec">
@@ -304,7 +333,7 @@ function openRefPost(postId: string) {
               <p class="rse-sum">{{ e.summary }}</p>
               <div class="rse-foot">
                 <span>首发渠道：{{ e.sourceShort }}</span>
-                <span v-if="e.evidenceStatus !== '原帖在架'" class="rse-warn"><ShieldAlert :size="12" />{{ e.evidenceStatus }}</span>
+                <span v-if="e.evidenceStatus.startsWith('已')" class="rse-warn"><ShieldAlert :size="12" />{{ e.evidenceStatus }}</span>
                 <span v-if="e.crossCount" class="rse-cross"><Link2 :size="12" />跨库印证 {{ e.crossCount }} 项</span>
                 <span>当前状态：<b>{{ e.statusText }}</b></span>
                 <button type="button" class="rse-open no-print" @click="openRefPost(e.postId)">
@@ -344,6 +373,7 @@ function openRefPost(postId: string) {
 </template>
 
 <style scoped>
+.report-controls{display:grid;gap:12px;margin-bottom:14px}.date-controls{display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin-top:10px}.date-controls label{display:grid;gap:5px;font-size:13px}.date-controls input{max-width:190px}
 .rep-layout{display:grid;grid-template-columns:280px minmax(0,1fr);gap:16px;align-items:start}
 .rep-aside{background:var(--card-bg);border:1px solid var(--card-border);border-radius:var(--r-md);padding:14px;box-shadow:var(--shadow-1);display:flex;flex-direction:column;gap:10px;position:sticky;top:calc(var(--header-h) + 14px)}
 .ra-head{display:flex;align-items:baseline;justify-content:space-between;padding-bottom:6px;border-bottom:1px solid var(--line)}

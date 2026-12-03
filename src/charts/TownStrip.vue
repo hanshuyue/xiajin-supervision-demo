@@ -83,7 +83,9 @@ const totalCount = computed(() => props.totalOverride ?? items.value.reduce((s, 
 .k-乡 .ts-k{background:var(--info-bg);color:var(--info)}
 .dot{width:5px;height:5px;border-radius:50%;flex:none;background:var(--ok)}
 .ts-val{font-size:9.5px;color:var(--text-3);white-space:nowrap}
-.lv-high .dot{background:var(--risk-high)}
+.lv-high .dot{background:var(--risk-high);box-shadow:0 0 0 0 rgba(201,21,25,.42);animation:dotBreath 3.2s ease-in-out infinite}
+@keyframes dotBreath{0%,100%{box-shadow:0 0 0 0 rgba(201,21,25,.38)}50%{box-shadow:0 0 0 3.5px rgba(201,21,25,0)}}
+@media(prefers-reduced-motion:reduce){.lv-high .dot{animation:none}}
 .lv-high .ts-val{color:var(--risk-high);font-weight:700}
 .lv-high{background:color-mix(in srgb,var(--risk-high) 6%,var(--surface))}
 .lv-mid .dot{background:var(--risk-mid)}
@@ -97,7 +99,7 @@ const totalCount = computed(() => props.totalOverride ?? items.value.reduce((s, 
 .compact .ts-all{width:88px}
 
 /* 暗夜/深色驾驶舱适配 */
-.town-strip.dark{background:rgba(14,18,27,.90);border-color:rgba(232,204,154,.24);backdrop-filter:blur(16px)}
+.town-strip.dark{background:rgba(14,18,27,.95);border-color:rgba(232,204,154,.24)}
 .town-strip.dark .ts-all{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.12);color:#E8EEF6}
 .town-strip.dark .ts-all.on,.town-strip.dark .ts-all:hover{background:linear-gradient(135deg,#B81C28,#7A0D16);border-color:rgba(242,207,141,.55);color:#fff}
 .town-strip.dark .ts-cell{background:rgba(255,255,255,.05);border-color:rgba(255,255,255,.10);color:#E8EEF6}

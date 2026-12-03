@@ -629,18 +629,23 @@ export function analyzeTransactions(
     const tol = config.bridge.tolerancePct / 100
     const minAmt = config.bridge.minAmount
     const usedOut = new Set<string>()
+    const outgoing = chrono.flatMap((tx, index) => tx.direction === 'out' && !isRoutineTransaction(tx) ? [{ tx, index, time: toEpochMs(tx.time) }] : [])
+    let firstOut = 0
 
     for (let i = 0; i < chrono.length; i++) {
       const inflow = chrono[i]!
       if (inflow.direction !== 'in' || inflow.amount < minAmt || isRoutineTransaction(inflow)) continue
       const tIn = toEpochMs(inflow.time)
+      while (firstOut < outgoing.length && outgoing[firstOut]!.index <= i) firstOut++
+      // 只扫描时间窗内的支出；没有支出的批次不会逐笔复制整个后缀。
+      let end = firstOut
+      while (end < outgoing.length && outgoing[end]!.time - tIn <= winMs) end++
+      if (end === firstOut) continue
 
       let matchedSingle: BankTransaction | null = null
-      for (let j = i + 1; j < chrono.length; j++) {
-        const out = chrono[j]!
-        const dt = toEpochMs(out.time) - tIn
-        if (dt > winMs) break
-        if (out.direction !== 'out' || usedOut.has(out.id) || isRoutineTransaction(out)) continue
+      for (let j = firstOut; j < end; j++) {
+        const out = outgoing[j]!.tx
+        if (usedOut.has(out.id)) continue
         const diffRatio = Math.abs(out.amount - inflow.amount) / inflow.amount
         if (diffRatio <= tol) {
           matchedSingle = out
@@ -676,15 +681,7 @@ export function analyzeTransactions(
         continue
       }
 
-      const windowOuts = chrono
-        .slice(i + 1)
-        .filter(o =>
-          o.direction === 'out'
-          && !usedOut.has(o.id)
-          && !isRoutineTransaction(o)
-          && toEpochMs(o.time) - tIn <= winMs
-          && o.amount >= minAmt * 0.2,
-        )
+      const windowOuts = outgoing.slice(firstOut, end).map(o => o.tx).filter(o => !usedOut.has(o.id) && o.amount >= minAmt * 0.2)
       if (windowOuts.length >= 2) {
         const picked = findBridgeSubset(windowOuts, inflow.amount, tol)
         if (picked && picked.length >= 2) {

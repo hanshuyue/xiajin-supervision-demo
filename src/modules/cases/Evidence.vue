@@ -12,6 +12,7 @@ import { toast } from '@/app/toast'
 
 const route = useRoute(), router = useRouter()
 const store = useCasesStore(), system = useSystemStore()
+const sourceTasks = computed(() => system.tasks.filter(t => t.caseId === store.active.id))
 watch(() => route.query.case, cid => {
   if (typeof cid === 'string' && store.cases.some(c => c.id === cid)) store.activeId = cid
 }, { immediate: true })
@@ -45,6 +46,9 @@ function sendDownstream(label: string, path: string) {
 }
 </script>
 <template>
+  <div v-if="sourceTasks.length" class="banner">
+    <strong>关联核查任务</strong><RouterLink v-for="task in sourceTasks" :key="task.id" :to="`/home/tasks?id=${encodeURIComponent(task.id)}`">{{ task.id }} · {{ task.title }}</RouterLink>
+  </div>
   <div class="page">
     <CasePicker />
     <div class="trace-bar" aria-label="案件全链条闭环溯源">

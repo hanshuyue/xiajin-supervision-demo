@@ -23,6 +23,7 @@ const targetName = ref('')
 const clarifyScope = ref('书面澄清并在乡镇党委范围通报')
 const reasonType = ref('非纪检受理·市政维修与便民诉求')
 const note = ref('')
+const nextReview = ref(addDays(store.referenceDate, 3))
 
 const actions: { key: DispositionAction; label: string; desc: string; icon: any }[] = [
   { key: '转问题线索', label: '拟转问题线索', desc: '预填要素真实入信访线索库', icon: FilePlus2 },
@@ -49,6 +50,7 @@ watch(() => [props.modelValue, props.topicId], () => {
   clarifyScope.value = '书面澄清并在适当范围公布核实情况'
   reasonType.value = '非纪检受理·市政维修与便民诉求'
   note.value = ''
+  nextReview.value = addDays(store.referenceDate, 3)
 })
 
 const canSubmit = computed(() => {
@@ -56,6 +58,8 @@ const canSubmit = computed(() => {
   if (mode.value === '非涉纪归档') return note.value.trim().length >= 10
   if (mode.value === '建议澄清正名') return targetName.value.trim().length >= 2 && note.value.trim().length >= 8
   if (mode.value === '转问题线索') return clueContent.value.trim().length >= 12
+  if (mode.value === '交办核查督办') return Boolean(assignee.value.trim() && deadline.value >= store.referenceDate && note.value.trim())
+  if (mode.value === '持续关注') return Boolean(note.value.trim() && nextReview.value >= store.referenceDate)
   return true
 })
 
@@ -80,7 +84,7 @@ function submit() {
     store.archiveNonDiscipline(t.id, reasonType.value, note.value)
     toast('已按非纪检受理范围归档并留痕审计日志', 'ok')
   } else {
-    store.markFollowUp(t.id, note.value)
+    store.markFollowUp(t.id, note.value, nextReview.value)
     toast('已标记持续关注，保留在待研判监测列表', 'ok')
   }
   emit('done', mode.value)
@@ -143,6 +147,8 @@ function submit() {
       </template>
 
       <template v-else>
+        <label class="label">下次复查日期（必填）</label>
+        <input v-model="nextReview" class="input" type="date" :min="store.referenceDate" />
         <label class="label">持续关注备注</label>
         <textarea v-model="note" class="textarea" rows="3" placeholder="说明后续关注重点及升级研判触发条件" />
       </template>

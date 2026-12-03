@@ -16,7 +16,7 @@ vi.mock('@/services/weather', async importOriginal => ({
 describe('离线建模的鼠标视角', () => {
   it('切换底图、下钻和刷新数据不擅自转动，复位保留当前范围并归北', async () => {
     const wrapper = mount(TownHeatMap, { props: { data: {}, showDetail: false }, global: { stubs: { AmapXiajin: true, WeatherCanvas: true, SolarWeatherHud: true, RiskPointDrawer: true } } })
-    expect(wrapper.get('[aria-label="切换鼠标旋转模式"]').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.get('[aria-label="切换鼠标旋转模式"]').attributes('aria-pressed')).toBe('false')
     await wrapper.get('[aria-label="向右旋转地图"]').trigger('click')
     await wrapper.setProps({ initialMode: 'gov' })
     expect(wrapper.get('.st-stage').attributes('style')).toContain('rotateZ(30.0deg)')

@@ -90,7 +90,7 @@ export type AcceptanceTag =
   | '待核实·疑似不实传言'
   | '非纪检受理·民生咨询'
 
-export type EvidenceStatus = '原帖在架' | '已删帖·保留快照' | '已改文·留痕对比'
+export type EvidenceStatus = '采集时可访问' | '原帖在架' | '已删帖·保留快照' | '已改文·留痕对比'
 
 export interface RepostItem {
   sourceId: MediaSourceId

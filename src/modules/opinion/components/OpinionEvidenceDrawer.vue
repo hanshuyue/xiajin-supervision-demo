@@ -162,7 +162,7 @@ function toneOfSource(type: string): 'red' | 'orange' | 'blue' | 'green' | 'ai' 
           <UiTag tone="gold" size="sm">{{ post.effectiveCategory }}</UiTag>
           <UiTag v-if="post.evidenceStatus === '已删帖·保留快照'" tone="red" size="sm" :icon="ShieldAlert">已删帖 · 保留快照</UiTag>
           <UiTag v-else-if="post.evidenceStatus === '已改文·留痕对比'" tone="orange" size="sm" :icon="GitCompare">已改文 · 留痕对比</UiTag>
-          <UiTag v-else tone="green" size="sm" :icon="CheckCircle2">原帖在架</UiTag>
+          <UiTag v-else tone="green" size="sm" :icon="CheckCircle2">{{ post.evidenceStatus }}</UiTag>
         </div>
       </div>
 

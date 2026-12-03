@@ -33,10 +33,11 @@ async function onFiles(files: File[]) {
       errorText.value = `文件「${f.name}」格式不受支持，请上传表格明细文件`
       continue
     }
+    if (f.size > 10 * 1024 * 1024 || pendingFiles.value.reduce((sum, x) => sum + x.size, 0) + f.size > 25 * 1024 * 1024) { errorText.value = '单文件不能超过10MB，本批次总大小不能超过25MB'; continue }
     const buf = new Uint8Array(await f.arrayBuffer())
-    if (!pendingFiles.value.some(x => x.name === f.name && x.size === f.size)) {
+    if (!pendingFiles.value.some(x => x.size === f.size && x.bytes.every((byte, index) => byte === buf[index]))) {
       pendingFiles.value.push({ name: f.name, size: f.size, bytes: buf })
-    }
+    } else { errorText.value = `已跳过内容完全相同的文件「${f.name}」` }
   }
   if (!form.batchName && pendingFiles.value.length) {
     form.batchName = pendingFiles.value[0]!.name.replace(/\.[^.]+$/, '') + '（清洗核查批次）'

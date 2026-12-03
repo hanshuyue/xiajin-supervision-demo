@@ -37,7 +37,9 @@ import { useSupervisionStore } from './supervision'
 import { useInspectionStore } from './inspection'
 import { useArchiveStore } from './outreach'
 import { useBankFlowStore } from './bankflow'
-import type { RiskLevel } from '@/types'
+import type { RiskLevel, TaskConclusion } from '@/types'
+import { opinionStage, isFinished, similarEventReason, type OpinionWorkflow, type OpinionStage } from '@/engines/opinion-workflow'
+import { ref } from 'vue'
 
 export type DispositionAction = '转问题线索' | '交办核查督办' | '建议澄清正名' | '非涉纪归档' | '持续关注'
 
@@ -82,6 +84,9 @@ export interface EnrichedPost extends OpinionPost {
 }
 
 export interface EnrichedTopic {
+  stage: OpinionStage
+  workflow?: OpinionWorkflow
+  overdue: boolean
   origin?: 'collected'
   id: string
   title: string
@@ -146,9 +151,15 @@ export const useOpinionStore = defineStore('opinion', () => {
   ])
   const savedReports = persisted<OpinionReport[]>('opinion.reports', () => [])
   const reportLlmDrafts = persisted<Record<string, string>>('opinion.reportDrafts', () => ({}))
+  const workflows = persisted<Record<string, OpinionWorkflow>>('opinion.workflows', () => ({}))
+  const dataScope = persisted<'auto' | 'demo' | 'collected'>('opinion.scope', () => 'auto')
+  const hasCollected = computed(() => addedPosts.value.some(p => p.collection))
+  const usingCollected = computed(() => dataScope.value === 'collected' || (dataScope.value === 'auto' && hasCollected.value))
+  const reportFrom = ref(''), reportTo = ref('')
   // 真实记录保留真实日期；首次导入后，舆情统计切换至北京时间，不改动其他演示模块的日期。
-  const referenceDate = computed(() => addedPosts.value.some(p => p.collection)
+  const referenceDate = computed(() => usingCollected.value
     ? new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' }) : today())
+  const opinionNow = () => usingCollected.value ? new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Shanghai' }) : nowText()
 
   /** 主站实时跨库数据池 */
   const crossPool = computed<CrossSourcePool>(() => ({
@@ -212,7 +223,7 @@ export const useOpinionStore = defineStore('opinion', () => {
 
   /** 全部公开舆情帖文（实时叠加词包命中与人工标签纠偏） */
   const posts = computed<EnrichedPost[]>(() => {
-    const raw = [...addedPosts.value, ...opinionPostsSeed]
+    const raw = [...addedPosts.value, ...opinionPostsSeed].filter(p => usingCollected.value ? Boolean(p.collection) : !p.collection)
     return raw
       .map(p => {
         const ov = postOverrides.value[p.id]
@@ -247,14 +258,13 @@ export const useOpinionStore = defineStore('opinion', () => {
       const sortedAsc = [...members].sort((a, b) => a.publishedAt.localeCompare(b.publishedAt))
       const firstSeen = sortedAsc[0]!.publishedAt.slice(0, 10)
       const lastSeen = sortedAsc[sortedAsc.length - 1]!.publishedAt.slice(0, 10)
-      const historical = isHistoricalTopic(lastSeen, referenceDate.value)
       const platformIds = [...new Set(members.map(m => m.sourceId))]
       const repostCount = members.reduce((s, m) => s + m.reposts.length, 0)
-      const snapshotCount = members.filter(m => m.evidenceStatus !== '原帖在架').length
+      const snapshotCount = members.filter(m => m.evidenceStatus.startsWith('已')).length
       const commentCount = members.reduce((s, m) => s + m.comments.length, 0)
       const primaryPost = [...members].sort((a, b) => {
-        const sa = (a.evidenceStatus !== '原帖在架' ? 5000 : 0) + a.engagement.reads
-        const sb = (b.evidenceStatus !== '原帖在架' ? 5000 : 0) + b.engagement.reads
+        const sa = (a.evidenceStatus.startsWith('已') ? 5000 : 0) + a.engagement.reads
+        const sb = (b.evidenceStatus.startsWith('已') ? 5000 : 0) + b.engagement.reads
         return sb - sa
       })[0]!
 
@@ -266,19 +276,20 @@ export const useOpinionStore = defineStore('opinion', () => {
       }
       const crossMatches = seed.origin === 'collected' ? [] : findCrossMatches(entities, seed.town, crossPool.value)
       const disp = dispositions.value[seed.id]
+      const linkedTask = system.tasks.find(t => t.id === disp?.taskId)
+      const stage = opinionStage(workflows.value[seed.id], disp?.action, linkedTask)
+      const historical = isFinished(stage) && isHistoricalTopic(lastSeen, referenceDate.value)
       const statusBucket: EnrichedTopic['statusBucket'] = historical
         ? 'historical'
-        : disp && disp.action !== '持续关注'
+        : isFinished(stage)
           ? 'handled'
           : 'pending'
 
-      const statusText = historical
-        ? `历史沉底 · ${disp?.action || '已平息'}`
-        : disp
-          ? `${disp.action}${disp.clueId ? `（${disp.clueId}）` : disp.taskId ? `（${disp.taskId}）` : ''}`
-          : '待人工研判'
+      const statusText = `${stage}${disp?.clueId ? `（${disp.clueId}）` : disp?.taskId ? `（${disp.taskId}）` : ''}`
 
       out.push({
+        stage, workflow: workflows.value[seed.id],
+        overdue: !isFinished(stage) && Boolean((stage === '持续关注' ? workflows.value[seed.id]?.nextReview : linkedTask?.deadline || workflows.value[seed.id]?.deadline) && (stage === '持续关注' ? workflows.value[seed.id]?.nextReview! : linkedTask?.deadline || workflows.value[seed.id]?.deadline!) < referenceDate.value),
         origin: seed.origin,
         id: seed.id,
         title: ov?.title || seed.title,
@@ -329,13 +340,17 @@ export const useOpinionStore = defineStore('opinion', () => {
     return age >= 0 && age < 14
   }))
   const activeTopics = computed(() => topics.value.filter(t => !t.historical))
-  const pendingTopics = computed(() => topics.value.filter(t => t.statusBucket === 'pending'))
+  const pendingTopics = computed(() => topics.value.filter(t => t.stage === '待研判' || t.stage === '待交办'))
+  const processingTopics = computed(() => topics.value.filter(t => t.stage === '核查中'))
+  const reviewTopics = computed(() => topics.value.filter(t => t.stage === '待复核'))
+  const overdueTopics = computed(() => topics.value.filter(t => t.overdue))
+  const todayTopics = computed(() => topics.value.filter(t => t.firstSeen === referenceDate.value))
   const handledTopics = computed(() => topics.value.filter(t => t.statusBucket === 'handled'))
   const historicalTopics = computed(() => topics.value.filter(t => t.statusBucket === 'historical'))
   const highPendingCount = computed(() => pendingTopics.value.filter(t => t.level === 'high').length)
   const midPendingCount = computed(() => pendingTopics.value.filter(t => t.level === 'mid').length)
   const crossMatchedTopics = computed(() => activeTopics.value.filter(t => t.crossMatches.length > 0))
-  const snapshotPosts = computed(() => posts.value.filter(p => p.evidenceStatus !== '原帖在架'))
+  const snapshotPosts = computed(() => posts.value.filter(p => p.evidenceStatus.startsWith('已')))
   const series14d = computed(() => build14DaySeries(recentPosts.value, referenceDate.value))
 
   const headline = computed(() => {
@@ -352,9 +367,63 @@ export const useOpinionStore = defineStore('opinion', () => {
 
   // ───────── 四大人工分流闭环动作（全部真写库 + 审计留痕） ─────────
 
+  function recordWorkflow(topicId: string, stage: OpinionStage, action: string, note: string, patch: Partial<OpinionWorkflow> = {}) {
+    const topic = topicById(topicId)
+    if (!topic) return false
+    const time = topic.origin === 'collected' ? new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Shanghai' }) : nowText()
+    const old = workflows.value[topicId]
+    workflows.value[topicId] = { ...old, ...patch, stage, history: [...(old?.history || []), { time, actor: system.user, action, note }] }
+    system.log('opinion', '确认', topic.title, `${action}：${note}`)
+    return true
+  }
+
+  function prepareAssignment(topicId: string, note: string) {
+    const topic = topicById(topicId)
+    if (!topic || topic.stage !== '待研判' || !note.trim()) return false
+    return recordWorkflow(topicId, '待交办', '完成初步研判', note.trim())
+  }
+
+  function submitFeedback(topicId: string, feedback: string, materials: string, conclusion: TaskConclusion) {
+    const topic = topicById(topicId)
+    if (!topic || topic.stage !== '核查中' || feedback.trim().length < 10 || !materials.trim() || !['属实', '部分属实', '失实'].includes(conclusion)) return false
+    const task = system.tasks.find(t => t.id === topic.disposition?.taskId)
+    if (task && task.status !== '已完成') system.completeTask(task.id, feedback.trim(), { conclusion, attachments: [materials.trim()] })
+    return recordWorkflow(topicId, '待复核', '提交核查反馈', feedback.trim(), { feedback: feedback.trim(), materials: materials.trim(), conclusion })
+  }
+
+  function reviewTopic(topicId: string, approved: boolean, note: string) {
+    if (!system.can('confirm')) return false
+    const topic = topicById(topicId)
+    if (!topic || topic.stage !== '待复核' || note.trim().length < 5) return false
+    const task = system.tasks.find(t => t.id === topic.disposition?.taskId)
+    // 没有核查材料的转线索/澄清建议，不能直接作为已办结舆情。
+    if (approved && !topic.workflow?.feedback && !task?.result) return false
+    if (!approved && task) { task.status = '处理中'; task.completedAt = undefined }
+    return recordWorkflow(topicId, approved ? '已办结' : task ? '核查中' : '待交办', approved ? '复核办结' : '退回补充', note.trim(), { review: note.trim() })
+  }
+
+  function mergeCandidates(topicId: string) {
+    const topic = topicById(topicId)
+    if (!topic) return []
+    return topics.value.filter(t => t.id !== topic.id && !isFinished(t.stage)).flatMap(t => {
+      const reason = similarEventReason(topic, t)
+      return reason ? [{ id: t.id, title: t.title, reason }] : []
+    }).slice(0, 5)
+  }
+
+  function undoMerge(sourceId: string) {
+    const override = topicOverrides.value[sourceId]
+    if (!override?.mergedInto) return false
+    const targetId = override.mergedInto
+    delete override.mergedInto
+    recordWorkflow(sourceId, workflows.value[sourceId]?.stage || '待研判', '撤销事件归并', `恢复独立事件，原目标 ${targetId}`)
+    return true
+  }
+
   function transferToClue(topicId: string, payload: { accused: string; issue: string; content: string; note: string }) {
     const t = topicById(topicId)
     if (!t) return null
+    if (t.disposition?.clueId) return t.disposition.clueId
     const clueId = clues.register(
       {
         channel: '舆情转办',
@@ -370,6 +439,7 @@ export const useOpinionStore = defineStore('opinion', () => {
       },
     )
     dispositions.value[t.id] = {
+      ...dispositions.value[t.id],
       action: '转问题线索',
       time: nowText(),
       actor: system.user,
@@ -377,12 +447,14 @@ export const useOpinionStore = defineStore('opinion', () => {
       clueId,
     }
     system.log('opinion', '流转', `${t.title}`, `拟转问题线索入库 ${clueId}（来源：舆情转办）`)
+    recordWorkflow(t.id, '待交办', '转问题线索', `已关联 ${clueId}，继续跟踪核查办理`)
     return clueId
   }
 
   function createVerifyTask(topicId: string, payload: { assignee: string; deadline: string; note: string }) {
     const t = topicById(topicId)
     if (!t) return null
+    if (!payload.assignee.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(payload.deadline) || payload.deadline < referenceDate.value || !payload.note.trim()) return null
     const task = system.createTask({
       title: `核查舆情苗头：${t.title}`,
       module: 'opinion',
@@ -394,12 +466,15 @@ export const useOpinionStore = defineStore('opinion', () => {
       deadline: payload.deadline,
     })
     dispositions.value[t.id] = {
+      ...dispositions.value[t.id],
       action: '交办核查督办',
       time: nowText(),
       actor: system.user,
       note: payload.note.trim() || `已交办 ${payload.assignee} 开展核查督办（${task.id}）`,
       taskId: task.id,
     }
+    if (task.status !== '已完成') { task.assignee = payload.assignee; task.deadline = payload.deadline }
+    recordWorkflow(t.id, task.status === '已完成' ? '待复核' : '核查中', '交办核查', payload.note, { assignee: task.assignee, deadline: task.deadline })
     return task
   }
 
@@ -408,6 +483,7 @@ export const useOpinionStore = defineStore('opinion', () => {
     if (!t) return null
     const clarifyId = `CQ-${today().slice(0, 4)}-${String(Object.values(dispositions.value).filter(d => d.clarifyId).length + 11).padStart(3, '0')}`
     dispositions.value[t.id] = {
+      ...dispositions.value[t.id],
       action: '建议澄清正名',
       time: nowText(),
       actor: system.user,
@@ -415,6 +491,7 @@ export const useOpinionStore = defineStore('opinion', () => {
       clarifyId,
     }
     system.log('opinion', '生成', `${t.title}`, `形成澄清正名建议单 ${clarifyId}（对象：${payload.targetName}，须按程序审批实施）`)
+    recordWorkflow(t.id, '待复核', '形成澄清建议', payload.basis)
     return clarifyId
   }
 
@@ -423,6 +500,7 @@ export const useOpinionStore = defineStore('opinion', () => {
     if (!t) return false
     if (reason.trim().length < 10) return false
     dispositions.value[t.id] = {
+      ...dispositions.value[t.id],
       action: '非涉纪归档',
       time: nowText(),
       actor: system.user,
@@ -430,25 +508,30 @@ export const useOpinionStore = defineStore('opinion', () => {
       note: `【${reasonType}】${reason.trim()}`,
     }
     system.log('opinion', '确认', `${t.title}`, `非涉纪归档（${reasonType}）：${reason.trim()}`)
+    recordWorkflow(t.id, '非涉纪归档', '人工归档', reason.trim())
     return true
   }
 
-  function markFollowUp(topicId: string, note: string) {
+  function markFollowUp(topicId: string, note: string, nextReview: string) {
     const t = topicById(topicId)
-    if (!t) return
+    if (!t || !note.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(nextReview) || nextReview < referenceDate.value) return false
     dispositions.value[t.id] = {
+      ...dispositions.value[t.id],
       action: '持续关注',
       time: nowText(),
       actor: system.user,
       note: note.trim() || '继续跟踪公开平台动态，视发酵情况再行研判',
     }
     system.log('opinion', '确认', t.title, `标记持续关注：${note.trim() || '保持监测'}`)
+    return recordWorkflow(t.id, '持续关注', '设定复查', note.trim(), { nextReview })
   }
 
   function reopenTopic(topicId: string) {
     const t = topicById(topicId)
     if (!t) return
-    delete dispositions.value[t.id]
+    const task = system.tasks.find(task => task.id === t.disposition?.taskId)
+    if (task) { task.status = '处理中'; task.completedAt = undefined }
+    recordWorkflow(t.id, '待研判', '重新研判', '保留原有关联记录，重新进入待研判队列')
     system.log('opinion', '修改', t.title, '恢复为待研判状态')
   }
 
@@ -471,7 +554,8 @@ export const useOpinionStore = defineStore('opinion', () => {
   function mergeTopicInto(sourceTopicId: string, targetTopicId: string, reason: string) {
     if (sourceTopicId === targetTopicId) return
     const src = topicById(sourceTopicId), dst = topicById(targetTopicId)
-    if (!src || !dst || src.id === dst.id || src.origin !== dst.origin) return
+    if (!src || !dst || src.id === dst.id || src.origin !== dst.origin || !reason.trim()) return false
+    if (src.stage !== '待研判' || dst.stage !== '待研判' || src.disposition || dst.disposition) return false
     topicOverrides.value[src.id] = {
       ...topicOverrides.value[src.id],
       mergedInto: dst.id,
@@ -480,6 +564,7 @@ export const useOpinionStore = defineStore('opinion', () => {
       actor: system.user,
     }
     system.log('opinion', '修改', `${src.title} → ${dst.title}`, `人工合并话题：${reason.trim() || '同一事项跨渠道聚合'}`)
+    return true
   }
 
   function tagPost(postId: string, acceptance: AcceptanceTag, category?: OpinionCategory) {
@@ -580,7 +665,7 @@ export const useOpinionStore = defineStore('opinion', () => {
       id: postId, topicId, title: row.title, content: row.content, sourceId: source.sourceId,
       author: row.author, publishedAt: row.publishedAt, capturedAt: row.capturedAt,
       town, village: location.village || undefined, category: analysis.category, acceptance: analysis.acceptance,
-      evidenceStatus: '原帖在架', reposts: [], comments: row.comments.map(c => ({ ...c })),
+      evidenceStatus: '采集时可访问', reposts: [], comments: row.comments.map(c => ({ ...c })),
       engagement: { reads: 0, likes: row.likes, shares: row.shares, comments: row.commentCount },
       entities, aiReason: analysis.aiReason, aiQuote: analysis.aiQuote,
       collection: { key: row.key, taskId: location.taskId, url: safeCollectedUrl(row.platform, row.url, row.externalId), sourceKeyword: row.sourceKeyword, importedAt },
@@ -628,10 +713,12 @@ export const useOpinionStore = defineStore('opinion', () => {
 
   // ───────── 专报实时合成与存档 ─────────
 
-  function buildLiveReport(kind: ReportKind): OpinionReport {
+  function buildLiveReport(kind: ReportKind, sourceTopicId?: string): OpinionReport {
+    const focused = sourceTopicId ? topicById(sourceTopicId) : undefined
+    const sourceTask = focused ? system.tasks.find(task => task.id === focused.disposition?.taskId) : undefined
     const hasCollected = posts.value.some(p => p.collection)
-    const reportTopics = topics.value.filter(t => hasCollected ? t.origin === 'collected' : t.origin !== 'collected')
-    const reportPosts = posts.value.filter(p => hasCollected ? Boolean(p.collection) : !p.collection)
+    const reportTopics = topics.value.filter(t => (hasCollected ? t.origin === 'collected' : t.origin !== 'collected') && (!focused || t.id === focused.id))
+    const reportPosts = posts.value.filter(p => (hasCollected ? Boolean(p.collection) : !p.collection) && (!focused || p.effectiveTopicId === focused.id))
     const base = buildReportData(
       kind,
       reportTopics.map(t => ({
@@ -652,10 +739,14 @@ export const useOpinionStore = defineStore('opinion', () => {
         crossCount: t.crossMatches.length,
         historical: t.historical,
       })),
-      reportPosts.map(p => ({ ...p, category: p.effectiveCategory, acceptance: p.effectiveAcceptance })),
+      reportPosts.map(p => ({ ...p, topicId: p.effectiveTopicId, category: p.effectiveCategory, acceptance: p.effectiveAcceptance })),
       referenceDate.value,
-      nowText(),
+      opinionNow(),
+      reportFrom.value && reportTo.value ? { from: reportFrom.value, to: reportTo.value } : focused ? { from: focused.firstSeen || referenceDate.value, to: referenceDate.value } : undefined,
+      focused ? { id: focused.id, feedback: focused.workflow?.feedback || sourceTask?.result, conclusion: focused.workflow?.conclusion || sourceTask?.conclusion, materials: focused.workflow?.materials || sourceTask?.attachments?.join('、') } : undefined,
     )
+    base.id = `${base.id}-${usingCollected.value ? 'collected' : 'demo'}-${reportFrom.value || 'default'}-${reportTo.value || 'default'}${focused ? `-${focused.id}` : ''}`
+    base.dataScope = usingCollected.value ? '公开采集' : '演示样例'
     if (reportLlmDrafts.value[base.id]) base.llmDraft = reportLlmDrafts.value[base.id]
     return base
   }
@@ -668,18 +759,30 @@ export const useOpinionStore = defineStore('opinion', () => {
 
   const allReports = computed<OpinionReport[]>(() => [...savedReports.value, ...presetReports.value])
 
-  function snapshotReport(kind: ReportKind) {
-    const rep = buildLiveReport(kind)
-    const archived: OpinionReport = { ...rep, id: `${rep.id}-${savedReports.value.length + 1}`, generatedAt: nowText() }
+  function snapshotReport(kind: ReportKind, sourceTopicId?: string) {
+    const rep = buildLiveReport(kind, sourceTopicId)
+    const archived: OpinionReport = { ...JSON.parse(JSON.stringify(rep)), id: uid('OP-REPORT'), generatedAt: nowText(), reviewStatus: '初稿', dataScope: usingCollected.value ? '公开采集' : '演示样例' }
     savedReports.value.unshift(archived)
     system.log('opinion', '生成', archived.title, `生成并冻结存档专报 ${archived.id}`)
     return archived
   }
 
   function saveReportLlmDraft(reportId: string, draft: string) {
+    if (savedReports.value.find(r => r.id === reportId)?.reviewStatus === '已定稿') return
     reportLlmDrafts.value[reportId] = draft
     const found = savedReports.value.find(r => r.id === reportId)
     if (found) found.llmDraft = draft
+  }
+
+  function reviewReport(reportId: string, approve: boolean, note: string) {
+    if (!system.can('confirm')) return false
+    const report = savedReports.value.find(r => r.id === reportId)
+    if (!report || !note.trim() || report.reviewStatus === '已定稿') return false
+    if (approve && report.reviewStatus !== '待审核') return false
+    report.reviewStatus = approve ? '已定稿' : '待审核'
+    report.reviewHistory = [...(report.reviewHistory || []), { time: nowText(), actor: system.user, action: report.reviewStatus, note: note.trim() }]
+    system.log('opinion', '确认', report.title, `${report.reviewStatus}：${note.trim()}`)
+    return true
   }
 
   // ───────── 注册到全局检索与县域风险一张图 ─────────
@@ -702,7 +805,7 @@ export const useOpinionStore = defineStore('opinion', () => {
   /** 红线：仅将经人工确认转线索/交办核查的涉纪舆情汇入县域风险一张图，未核实网帖绝不污染风险图 */
   registerRisk(() =>
     topics.value
-      .filter(t => !t.historical && (t.disposition?.action === '转问题线索' || t.disposition?.action === '交办核查督办'))
+      .filter(t => !t.historical && t.stage === '已办结' && ['属实', '部分属实'].includes(t.workflow?.conclusion || system.tasks.find(task => task.id === t.disposition?.taskId)?.conclusion || '') && (t.disposition?.action === '转问题线索' || t.disposition?.action === '交办核查督办'))
       .map(t => ({
         id: `OP-${t.id}`,
         domain: '涉纪舆情',
@@ -721,6 +824,12 @@ export const useOpinionStore = defineStore('opinion', () => {
     posts,
     recentPosts,
     topics,
+    reportFrom, reportTo,
+    buildLiveReport,
+    dataScope, usingCollected, hasCollected, workflows,
+    processingTopics, reviewTopics, overdueTopics, todayTopics,
+    prepareAssignment, submitFeedback, reviewTopic, mergeCandidates, undoMerge, reviewReport,
+    mergedSources: computed(() => Object.entries(topicOverrides.value).filter(([, v]) => v.mergedInto).map(([id, v]) => ({ id, targetId: v.mergedInto!, reason: v.reason }))),
     activeTopics,
     pendingTopics,
     handledTopics,

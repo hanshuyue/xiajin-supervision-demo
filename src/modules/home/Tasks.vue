@@ -6,6 +6,9 @@ import { ArrowUpRight, CheckCheck, ClipboardList, Scale, BadgeCheck, ShieldCheck
 import { UiCard, UiTabs, UiTag, RiskBadge, UiButton, UiDrawer, UiEmpty, UiTimeline } from '@/design/ui'
 import { useSystemStore } from '@/stores/system'
 import { useRiskStore } from '@/stores/risk'
+import { useInspectionStore } from '@/stores/inspection'
+import { useCasesStore } from '@/stores/cases'
+import { UiModal, UiSelect } from '@/design/ui'
 import { useRecordQuery } from '@/app/useRecordQuery'
 import { moduleOf, featureOf } from '@/app/modules'
 import { townName } from '@/mock/geo'
@@ -18,11 +21,26 @@ import type { TaskConclusion } from '@/types'
 const router = useRouter()
 const system = useSystemStore()
 const risk = useRiskStore()
+const inspection = useInspectionStore(), cases = useCasesStore()
+const caseDialog = ref(false), caseId = ref('')
+function linkCase() {
+  if (!task.value || !cases.cases.some(c => c.id === caseId.value)) return
+  task.value.caseId = caseId.value
+  caseDialog.value = false
+  escalate('关联案件审理案卷', `/cases/evidence?case=${encodeURIComponent(caseId.value)}&task=${encodeURIComponent(task.value.id)}`)
+}
+function linkRectify() {
+  if (!task.value) return
+  const id = inspection.createRectifyFromTask(task.value)
+  if (!id) return
+  task.value.rectifyId = id
+  escalate('整改销号', `/inspection/rectify?id=${encodeURIComponent(id)}`)
+}
 const openId = useRecordQuery()
 const filter = useQueryTab('view', '处理中'), result = ref('')
-const conclusion = ref<TaskConclusion>('属实')
+const conclusion = ref<TaskConclusion | ''>('')
 const evidenceOptions = ['原始合同/凭证', '银行流水明细', '谈话核实笔录', '现场踏勘照片', '村务公示记录']
-const pickedAttachments = ref<string[]>(['原始合同/凭证', '银行流水明细'])
+const pickedAttachments = ref<string[]>([])
 const query = ref(''), assignee = ref(''), from = ref(''), to = ref('')
 const assignees = computed(() => [...new Set(system.tasks.map(t => t.assignee))])
 const drafts = persisted<Record<string, string>>('task-result-drafts', () => ({}))
@@ -43,12 +61,12 @@ const linkedRisk = computed(() => task.value ? risk.items.find(r => r.id === tas
 const open = computed({ get: () => Boolean(task.value), set: v => { if (!v) openId.value = null } })
 watch(openId, id => {
   result.value = id ? drafts.value[id] || '' : ''
-  conclusion.value = '属实'
-  pickedAttachments.value = ['原始合同/凭证', '银行流水明细']
+  conclusion.value = ''
+  pickedAttachments.value = []
   if (id && task.value) system.log(task.value.module, '查看', id, '查看核查任务')
 }, { immediate: true })
 function complete() {
-  if (!task.value || !result.value.trim()) return
+  if (!task.value || !result.value.trim() || !conclusion.value || !pickedAttachments.value.length) return
   system.completeTask(task.value.id, result.value.trim(), {
     conclusion: conclusion.value,
     attachments: [...pickedAttachments.value],
@@ -63,7 +81,7 @@ function escalate(label: string, path: string) {
   openId.value = null
   void router.push(path)
 }
-const sourcePath = (t: { module: string; feature: string; sourceId: string }) => `/${t.module}/${t.feature}?id=${encodeURIComponent(t.sourceId)}`
+const sourcePath = (t: { module: string; feature: string; sourceId: string }) => t.module === 'opinion' ? `/opinion/alerts?topic=${encodeURIComponent(t.sourceId)}` : `/${t.module}/${t.feature}?id=${encodeURIComponent(t.sourceId)}`
 </script>
 <template>
   <div class="page">
@@ -118,14 +136,19 @@ const sourcePath = (t: { module: string; feature: string; sourceId: string }) =>
           <h5>核查办结后续闭环处置</h5>
           <p class="muted sub">依据核查结论一键衔接审理案卷、整改销号或澄清正名，形成全链条工作闭环。</p>
           <div class="esc-btns">
-            <UiButton v-if="task.conclusion !== '失实'" size="sm" variant="primary" :icon="Scale" @click="escalate('案件审理 · 证据链校验', `/cases/evidence?case=${task.sourceId.includes('SB-') ? 'AJ-2026-009' : 'AJ-2026-012'}`)">转入案件审理</UiButton>
-            <UiButton v-if="task.conclusion !== '失实'" size="sm" variant="secondary" :icon="BadgeCheck" @click="escalate('巡察整改销号', '/inspection/rectify')">下发整改销号</UiButton>
-            <UiButton size="sm" variant="soft" :icon="ShieldCheck" @click="escalate('澄清正名保护', '/opinion/clarify')">转入澄清正名</UiButton>
+            <UiButton v-if="task.conclusion !== '失实'" size="sm" variant="primary" :icon="Scale" @click="caseId = task.caseId || ''; caseDialog = true">关联审理案卷</UiButton>
+            <UiButton v-if="task.conclusion !== '失实'" size="sm" variant="secondary" :icon="BadgeCheck" @click="linkRectify">下发整改销号</UiButton>
+            <UiButton size="sm" variant="soft" :icon="ShieldCheck" @click="escalate('澄清正名建议', `/opinion/reports?kind=clarify&task=${encodeURIComponent(task.id)}&topic=${encodeURIComponent(task.sourceId)}`)">转入澄清正名</UiButton>
           </div>
         </div>
       </template>
-      <template #footer><UiButton v-if="task?.status === '处理中'" @click="saveDraft">保存草稿</UiButton><UiButton v-if="task?.status === '处理中'" variant="primary" :icon="CheckCheck" :disabled="!result.trim()" @click="complete">记录结果并完成</UiButton></template>
+      <template #footer><UiButton v-if="task?.status === '处理中'" @click="saveDraft">保存草稿</UiButton><UiButton v-if="task?.status === '处理中'" variant="primary" :icon="CheckCheck" :disabled="!result.trim() || !conclusion || !pickedAttachments.length" @click="complete">记录结果并完成</UiButton></template>
     </UiDrawer>
+    <UiModal v-model="caseDialog" title="选择关联案卷">
+      <p>请选择经人工确认对应的既有案卷，保留来源任务关联。</p>
+      <UiSelect v-model="caseId" label="关联案卷" :options="cases.cases.map(c => ({value: c.id, label: `${c.id} · ${c.title}`}))" />
+      <template #footer><UiButton @click="caseDialog = false">取消</UiButton><UiButton variant="primary" :disabled="!caseId" @click="linkCase">确认关联并查看</UiButton></template>
+    </UiModal>
   </div>
 </template>
 <style scoped>

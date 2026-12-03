@@ -11,6 +11,7 @@ import DemoGuideBar from './DemoGuideBar.vue'
 import { dossierRequest } from './useDossierAgent'
 import { theme, themes, applyTheme } from './theme'
 import Toaster from './Toaster.vue'
+import StorageNotice from './StorageNotice.vue'
 import { toast } from './toast'
 import { modules, moduleOf, featureOf } from './modules'
 import { roles, canVisit } from './permissions'
@@ -187,6 +188,7 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); document.r
         :message="activeModule?.key === 'opinion' ? (activeFeature?.key === 'collection' ? '采集任务采用真实北京时间，原帖发布时间以平台数据为准' : '舆情统计按此日期计算；公开采集记录独立标识，待人工核实') : undefined"
       />
       <ReturnToMap />
+      <StorageNotice />
       <RouterView v-slot="{ Component, route: r }">
         <KeepAlive :max="20"><component :is="Component" :key="String(r.name)" /></KeepAlive>
       </RouterView>

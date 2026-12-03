@@ -7,11 +7,19 @@ import { buildOpinionAgentContext, buildOpinionAgentLocalReport } from './opinio
 
 describe('public collection normalization and import', () => {
   beforeEach(() => setActivePinia(createPinia()))
-  it('validates the small batch contract rather than forwarding arbitrary process options', () => {
-    expect(validateCollectionConfig(defaultCollectionConfig).platforms).toEqual(['dy', 'wb', 'tieba', 'xhs'])
-    expect(() => validateCollectionConfig({ ...defaultCollectionConfig, maxNotes: 500 })).toThrow()
+  it('validates unlimited and bounded collection configs while rejecting invalid options', () => {
+    const base = validateCollectionConfig(defaultCollectionConfig)
+    expect(base.platforms).toEqual(['dy', 'wb', 'tieba', 'xhs'])
+    expect(base.sleepSeconds).toBe(5)
+    expect(validateCollectionConfig({ ...defaultCollectionConfig, maxNotes: 0, maxComments: 0, sleepSeconds: 2.5 })).toMatchObject({ maxNotes: 0, maxComments: 0, sleepSeconds: 2.5 })
+    expect(validateCollectionConfig({ ...defaultCollectionConfig, maxNotes: 500, maxComments: 200 }).maxNotes).toBe(500)
+    expect(() => validateCollectionConfig({ ...defaultCollectionConfig, maxNotes: -1 })).toThrow()
+    expect(() => validateCollectionConfig({ ...defaultCollectionConfig, maxComments: -1 })).toThrow()
+    expect(() => validateCollectionConfig({ ...defaultCollectionConfig, sleepSeconds: 0.5 })).toThrow('请求间隔')
+    expect(() => validateCollectionConfig({ ...defaultCollectionConfig, sleepSeconds: 61 })).toThrow('请求间隔')
     expect(() => validateCollectionConfig({ ...defaultCollectionConfig, platforms: ['unknown'] })).toThrow()
     expect(() => validateCollectionConfig({ ...defaultCollectionConfig, keywords: ['夏津,外地'] })).toThrow()
+    expect(() => validateCollectionConfig({ ...defaultCollectionConfig, keywords: Array.from({ length: 101 }, (_, i) => `词${i}`) })).toThrow('1–100')
   })
   it('adds Xiaohongshu defaults to old settings without overwriting prior choices', () => {
     const old = { dy: { method: 'manual', timeoutSeconds: 900, reuseSession: false }, wb: defaultLoginSettings.wb, tieba: defaultLoginSettings.tieba }

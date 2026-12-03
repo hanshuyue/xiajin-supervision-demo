@@ -12,11 +12,25 @@ export const defaultLoginSettings: CollectionLoginSettings = {
   xhs: { method: 'qrcode', timeoutSeconds: 600, reuseSession: true },
 }
 export interface CollectionConfig {
+  topic?: string
+  /** 目标监测地域，默认“夏津” */
+  region?: string
+  /** 采集期强制过滤非目标地域内容，并开启连续无关页自动止损 */
+  strictRegion?: boolean
+  /** 要求标题/正文同时命中关键词中空格分隔的全部词汇 */
+  requireAllKeywords?: boolean
+  /** 选中百度贴吧时，顺带直扫目标地域同名贴吧（如“夏津吧”）最新帖 */
+  tiebaForumScan?: boolean
+  startDate?: string
   platforms: CollectionPlatform[]
   keywords: string[]
+  /** 每词每平台正文上限；0 表示不限上限 */
   maxNotes: number
+  /** 每帖一级评论上限；开启评论时 0 表示不限上限 */
   maxComments: number
   comments: boolean
+  /** 每次请求间隔（秒），范围 1–60，默认 5 */
+  sleepSeconds?: number
   login?: CollectionLoginSettings
   mode?: 'test' | 'collect'
   continueOnError?: boolean
@@ -29,6 +43,8 @@ export interface CollectedPost {
   title: string
   content: string
   author: string
+  /** 社区/贴吧来源名称（如“夏津吧”） */
+  forumName?: string
   publishedAt: string
   capturedAt: string
   sourceKeyword: string
@@ -38,6 +54,7 @@ export interface CollectedPost {
   comments: { id: string; author: string; time: string; text: string; likes: number }[]
 }
 export interface CollectionTask {
+  accountAction?: 'login' | 'verify' | 'replace' | 'window' | 'cookie'
   kind?: 'collect' | 'login' | 'test'
   id: string
   config: CollectionConfig
@@ -48,13 +65,15 @@ export interface CollectionTask {
   failedPlatform?: CollectionPlatform
   loginMessage?: string
   loginDiagnostic?: string
+  officialWindowOpen?: boolean
   error?: string
   logs: { time: string; text: string }[]
   results: CollectedPost[]
 }
 export interface CollectionStatus {
+  storageError?: string
   loginSettings?: CollectionLoginSettings
-  profiles?: Partial<Record<CollectionPlatform, { hasProfile: boolean; lastCheckedAt?: string; method?: 'qrcode' | 'manual' }>>
+  profiles?: Partial<Record<CollectionPlatform, { hasProfile: boolean; lastCheckedAt?: string; lastLoginAt?: string; verification?: 'ready' | 'unverified' | 'expired'; method?: 'qrcode' | 'manual' }>>
   ready: boolean
   checks: { label: string; ok: boolean; detail: string }[]
   tasks: CollectionTask[]
@@ -71,4 +90,5 @@ export const defaultCollectionConfig: CollectionConfig = {
   maxNotes: 10,
   maxComments: 10,
   comments: true,
+  sleepSeconds: 5,
 }

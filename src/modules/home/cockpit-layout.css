@@ -3,15 +3,16 @@ html:has(.cockpit),body:has(.cockpit){overflow:hidden;max-width:100%;scrollbar-g
 .cockpit.pure-map{--ck-map-left:24px;--ck-map-right:24px}
 .cockpit.cockpit .ck-left{width:var(--ck-left-width)}
 .cockpit.cockpit .ck-rail.issue-rail{width:var(--ck-right-width);--issue-rail-w:var(--ck-right-width)}
-.cockpit.cockpit .ck-bottom-dock{position:absolute;left:var(--ck-map-left);right:var(--ck-map-right);bottom:14px;z-index:32;display:flex;flex-direction:column;gap:8px;pointer-events:none;min-width:0}
+.cockpit.cockpit .ck-bottom-dock{position:absolute;left:14px;right:14px;bottom:14px;z-index:32;display:flex;flex-direction:column;gap:8px;pointer-events:none;min-width:0}
+.cockpit.cockpit .ck-rail{bottom:calc(var(--ck-strip-height,64px) + 24px)}
 .cockpit.cockpit .ck-bottom-dock .ck-bottom-strip{position:static;display:block;pointer-events:auto;min-width:0}
 .cockpit.cockpit .ck-bottom-strip .town-strip{flex-direction:row}
 .cockpit.cockpit .ck-bottom-strip .ts-grid{display:flex;overflow-x:auto;scrollbar-width:thin;scrollbar-color:var(--line-2) transparent}
 .cockpit.cockpit .ck-bottom-strip .ts-cell{flex:1 0 58px}
 .cockpit.cockpit .ck-bottom-strip .ts-all{width:86px;flex-direction:column;gap:1px}
-.ck-map-tools-host{min-width:0}
+.ck-map-tools-host{min-width:0;margin-left:calc(var(--ck-map-left) - 14px);margin-right:calc(var(--ck-map-right) - 14px)}
 .cockpit.cockpit .ck-bottom-dock .ck-map-tools-host>.hud-bar{position:relative;left:auto;right:auto;bottom:auto;width:100%}
-.cockpit.pure-map .ck-map-tools-host{width:min(100%,850px);align-self:flex-end}
+.cockpit.pure-map .ck-map-tools-host{width:min(calc(100% - 20px),850px);align-self:flex-end}
 .cockpit.cockpit.pure-map .ck-top-overlay{transition:none}
 .cockpit.cockpit.pure-map .ck-bottom-strip{transition:none}
 @media(min-width:1000px){

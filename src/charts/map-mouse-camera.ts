@@ -36,6 +36,8 @@ export function bindMapMouseCamera(element: HTMLElement, camera: Camera, options
     const dx = event.clientX - gesture.x, dy = event.clientY - gesture.y
     if (!gesture.moved && Math.hypot(dx, dy) < 4) return
     gesture.moved = true
+    // Keep receiving the gesture even when the pointer crosses an overlay or leaves the map.
+    if (!element.hasPointerCapture?.(event.pointerId)) element.setPointerCapture?.(event.pointerId)
     suppressClick = true
     options.onDragging(true)
     stop(event)
@@ -48,6 +50,7 @@ export function bindMapMouseCamera(element: HTMLElement, camera: Camera, options
   }
   function end(event?: Event) {
     if (event && 'pointerId' in event && gesture && gesture.id !== event.pointerId) return
+    if (gesture && element.hasPointerCapture?.(gesture.id)) element.releasePointerCapture(gesture.id)
     gesture = null
     if (savedStatus) { camera.setStatus(savedStatus); savedStatus = null }
     options.onDragging(false)

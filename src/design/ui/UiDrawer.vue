@@ -1,20 +1,21 @@
 <script setup lang="ts">
 import { X } from 'lucide-vue-next'
-import { onBeforeUnmount, onDeactivated, watch } from 'vue'
+import { onDeactivated, ref } from 'vue'
+import { useOverlay } from './useOverlay'
+const dialog = ref<HTMLElement>()
 const props = withDefaults(defineProps<{ modelValue: boolean; title?: string; subtitle?: string; width?: number }>(), { width: 560 })
 const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
 let downOnMask = false
 function onMaskDown(e: MouseEvent) { downOnMask = e.target === e.currentTarget }
 function onMaskUp(e: MouseEvent) { if (downOnMask && e.target === e.currentTarget) emit('update:modelValue', false); downOnMask = false }
-function onKey(e: KeyboardEvent) { if (e.key === 'Escape') emit('update:modelValue', false) }
-watch(() => props.modelValue, open => open ? window.addEventListener('keydown', onKey) : window.removeEventListener('keydown', onKey), { immediate: true })
-onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
+useOverlay(() => props.modelValue, dialog, () => emit('update:modelValue', false))
+
 onDeactivated(() => { if (props.modelValue) emit('update:modelValue', false) })
 </script>
 <template>
   <Teleport to="body">
     <div v-if="modelValue" class="drawer-mask" @mousedown="onMaskDown" @mouseup="onMaskUp">
-      <aside class="drawer" :style="{ width: `min(${width}px, 96vw)` }" role="dialog" :aria-label="title">
+      <aside class="drawer" :style="{ width: `min(${width}px, 96vw)` }" ref="dialog" role="dialog" aria-modal="true" tabindex="-1" :aria-label="title">
         <header><div><h2>{{ title }}</h2><p v-if="subtitle">{{ subtitle }}</p></div><slot name="extra" /><button class="close" aria-label="关闭" @click="emit('update:modelValue', false)"><X :size="18" /></button></header>
         <div class="drawer-body scroll-thin"><slot /></div>
         <footer v-if="$slots.footer"><slot name="footer" /></footer>

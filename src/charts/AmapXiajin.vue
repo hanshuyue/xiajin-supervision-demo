@@ -25,6 +25,7 @@ import SolarWeatherHud from './SolarWeatherHud.vue'
 import RiskPointDrawer from './RiskPointDrawer.vue'
 import MapCameraControls from './MapCameraControls.vue'
 import MapPanControls from './MapPanControls.vue'
+import { useMapKeyboard } from './useMapKeyboard'
 import { bindMapMouseCamera } from './map-mouse-camera'
 import { riskLocation } from '@/mock/risk-location'
 import { businessPlaceLabels } from '@/mock/risk-geo'
@@ -85,7 +86,7 @@ const emit = defineEmits<{
 const mapEl = ref<HTMLDivElement | null>(null)
 const ready = ref(false)
 const orbiting = ref(false)
-const mouseRotate = defineModel<boolean>('mouseRotate', { default: true })
+const mouseRotate = defineModel<boolean>('mouseRotate', { default: false })
 const mouseDragging = ref(false)
 let ignoreMouseClicksUntil = 0
 let unbindMouseCamera: (() => void) | undefined
@@ -181,12 +182,24 @@ let riskPointMarkers: any[] = []
 let focusRing: any = null
 let hqMarker: any = null
 let orbitTimer: number | null = null
+let interactTimer: number | null = null
+let lastNativeStyleKey = ''
+
+function markInteracting() {
+  buildingGl?.setInteracting(true)
+  if (interactTimer) clearTimeout(interactTimer)
+  interactTimer = window.setTimeout(() => {
+    interactTimer = null
+    buildingGl?.setInteracting(false)
+  }, 180)
+}
 
 function levelColor(level: RiskLevel | null, dark: boolean) {
-  if (level === 'high') return { fill: dark ? '#DC2626' : '#D9262E', opacity: dark ? 0.22 : 0.16, stroke: dark ? '#F87171' : '#C91519' }
-  if (level === 'mid') return { fill: dark ? '#EA580C' : '#E67E22', opacity: dark ? 0.18 : 0.14, stroke: dark ? '#FDBA74' : '#D97706' }
-  if (level === 'low') return { fill: dark ? '#CA8A04' : '#E5B83B', opacity: dark ? 0.14 : 0.10, stroke: dark ? '#FDE047' : '#CA8A04' }
-  return { fill: dark ? '#1E3A5F' : '#8C7A65', opacity: dark ? 0.08 : 0.04, stroke: dark ? '#67E8F9' : '#64748B' }
+  // 去掉大块强饱和底色，仅保留极柔和的底纹与清晰边界色
+  if (level === 'high') return { fill: dark ? '#C9383E' : '#C9383E', opacity: dark ? 0.08 : 0.055, stroke: dark ? '#F29CA0' : '#B8282E' }
+  if (level === 'mid') return { fill: dark ? '#D97B38' : '#D98642', opacity: dark ? 0.07 : 0.045, stroke: dark ? '#F2BF8A' : '#C87228' }
+  if (level === 'low') return { fill: dark ? '#C4A03C' : '#CFA94E', opacity: dark ? 0.05 : 0.035, stroke: dark ? '#E8D284' : '#B58D32' }
+  return { fill: dark ? '#1E3A5F' : '#8C7A65', opacity: dark ? 0.04 : 0.02, stroke: dark ? '#67B8C8' : '#7B7368' }
 }
 
 function pinDot(level: RiskLevel | null) {
@@ -209,51 +222,54 @@ function squareAround(pt: MapPoint, dLng: number, dLat: number): MapPoint[] {
   ]
 }
 
-// 为高德原生 1:1 真实 3D 楼块（AMap.Buildings）配置全县/经开区/县纪委/聚焦可疑点实时分色样式
-function applyNativeBuildingStyle() {
+// 为高德原生 1:1 真实 3D 楼块（AMap.Buildings）配置轻量局部高亮（避免用整县大轮廓逐瓦片裁剪拖慢缩放）
+function applyNativeBuildingStyle(force = false) {
   if (!nativeBuildings) return
   const dark = isDark.value
-  const areas: Array<{ path: MapPoint[]; color1: string; color2: string; visible?: boolean; rejectTexture?: boolean }> = []
+  const f = focusedRisk.value
+  const styleKey = `${dark ? 'd' : 'l'}:${f?.id || ''}:${f?.processStage || ''}`
+  if (!force && styleKey === lastNativeStyleKey) return
+  lastNativeStyleKey = styleKey
 
-  if (countyOutlineLngLat.length >= 3) {
-    areas.push({
-      path: countyOutlineLngLat,
-      color1: dark ? 'rgba(56, 114, 194, 0.94)' : 'rgba(255, 251, 244, 0.96)',
-      color2: dark ? 'rgba(20, 44, 84, 0.95)' : 'rgba(216, 202, 184, 0.95)',
-      rejectTexture: true,
+  try {
+    nativeBuildings.setOptions?.({
+      wallColor: dark ? 'rgba(28, 44, 68, 0.95)' : 'rgba(224, 214, 198, 0.95)',
+      roofColor: dark ? 'rgba(62, 88, 124, 0.94)' : 'rgba(252, 249, 242, 0.96)',
     })
-  }
+  } catch { /* 兼容低版本 API */ }
+
+  const areas: Array<{ path: MapPoint[]; color1: string; color2: string; visible?: boolean; rejectTexture?: boolean }> = []
   const edzPath = townPolygonsLngLat.kaifaqu
   if (edzPath && edzPath.length >= 3) {
     areas.push({
       path: edzPath,
-      color1: dark ? 'rgba(42, 168, 152, 0.95)' : 'rgba(229, 247, 242, 0.96)',
-      color2: dark ? 'rgba(15, 76, 82, 0.95)' : 'rgba(154, 206, 195, 0.95)',
+      color1: dark ? 'rgba(56, 126, 120, 0.95)' : 'rgba(166, 206, 198, 0.96)',
+      color2: dark ? 'rgba(24, 66, 68, 0.95)' : 'rgba(218, 232, 228, 0.95)',
       rejectTexture: true,
     })
   }
-  // 县纪委监委主楼区域赤金高亮
+  // 县纪委监委主楼区域：克制朱砂屋顶 + 暖石立面
   areas.push({
     path: squareAround(XIAJIN_HQ_LNGLAT, 0.0012, 0.0009),
-    color1: 'rgba(235, 72, 68, 0.98)',
-    color2: 'rgba(164, 24, 34, 0.96)',
+    color1: 'rgba(192, 54, 58, 0.97)',
+    color2: 'rgba(214, 200, 184, 0.96)',
     rejectTexture: true,
   })
-  // 聚焦可疑点周边 ~130m 真实建筑赤金高亮锁定
-  if (focusedRisk.value && focusedLocation.value && !focusedRisk.value.locationTarget?.modelBuilding) {
-    const isDone = focusedRisk.value.processStage === '已办结'
+  // 聚焦可疑点周边 ~130m 真实建筑优雅赤金微高亮
+  if (f && focusedLocation.value && !f.locationTarget?.modelBuilding) {
+    const isDone = f.processStage === '已办结'
     areas.push({
       path: squareAround(focusedLocation.value, 0.0014, 0.0011),
       color1: isDone
-        ? 'rgba(52, 211, 153, 0.98)'
-        : focusedRisk.value.level === 'high'
-          ? 'rgba(248, 86, 82, 0.98)'
-          : 'rgba(245, 168, 52, 0.98)',
+        ? 'rgba(72, 168, 132, 0.96)'
+        : f.level === 'high'
+          ? 'rgba(196, 56, 62, 0.96)'
+          : 'rgba(214, 148, 66, 0.96)',
       color2: isDone
-        ? 'rgba(21, 128, 61, 0.96)'
-        : focusedRisk.value.level === 'high'
-          ? 'rgba(184, 24, 34, 0.96)'
-          : 'rgba(194, 96, 18, 0.96)',
+        ? 'rgba(42, 114, 88, 0.95)'
+        : f.level === 'high'
+          ? 'rgba(214, 194, 166, 0.96)'
+          : 'rgba(222, 204, 178, 0.96)',
       rejectTexture: true,
     })
   }
@@ -402,6 +418,7 @@ function setTilt(value: number) { startManualCamera(); cameraTilt.value = value;
 function setBearing(value: number) { startManualCamera(); const target = normalizeBearing(value); cameraBearing.value = target; map?.setRotation(target, true) }
 function changeZoom(delta: number) { startManualCamera(); if (map) map.setZoom(Math.max(8, Math.min(20, Number(map.getZoom()) + delta))) }
 function panMap(x: number, y: number) { startManualCamera(); map?.panBy(x, y) }
+useMapKeyboard(() => mapEl.value, panMap)
 function resetView() {
   orbiting.value = false
   map?.setRotation(0, true); map?.setPitch(DEFAULT_MAP_TILT, true)
@@ -576,21 +593,21 @@ function redrawOverlays() {
       : levelColor(c.info.level, dark)
     const isSel = props.selected === c.id
     const baseFillOpacity = isSel
-      ? (focusedRisk.value ? 0.04 : 0.14)
+      ? (focusedRisk.value ? 0.015 : 0.04)
       : isEdz
-        ? (layers.value.borders ? 0.05 : 0.005)
+        ? (layers.value.borders ? 0.025 : 0.004)
         : layers.value.heat
           ? style.opacity
-          : 0.005
-    const baseStrokeOpacity = isSel ? 0.94 : (isEdz && layers.value.borders ? 0.82 : 0)
-    const baseStrokeWeight = isSel ? 2.2 : (isEdz ? 1.5 : 1.4)
+          : 0.004
+    const baseStrokeOpacity = isSel ? 0.92 : (isEdz && layers.value.borders ? 0.72 : 0)
+    const baseStrokeWeight = isSel ? 2.1 : (isEdz ? 1.35 : 1.3)
     const baseStrokeStyle = isSel && !isEdz ? 'solid' : 'dashed'
 
     const poly = new AMapRef.Polygon({
       path: c.path,
       fillColor: style.fill,
       fillOpacity: baseFillOpacity,
-      strokeColor: isSel ? (isEdz ? (dark ? '#6EE7B7' : '#0F766E') : (dark ? '#F2CF8D' : '#B81C28')) : style.stroke,
+      strokeColor: isSel ? (isEdz ? (dark ? '#6EE7B7' : '#0F766E') : (dark ? '#E8C984' : '#B8282E')) : style.stroke,
       strokeWeight: baseStrokeWeight,
       strokeOpacity: baseStrokeOpacity,
       strokeStyle: baseStrokeStyle,
@@ -603,18 +620,18 @@ function redrawOverlays() {
       hoverId.value = c.id
       updateHoverScreenPos(c.center)
       poly.setOptions({
-        fillOpacity: isSel ? 0.16 : 0.12,
-        strokeOpacity: isSel ? 0.96 : 0.85,
-        strokeWeight: isSel ? 2.2 : 1.7,
+        fillOpacity: isSel ? 0.05 : 0.045,
+        strokeOpacity: isSel ? 0.95 : 0.78,
+        strokeWeight: isSel ? 2.1 : 1.6,
       })
     })
     poly.on('mouseout', () => {
       if (hoverId.value === c.id) hoverId.value = ''
       const selNow = props.selected === c.id
       poly.setOptions({
-        fillOpacity: selNow ? (focusedRisk.value ? 0.04 : 0.14) : isEdz ? (layers.value.borders ? 0.05 : 0.005) : (layers.value.heat ? style.opacity : 0.005),
-        strokeOpacity: selNow ? 0.94 : (isEdz && layers.value.borders ? 0.82 : 0),
-        strokeWeight: selNow ? 2.2 : (isEdz ? 1.5 : 1.4),
+        fillOpacity: selNow ? (focusedRisk.value ? 0.015 : 0.04) : isEdz ? (layers.value.borders ? 0.025 : 0.004) : (layers.value.heat ? style.opacity : 0.004),
+        strokeOpacity: selNow ? 0.92 : (isEdz && layers.value.borders ? 0.72 : 0),
+        strokeWeight: selNow ? 2.1 : (isEdz ? 1.35 : 1.3),
       })
     })
     poly.on('click', () => {
@@ -694,17 +711,17 @@ function redrawOverlays() {
   }
   if (riskPointMarkers.length) map.add(riskPointMarkers)
 
-  // 5. 选中焦点光圈（若聚焦点位则缩小为 135m 精准靶环，否则为镇街定位圈）
+  // 5. 优雅纤细焦点定位环（无重色块遮罩）
   if (focusedRisk.value && focusedLocation.value) {
     const isDone = focusedRisk.value.processStage === '已办结'
     focusRing = new AMapRef.Circle({
       center: focusedLocation.value,
-      radius: focusedRisk.value.locationTarget?.kind === 'building' ? 45 : 220,
-      fillColor: isDone ? '#22C55E' : '#EF4444',
-      fillOpacity: 0.14,
-      strokeColor: isDone ? '#22C55E' : (dark ? '#F2CF8D' : '#C91519'),
-      strokeWeight: 2,
-      strokeOpacity: 0.92,
+      radius: focusedRisk.value.locationTarget?.kind === 'building' ? 42 : 200,
+      fillColor: isDone ? '#237853' : '#C59A45',
+      fillOpacity: 0.04,
+      strokeColor: isDone ? '#237853' : (dark ? '#E8C984' : '#B8282E'),
+      strokeWeight: 1.8,
+      strokeOpacity: 0.88,
       zIndex: 62,
       bubble: true,
     })
@@ -714,12 +731,14 @@ function redrawOverlays() {
     if (target) {
       focusRing = new AMapRef.Circle({
         center: target.center,
-        radius: 1200,
-        fillColor: dark ? '#F2CF8D' : '#B81C28',
-        fillOpacity: 0.08,
-        strokeColor: dark ? '#F2CF8D' : '#B81C28',
-        strokeWeight: 1.5,
-        strokeOpacity: 0.82,
+        radius: 1100,
+        fillColor: dark ? '#E8C984' : '#C59A45',
+        fillOpacity: 0.025,
+        strokeColor: dark ? '#E8C984' : '#B8282E',
+        strokeWeight: 1.3,
+        strokeStyle: 'dashed',
+        strokeDasharray: [6, 5],
+        strokeOpacity: 0.72,
         zIndex: 60,
         bubble: true,
       })
@@ -755,15 +774,15 @@ async function initMap() {
     satLayer = new AMap.TileLayer.Satellite({ visible: props.mode === 'amap-sat', zIndex: 2 })
     roadNetLayer = new AMap.TileLayer.RoadNet({ visible: props.mode === 'amap-sat', zIndex: 3 })
 
-    // 对标高德官方 1:1 真实 3D 建筑层（保留 features 中的 'building'，并设置 showBuildingBlock: false 防止双层重影）
+    // 对标高德官方 1:1 真实 3D 建筑层（zoom >= 15.05 接力宏观白模，彻底避免双层重叠渲染卡顿）
     if (typeof AMap.Buildings === 'function') {
       nativeBuildings = new AMap.Buildings({
-        zooms: [14.5, 20],
+        zooms: [15.05, 20],
         zIndex: 25,
-        heightFactor: 2.0,
+        heightFactor: 1.85,
         opacity: 0.96,
-        wallColor: isDark.value ? 'rgba(20, 44, 84, 0.95)' : 'rgba(216, 202, 184, 0.95)',
-        roofColor: isDark.value ? 'rgba(56, 114, 194, 0.94)' : 'rgba(255, 251, 244, 0.96)',
+        wallColor: isDark.value ? 'rgba(28, 44, 68, 0.95)' : 'rgba(224, 214, 198, 0.95)',
+        roofColor: isDark.value ? 'rgba(62, 88, 124, 0.94)' : 'rgba(252, 249, 242, 0.96)',
         visible: layers.value.buildings,
       })
     }
@@ -783,7 +802,7 @@ async function initMap() {
       pitch: initPitch,
       rotation: cameraBearing.value,
       showBuildingBlock: !nativeBuildings,
-      buildingAnimation: true,
+      buildingAnimation: false,
       mapStyle: resolveMapStyle(),
       features: ['bg', 'road', 'building', 'point'],
       showLabel: true,
@@ -794,21 +813,31 @@ async function initMap() {
     })
     unbindMouseCamera = bindMapMouseCamera(mapEl.value, map, {
       rotateWithLeft: () => mouseRotate.value,
-      onStart: () => { startManualCamera(); ignoreMouseClicksUntil = 0 },
+      onStart: () => { startManualCamera(); markInteracting(); ignoreMouseClicksUntil = 0 },
       onDragging: value => {
+        if (value) markInteracting()
         if (mouseDragging.value && !value) ignoreMouseClicksUntil = performance.now() + 180
         mouseDragging.value = value
       },
       onChange: (tilt, bearing) => { cameraTilt.value = tilt; cameraBearing.value = normalizeBearing(bearing) },
     })
 
-    // 挂载原生 WebGL 全域三维数字孪生层（宏观白模 + 全缩放发光围栏/光柱/3D飞线）
+    // 挂载原生 WebGL 全域三维数字孪生层（宏观白模 + 水系树阵 + 低矮浮雕界边）
     buildingGl = createAmapBuildingLayer(AMap, map, isDark.value, weatherFog.value)
     if (buildingGl) {
       map.add(buildingGl.layer)
     }
 
-    for (const event of ['rotatechange', 'pitchchange', 'moveend']) map.on(event, () => { if (disposing || !map) return; cameraTilt.value = Number(map.getPitch() || 0); cameraBearing.value = normalizeBearing(Number(map.getRotation() || 0)) })
+    for (const event of ['zoomstart', 'zoomchange', 'movestart']) map.on(event, () => { if (!disposing) markInteracting() })
+    for (const event of ['rotatechange', 'pitchchange', 'moveend']) {
+      map.on(event, () => {
+        if (disposing || !map) return
+        const nextTilt = Number(map.getPitch() || 0)
+        const nextBearing = normalizeBearing(Number(map.getRotation() || 0))
+        if (Math.abs(nextTilt - cameraTilt.value) > 0.05) cameraTilt.value = nextTilt
+        if (Math.abs(nextBearing - cameraBearing.value) > 0.05) cameraBearing.value = nextBearing
+      })
+    }
     map.on('zoomend', () => {
       const z = Number(map?.getZoom?.() || calcDefaultZoom())
       const prevDetailed = showDetailedRiskLabels.value
@@ -864,12 +893,13 @@ onMounted(() => {
   void initMap()
   void loadWeather(weatherLocId.value, false)
 })
-onActivated(() => { map?.resize?.(); if (viewIntent === 'scope') syncScopeCamera(true) })
-onDeactivated(() => { orbiting.value = false })
+onActivated(() => { buildingGl?.resume(); map?.resize?.(); if (viewIntent === 'scope') syncScopeCamera(true) })
+onDeactivated(() => { orbiting.value = false; buildingGl?.pause() })
 onBeforeUnmount(() => {
   disposing = true
   stopViewportObserver?.()
   unbindMouseCamera?.()
+  if (interactTimer) clearTimeout(interactTimer)
   if (orbitTimer) clearInterval(orbitTimer)
   if (buildingGl) { buildingGl.destroy(); buildingGl = null }
   nativeBuildings = null
@@ -879,7 +909,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="amap-wrap" :class="{ 'is-dark': isDark, compact, fullbleed }">
-    <div ref="mapEl" class="amap-canvas" :class="{ 'mouse-rotate': mouseRotate, 'mouse-dragging': mouseDragging }" @wheel.passive="startManualCamera" />
+    <div ref="mapEl" class="amap-canvas" :class="{ 'mouse-rotate': mouseRotate, 'mouse-dragging': mouseDragging }" @wheel.passive="startManualCamera(); markInteracting()" />
     <WeatherCanvas :weather="activeWeather" :is-dark-base="isDark" />
     <div v-if="mode === 'amap-3d' || mode === 'amap-night'" class="amap-horizon" aria-hidden="true" />
 
@@ -991,17 +1021,17 @@ onBeforeUnmount(() => {
         </div>
         <div v-if="!compact" class="map-settings-row"><span class="map-settings-label">图层显示</span>
         <div class="hl-layers">
-          <button type="button" :class="{ on: layers.buildings }" :aria-pressed="layers.buildings" @click="layers.buildings = !layers.buildings"><i class="d-bld" />三维楼宇</button>
-          <button type="button" :class="{ on: layers.borders }" :aria-pressed="layers.borders" @click="layers.borders = !layers.borders"><i class="d-bdr" />3D围栏界</button>
+          <button type="button" :class="{ on: layers.buildings }" :aria-pressed="layers.buildings" @click="layers.buildings = !layers.buildings"><i class="d-bld" />建筑绿植</button>
+          <button type="button" :class="{ on: layers.borders }" :aria-pressed="layers.borders" @click="layers.borders = !layers.borders"><i class="d-bdr" />浮雕界线</button>
           <button type="button" :class="{ on: layers.riskPoints }" :aria-pressed="layers.riskPoints" @click="layers.riskPoints = !layers.riskPoints"><i class="d-pt" />疑点标位</button>
           <button type="button" :class="{ on: layers.placeNames }" :aria-pressed="layers.placeNames" title="显示高德小区、村庄地名与真实村庄定位标签" @click="layers.placeNames = !layers.placeNames">地名标注</button>
-          <button type="button" :class="{ on: layers.arcs }" :aria-pressed="layers.arcs" @click="layers.arcs = !layers.arcs"><i class="d-arc" />督办飞线</button>
-          <button type="button" :class="{ on: layers.radar }" :aria-pressed="layers.radar" @click="layers.radar = !layers.radar"><i class="d-rad" />风险光柱</button>
-          <button type="button" :class="{ on: layers.heat }" :aria-pressed="layers.heat" @click="layers.heat = !layers.heat"><i class="d-heat" />风险着色</button>
+          <button type="button" :class="{ on: layers.arcs }" :aria-pressed="layers.arcs" @click="layers.arcs = !layers.arcs"><i class="d-arc" />督办细弧</button>
+          <button type="button" :class="{ on: layers.radar }" :aria-pressed="layers.radar" @click="layers.radar = !layers.radar"><i class="d-rad" />预警波纹</button>
+          <button type="button" :class="{ on: layers.heat }" :aria-pressed="layers.heat" @click="layers.heat = !layers.heat"><i class="d-heat" />轻度分区</button>
         </div>
         </div>
         <div class="map-navigation-dock">
-          <MapPanControls @pan="panMap" @reset="resetView" />
+          <MapPanControls v-model:mouse-rotate="mouseRotate" @pan="panMap" @reset="resetView" />
           <div class="map-zoom-tools"><button type="button" aria-label="放大地图" @click="changeZoom(1)">＋</button><button type="button" aria-label="缩小地图" @click="changeZoom(-1)">−</button></div>
         </div>
       </section>
@@ -1026,17 +1056,17 @@ onBeforeUnmount(() => {
 .spin{animation:spin 1s linear infinite}
 
 /* 三级穿透面包屑 */
-.amap-crumb{position:absolute;left:50%;top:12px;transform:translateX(-50%);z-index:16;display:inline-flex;align-items:center;gap:4px;padding:4px 11px;border-radius:999px;background:var(--map-hud-bg);border:1px solid var(--map-hud-border);color:var(--map-hud-ink);font-size:11.5px;font-weight:600;box-shadow:0 4px 14px rgba(0,0,0,.12);backdrop-filter:blur(10px);white-space:nowrap}
+.amap-crumb{position:absolute;left:50%;top:12px;transform:translateX(-50%);z-index:16;display:inline-flex;align-items:center;gap:4px;padding:4px 11px;border-radius:999px;background:var(--map-hud-bg);border:1px solid var(--map-hud-border);color:var(--map-hud-ink);font-size:11.5px;font-weight:600;box-shadow:0 4px 14px rgba(0,0,0,.12);white-space:nowrap}
 .amap-crumb.fullbleed{top:154px}
-.amap-wrap.is-dark .amap-crumb{background:rgba(12,18,32,.90);border-color:rgba(242,207,141,.32);color:#E5EDF8}
+.amap-wrap.is-dark .amap-crumb{background:rgba(12,18,32,.95);border-color:rgba(242,207,141,.32);color:#E5EDF8}
 .amap-crumb button{font-size:11.5px;font-weight:600;color:inherit;opacity:.78;transition:opacity 140ms,color 140ms;cursor:pointer}
 .amap-crumb button:hover,.amap-crumb button.cur{opacity:1;color:var(--red)}
 .amap-wrap.is-dark .amap-crumb button:hover,.amap-wrap.is-dark .amap-crumb button.cur{color:#F2CF8D}
 .amap-crumb .cur-pt{display:inline-flex;align-items:center;gap:3px;color:var(--red);font-weight:700}
 .amap-wrap.is-dark .amap-crumb .cur-pt{color:#F2CF8D}
 
-.amap-hint{position:absolute;right:12px;top:10px;z-index:5;display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:var(--map-hud-bg);border:1px solid var(--map-hud-border);color:var(--map-hud-ink);font-size:11.5px;font-weight:500;box-shadow:0 2px 8px rgba(0,0,0,.08);backdrop-filter:blur(8px)}
-.amap-wrap.is-dark .amap-hint{background:rgba(14,20,32,.86);border-color:rgba(232,204,154,.24);color:#E2E8F0}
+.amap-hint{position:absolute;right:12px;top:10px;z-index:5;display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;background:var(--map-hud-bg);border:1px solid var(--map-hud-border);color:var(--map-hud-ink);font-size:11.5px;font-weight:500;box-shadow:0 2px 8px rgba(0,0,0,.08)}
+.amap-wrap.is-dark .amap-hint{background:rgba(14,20,32,.94);border-color:rgba(232,204,154,.24);color:#E2E8F0}
 .hint-ic{color:var(--red)}
 .amap-wrap.is-dark .hint-ic{color:#F2CF8D}
 
@@ -1059,8 +1089,8 @@ onBeforeUnmount(() => {
 .hud-bar{position:absolute;left:10px;right:10px;bottom:20px;z-index:9;display:flex;align-items:flex-end;justify-content:space-between;gap:8px;flex-wrap:wrap;pointer-events:none}
 .amap-wrap.fullbleed .hud-bar{left:312px;right:328px;bottom:72px;flex-wrap:nowrap}
 .hud-legend,.hud-ctrl{pointer-events:auto}
-.hud-legend{display:flex;flex-direction:column;gap:4px;padding:6px 8px;max-width:264px;border-radius:var(--r-sm);background:var(--map-hud-bg);border:1px solid var(--map-hud-border);color:var(--map-hud-ink);box-shadow:0 4px 14px rgba(0,0,0,.10);backdrop-filter:blur(10px)}
-.amap-wrap.is-dark .hud-legend{background:rgba(14,20,32,.88);border-color:rgba(232,204,154,.24);color:#E2E8F0}
+.hud-legend{display:flex;flex-direction:column;gap:4px;padding:6px 8px;max-width:264px;border-radius:var(--r-sm);background:var(--map-hud-bg);border:1px solid var(--map-hud-border);color:var(--map-hud-ink);box-shadow:0 4px 14px rgba(0,0,0,.10)}
+.amap-wrap.is-dark .hud-legend{background:rgba(14,20,32,.95);border-color:rgba(232,204,154,.24);color:#E2E8F0}
 .hl-head{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:10.5px}
 .hl-head strong{font-weight:700}
 .hl-head span{opacity:.8}
@@ -1081,8 +1111,8 @@ onBeforeUnmount(() => {
 .hc-row{display:flex;align-items:center;gap:4px;flex-wrap:wrap;justify-content:flex-end}
 .hc-note{display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--text-2);background:var(--map-hud-bg);padding:2px 7px;border-radius:5px;border:1px solid var(--map-hud-border)}
 .amap-wrap.is-dark .hc-note{background:rgba(14,20,32,.84);border-color:rgba(232,204,154,.2);color:#CBD5E1}
-.hc-seg{display:inline-flex;align-items:center;padding:2px;gap:2px;border-radius:7px;background:var(--map-hud-bg);border:1px solid var(--map-hud-border);box-shadow:0 4px 12px rgba(0,0,0,.10);backdrop-filter:blur(10px)}
-.amap-wrap.is-dark .hc-seg{background:rgba(14,20,32,.88);border-color:rgba(232,204,154,.24)}
+.hc-seg{display:inline-flex;align-items:center;padding:2px;gap:2px;border-radius:7px;background:var(--map-hud-bg);border:1px solid var(--map-hud-border);box-shadow:0 4px 12px rgba(0,0,0,.10)}
+.amap-wrap.is-dark .hc-seg{background:rgba(14,20,32,.95);border-color:rgba(232,204,154,.24)}
 .hc-seg button{display:inline-flex;align-items:center;gap:3px;height:23px;padding:0 7px;border-radius:5px;font-size:11px;font-weight:500;color:var(--text-2);transition:all 160ms;white-space:nowrap}
 .hc-seg button:hover{color:var(--text);background:var(--surface-3)}
 .hc-seg button.on{background:var(--red);color:#fff;font-weight:600}

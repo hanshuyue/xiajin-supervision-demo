@@ -13,6 +13,7 @@ import OpinionAgentCard from './components/OpinionAgentCard.vue'
 import OpinionEvidenceDrawer from './components/OpinionEvidenceDrawer.vue'
 import DispositionModal from './components/DispositionModal.vue'
 import SimulatePostModal from './components/SimulatePostModal.vue'
+import OpinionScopeBar from './components/OpinionScopeBar.vue'
 import type { OpinionAgentMode } from '@/engines/opinion-agent'
 import { useOpinionStore } from '@/stores/opinion'
 import { useSystemStore } from '@/stores/system'
@@ -43,7 +44,7 @@ function launchOpinionAgent(mode: OpinionAgentMode, topicId: string | null = nul
 }
 
 const priorityTopics = computed(() =>
-  store.activeTopics
+  store.topics.filter(t => t.statusBucket === 'pending')
     .filter(t => t.level === 'high' || t.level === 'mid')
     .slice(0, 4),
 )
@@ -106,6 +107,13 @@ function onDonutSelect(label: string) {
 
 <template>
   <div class="op-page">
+    <OpinionScopeBar />
+    <section class="work-kpis" aria-label="舆情工作待办">
+      <RouterLink to="/opinion/alerts?stage=today"><span>今日新增事件</span><strong>{{ store.todayTopics.length }}<small>件</small></strong><em>按事件首发日期统计</em></RouterLink>
+      <RouterLink to="/opinion/alerts?stage=待研判"><span>待研判</span><strong>{{ store.pendingTopics.filter(t => t.stage === '待研判').length }}<small>件</small></strong><em>待人工核阅原文</em></RouterLink>
+      <RouterLink to="/opinion/alerts?stage=核查中"><span>核查中</span><strong>{{ store.processingTopics.length }}<small>件</small></strong><em>已交办，等待反馈</em></RouterLink>
+      <RouterLink to="/opinion/alerts?stage=overdue"><span>超期未完成</span><strong>{{ store.overdueTopics.length }}<small>件</small></strong><em>包含到期未复查事项</em></RouterLink>
+    </section>
     <!-- 一句话态势结论通栏（借鉴古贝春“5 秒首屏”并贴合党建红/三主题令牌） -->
     <section class="hero-banner">
       <div class="hb-main">
@@ -155,7 +163,7 @@ function onDonutSelect(label: string) {
     <div class="ov-grid">
       <div class="ov-main">
         <!-- 重点待研判与高关注苗头卡片（最多 4 张，按 rui-design 降噪：每卡最多 2 枚高对比标签） -->
-        <UiCard title="重点关注苗头与跨库印证" subtitle="同事件跨平台聚合展示，优先呈现含删帖/改文快照或已碰撞在库记录的事项">
+        <UiCard title="优先处理事件" subtitle="按关注级别排序；传播关注程度与事实核实状态分别记录">
           <template #extra>
             <RouterLink to="/opinion/alerts" class="more-link">进入预警工作台 <ArrowUpRight :size="13" /></RouterLink>
           </template>
@@ -167,6 +175,7 @@ function onDonutSelect(label: string) {
               </div>
               <h4><button type="button" class="title-btn" @click="openEvidence(t.primaryPost.id)">{{ t.title }}</button></h4>
               <p class="tc-sum">{{ t.summary }}</p>
+              <p class="tc-sum">优先依据：{{ t.level === 'high' ? '红色关注，建议优先核阅' : '橙色关注，建议重点核阅' }}{{ t.crossMatches.length ? '；存在关联业务记录待核对' : '' }} · 事实核实：{{ t.stage === '待复核' ? '已有反馈待复核' : '待核实' }}</p>
               <div class="tc-meta">
                 <MediaBadge :source-id="t.primaryPost.sourceId" size="sm" />
                 <span class="num">聚合 {{ t.postCount }} 条 · {{ t.platformCount }} 平台{{ t.repostCount ? ` · ${t.repostCount} 处转载` : '' }}</span>
@@ -242,6 +251,14 @@ function onDonutSelect(label: string) {
 
       <!-- 右侧栏：4 读数 + 领域分布 + 澄清正名速览 + 处置动态 -->
       <aside class="ov-side">
+        <UiCard title="我的办理待办" subtitle="点击进入对应办理阶段">
+          <div class="todo-links">
+            <RouterLink to="/opinion/alerts?stage=待交办">待交办 <b>{{ store.topics.filter(t => t.stage === '待交办').length }}</b></RouterLink>
+            <RouterLink to="/opinion/alerts?stage=核查中">待反馈 <b>{{ store.processingTopics.length }}</b></RouterLink>
+            <RouterLink to="/opinion/alerts?stage=待复核">待复核 <b>{{ store.reviewTopics.length }}</b></RouterLink>
+            <RouterLink to="/opinion/collection">查看采集任务与平台状态 →</RouterLink>
+          </div>
+        </UiCard>
         <div class="kpi4">
           <RouterLink to="/opinion/feed" class="k4-item">
             <span>近 14 日公开信息</span>
@@ -309,6 +326,7 @@ function onDonutSelect(label: string) {
 </template>
 
 <style scoped>
+.work-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.work-kpis a{display:grid;gap:8px;padding:16px 20px;border:1px solid var(--card-border);border-radius:var(--r-md);background:var(--card-bg);color:var(--text)}.work-kpis strong{font-size:30px;font-variant-numeric:tabular-nums}.work-kpis small{font-size:13px;margin-left:8px}.work-kpis em{font-size:12px;font-style:normal;color:var(--text-3)}.todo-links{display:grid;gap:12px}.todo-links a{display:flex;justify-content:space-between;color:var(--red)}@media(max-width:1000px){.work-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .op-page{display:flex;flex-direction:column;gap:16px}
 .hero-banner{position:relative;overflow:hidden;display:flex;align-items:center;justify-content:space-between;gap:20px;padding:18px 22px;border-radius:var(--r-md);background:var(--hero-bg);border:1px solid var(--red-line);box-shadow:var(--shadow-1);flex-wrap:wrap}
 .hero-banner::before{content:"";position:absolute;left:0;right:0;top:0;height:2px;background:linear-gradient(90deg,var(--red) 0%,var(--gold) 42%,transparent 85%)}

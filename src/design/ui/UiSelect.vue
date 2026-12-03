@@ -6,18 +6,22 @@ const props = withDefaults(defineProps<{ modelValue: string; options: (string | 
 const emit = defineEmits<{ 'update:modelValue': [value: string]; change: [value: string] }>()
 const opts = computed(() => props.options.map(o => typeof o === 'string' ? { value: o, label: o, hint: '' } : { hint: '', ...o }))
 const current = computed(() => opts.value.find(o => o.value === props.modelValue))
+const pop = ref<HTMLElement>()
 const open = ref(false), hover = ref(0), trigger = ref<HTMLButtonElement>(), pos = ref({ left: 0, top: 0, width: 0, up: false })
-function place() { const r = trigger.value!.getBoundingClientRect(); const up = window.innerHeight - r.bottom < Math.min(280, opts.value.length * 38 + 12) && r.top > 300; pos.value = { left: r.left, top: up ? r.top - 6 : r.bottom + 6, width: r.width, up } }
-async function show() { place(); hover.value = Math.max(0, opts.value.findIndex(o => o.value === props.modelValue)); open.value = true; await nextTick(); window.addEventListener('scroll', hide, true); window.addEventListener('resize', hide) }
-function hide() { open.value = false; window.removeEventListener('scroll', hide, true); window.removeEventListener('resize', hide) }
+function place() { const r = trigger.value!.getBoundingClientRect(); const up = window.innerHeight - r.bottom < Math.min(280, opts.value.length * 38 + 12) && r.top > 300; pos.value = { left: Math.max(8, Math.min(r.left, window.innerWidth - r.width - 8)), top: up ? r.top - 6 : r.bottom + 6, width: r.width, up } }
+async function show() { place(); hover.value = Math.max(0, opts.value.findIndex(o => o.value === props.modelValue)); open.value = true; await nextTick(); window.addEventListener('scroll', onScroll, true); window.addEventListener('resize', hide) }
+function onScroll(e: Event) { if (!pop.value?.contains(e.target as Node)) hide() }
+function hide() { open.value = false; window.removeEventListener('scroll', onScroll, true); window.removeEventListener('resize', hide) }
 function pick(v: string) { emit('update:modelValue', v); emit('change', v); hide(); trigger.value?.focus() }
 function key(e: KeyboardEvent) {
+  if (!opts.value.length) return
   if (!open.value && ['ArrowDown', 'Enter', ' '].includes(e.key)) { e.preventDefault(); void show(); return }
   if (!open.value) return
   if (e.key === 'ArrowDown') { e.preventDefault(); hover.value = (hover.value + 1) % opts.value.length }
   else if (e.key === 'ArrowUp') { e.preventDefault(); hover.value = (hover.value - 1 + opts.value.length) % opts.value.length }
   else if (e.key === 'Enter') { e.preventDefault(); pick(opts.value[hover.value]!.value) }
-  else if (e.key === 'Escape' || e.key === 'Tab') hide()
+  else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); hide() }
+  else if (e.key === 'Tab') hide()
 }
 onBeforeUnmount(hide)
 onDeactivated(hide)
@@ -30,7 +34,7 @@ onDeactivated(hide)
     <Teleport to="body">
       <template v-if="open">
         <div class="ui-select-mask" @mousedown="hide" />
-        <ul class="ui-select-pop scroll-thin" role="listbox" :class="{ up: pos.up }" :style="{ left: pos.left + 'px', top: pos.top + 'px', minWidth: pos.width + 'px' }">
+        <ul ref="pop" class="ui-select-pop scroll-thin" role="listbox" :class="{ up: pos.up }" :style="{ left: pos.left + 'px', top: pos.top + 'px', minWidth: pos.width + 'px' }">
           <li v-for="(o, i) in opts" :key="o.value" role="option" :aria-selected="o.value === modelValue" :class="{ on: o.value === modelValue, hover: i === hover }" @mouseenter="hover = i" @mousedown.prevent="pick(o.value)">
             <span>{{ o.label }}<small v-if="o.hint">{{ o.hint }}</small></span><Check v-if="o.value === modelValue" :size="14" />
           </li>

@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "start": "powershell -NoProfile -File scripts/start-dev.ps1",
+    "start:lan": "powershell -NoProfile -File scripts/start-dev.ps1 -Lan",
+    "dev:lan": "vite --host 0.0.0.0",
     "dev": "vite --host 127.0.0.1",
     "build": "vue-tsc -b && vite build",
     "preview": "vite preview --host 127.0.0.1",

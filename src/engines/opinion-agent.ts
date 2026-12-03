@@ -63,7 +63,7 @@ export function buildOpinionAgentContext(
   for (const t of scopeTopics) {
     // 优先抽取含删帖/改文保全快照或高阅读代表帖
     const picks = [...t.posts]
-      .sort((a, b) => (b.evidenceStatus !== '原帖在架' ? 5000 : 0) + b.engagement.reads - ((a.evidenceStatus !== '原帖在架' ? 5000 : 0) + a.engagement.reads))
+      .sort((a, b) => (b.evidenceStatus.startsWith('已') ? 5000 : 0) + b.engagement.reads - ((a.evidenceStatus.startsWith('已') ? 5000 : 0) + a.engagement.reads))
       .slice(0, mode === 'briefing' ? 1 : 3)
 
     for (const p of picks) {

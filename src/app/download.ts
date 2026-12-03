@@ -1,4 +1,9 @@
 import demoWatermark from '@/assets/demo-watermark.svg?raw'
+export function csvSafeCell(value: unknown) {
+  let text = String(value ?? '')
+  if (/^[\s\uFEFF]*[=+@-]/.test(text)) text = `'${text}`
+  return `"${text.replace(/"/g, '""')}"`
+}
 
 /** 本地生成文件并下载（不经网络）。 */
 export function downloadText(name: string, text: string, type = 'text/plain;charset=utf-8') {

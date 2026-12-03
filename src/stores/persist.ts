@@ -5,6 +5,24 @@ import { replaceLegacyTownNames } from './legacy-town-names'
 const PREFIX = 'xiajin-v2:'
 const resets: (() => void)[] = []
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value))
+export const persistenceErrors = ref<Record<string, string>>({})
+const writers = new Map<string, () => boolean>()
+const timers = new Map<string, ReturnType<typeof setTimeout>>()
+/** 在成功提示、离开页面和用户重试时写入最新状态。失败记录保留供备份。 */
+export function flushPersisted() {
+  for (const timer of timers.values()) clearTimeout(timer)
+  timers.clear()
+  for (const write of writers.values()) write()
+  return Object.keys(persistenceErrors.value).length === 0
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', flushPersisted)
+  window.addEventListener('beforeunload', flushPersisted)
+}
+const snapshots = new Map<string, () => unknown>()
+export function persistenceBackup() {
+  return JSON.stringify({ version: 1, exportedAt: new Date().toISOString(), data: Object.fromEntries([...snapshots].map(([key, read]) => [PREFIX + key, read()])) }, null, 2)
+}
 
 /** 持久化到 localStorage 的响应式状态；读取失败时回退初始值，不影响演示。 */
 export function persisted<T>(key: string, initial: () => T): Ref<T> {
@@ -13,12 +31,33 @@ export function persisted<T>(key: string, initial: () => T): Ref<T> {
     const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(PREFIX + key) : null
     if (raw) {
       const updated = replaceLegacyVillageNames(replaceLegacyTownNames(raw))
-      start = JSON.parse(updated)
+      const parsed = JSON.parse(updated)
+      const sameShape = Array.isArray(start) ? Array.isArray(parsed) : start !== null && typeof start === 'object' ? parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) : typeof parsed === typeof start
+      if (!sameShape) throw new Error('存储结构不匹配')
+      start = parsed
       if (updated !== raw) localStorage.setItem(PREFIX + key, updated)
     }
   } catch { /* 使用初始值 */ }
   const state = ref(start) as Ref<T>
-  watch(state, value => { try { localStorage.setItem(PREFIX + key, JSON.stringify(value)) } catch { /* 存储不可用时继续演示 */ } }, { deep: true })
+  let dirty = false
+  snapshots.set(key, () => state.value)
+  writers.set(key, () => {
+    if (!dirty) return true
+    try {
+      localStorage.setItem(PREFIX + key, JSON.stringify(state.value))
+      dirty = false
+      if (persistenceErrors.value[key]) { const errors = { ...persistenceErrors.value }; delete errors[key]; persistenceErrors.value = errors }
+      return true
+    } catch {
+      persistenceErrors.value = { ...persistenceErrors.value, [key]: '浏览器存储空间不足或不可用，当前修改尚未保存' }
+      return false
+    }
+  })
+  watch(state, () => {
+    dirty = true
+    clearTimeout(timers.get(key))
+    timers.set(key, setTimeout(() => { timers.delete(key); writers.get(key)?.() }, 250))
+  }, { deep: true, flush: 'sync' })
   resets.push(() => { state.value = clone(initial()) })
   return state
 }

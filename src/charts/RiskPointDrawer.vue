@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useInspectionStore } from '@/stores/inspection'
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
@@ -31,6 +32,7 @@ const emit = defineEmits<{
 const router = useRouter()
 const sup = useSupervisionStore()
 const system = useSystemStore()
+const inspection = useInspectionStore()
 
 const showDispatchForm = ref(false)
 const assignee = ref('')
@@ -55,8 +57,8 @@ const steps = computed(() => {
     { label: '预警发现', done: true, active: false },
     { label: '人工研判', done: researched, active: !researched },
     { label: '核查办理', done: completed, active: researched && !completed },
-    { label: '后续处置', done: false, active: completed },
-    { label: '整改验收', done: false, active: false },
+    { label: '后续处置', done: Boolean(task?.escalatedTo), active: completed && !task?.escalatedTo },
+    { label: '整改验收', done: Boolean(task?.rectifyId && inspection.stateOf(task.rectifyId).status === '已销号'), active: Boolean(task?.rectifyId && inspection.stateOf(task.rectifyId).status !== '已销号') },
   ]
 })
 

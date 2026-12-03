@@ -372,7 +372,8 @@ function parseHtmlTable(html: string): string[][] {
 }
 
 /** 并发读写解压 deflate-raw，避免解压体积超流缓冲区水位时发生背压死锁 */
-async function inflateRaw(compressed: Uint8Array): Promise<Uint8Array> {
+const MAX_UNZIPPED_BYTES = 25 * 1024 * 1024
+async function inflateRaw(compressed: Uint8Array, limit = MAX_UNZIPPED_BYTES): Promise<Uint8Array> {
   if (typeof DecompressionStream === 'undefined') {
     throw new Error('当前环境不支持压缩表格解压，请另存为 CSV 后导入')
   }
@@ -385,10 +386,15 @@ async function inflateRaw(compressed: Uint8Array): Promise<Uint8Array> {
   const readPromise = (async () => {
     const chunks: Uint8Array[] = []
     const reader = ds.readable.getReader()
+    let size = 0
     while (true) {
       const { value, done } = await reader.read()
       if (done) break
-      if (value) chunks.push(value)
+      if (value) {
+        size += value.length
+        if (size > limit) { await reader.cancel('表格解压后过大'); throw new Error('表格解压后超过25MB，请拆分文件后导入') }
+        chunks.push(value)
+      }
     }
     const total = chunks.reduce((s, c) => s + c.length, 0)
     const out = new Uint8Array(total)
@@ -401,6 +407,7 @@ async function inflateRaw(compressed: Uint8Array): Promise<Uint8Array> {
 }
 
 async function readZipEntries(bytes: Uint8Array): Promise<Map<string, Uint8Array>> {
+  if (bytes.length > 10 * 1024 * 1024) throw new Error('表格文件超过10MB，请拆分后导入')
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   let eocdOffset = -1
   const minOffset = Math.max(0, bytes.length - 65557)
@@ -410,28 +417,38 @@ async function readZipEntries(bytes: Uint8Array): Promise<Map<string, Uint8Array
   if (eocdOffset < 0) throw new Error('无效的表格压缩包格式')
 
   const entryCount = view.getUint16(eocdOffset + 10, true)
+  if (entryCount > 2048) throw new Error('表格压缩条目过多，请另存为标准表格后导入')
   let cdOffset = view.getUint32(eocdOffset + 16, true)
   const dec = new TextDecoder('utf-8')
   const map = new Map<string, Uint8Array>()
+  let totalBytes = 0
+  const within = (offset: number, size: number) => offset >= 0 && size >= 0 && offset + size <= bytes.length
 
   for (let i = 0; i < entryCount; i++) {
-    if (view.getUint32(cdOffset, true) !== 0x02014b50) break
+    if (!within(cdOffset, 46) || view.getUint32(cdOffset, true) !== 0x02014b50) throw new Error('表格压缩目录损坏')
     const method = view.getUint16(cdOffset + 10, true)
     const compSize = view.getUint32(cdOffset + 20, true)
+    const uncompressedSize = view.getUint32(cdOffset + 24, true)
+    if (uncompressedSize > MAX_UNZIPPED_BYTES - totalBytes) throw new Error('表格解压后超过25MB，请拆分文件后导入')
     const nameLen = view.getUint16(cdOffset + 28, true)
     const extraLen = view.getUint16(cdOffset + 30, true)
     const commentLen = view.getUint16(cdOffset + 32, true)
     const localOffset = view.getUint32(cdOffset + 42, true)
+    if (!within(cdOffset + 46, nameLen + extraLen + commentLen) || !within(localOffset, 30) || view.getUint32(localOffset, true) !== 0x04034b50) throw new Error('表格压缩条目损坏')
     const name = dec.decode(bytes.subarray(cdOffset + 46, cdOffset + 46 + nameLen))
     cdOffset += 46 + nameLen + extraLen + commentLen
 
     const lNameLen = view.getUint16(localOffset + 26, true)
     const lExtraLen = view.getUint16(localOffset + 28, true)
     const dataStart = localOffset + 30 + lNameLen + lExtraLen
+    if (!within(dataStart, compSize)) throw new Error('表格压缩数据不完整')
     const raw = bytes.subarray(dataStart, dataStart + compSize)
 
-    if (method === 0) map.set(name.toLowerCase(), raw)
-    else if (method === 8) map.set(name.toLowerCase(), await inflateRaw(raw))
+    if (method !== 0 && method !== 8) throw new Error('不支持此表格压缩方式，请另存后导入')
+    const decoded = method === 0 ? raw : await inflateRaw(raw, MAX_UNZIPPED_BYTES - totalBytes)
+    totalBytes += decoded.length
+    if (totalBytes > MAX_UNZIPPED_BYTES || decoded.length !== uncompressedSize) throw new Error('表格解压大小异常或超过25MB')
+    map.set(name.toLowerCase(), decoded)
   }
   return map
 }
@@ -499,8 +516,9 @@ function findFirstSheetKey(entries: Map<string, Uint8Array>): string | undefined
     const relsXml = dec.decode(relsBytes)
     const firstRid = /<sheet\b[^>]*r:id="([^"]+)"/i.exec(wbXml)?.[1]
     if (firstRid) {
-      const target = new RegExp(`<Relationship\\b[^>]*Id="${firstRid}"[^>]*Target="([^"]+)"`, 'i').exec(relsXml)?.[1]
-        || new RegExp(`<Relationship\\b[^>]*Target="([^"]+)"[^>]*Id="${firstRid}"`, 'i').exec(relsXml)?.[1]
+      const safeRid = firstRid.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const target = new RegExp(`<Relationship\\b[^>]*Id="${safeRid}"[^>]*Target="([^"]+)"`, 'i').exec(relsXml)?.[1]
+        || new RegExp(`<Relationship\\b[^>]*Target="([^"]+)"[^>]*Id="${safeRid}"`, 'i').exec(relsXml)?.[1]
       if (target) {
         const norm = target.startsWith('/') ? target.slice(1).toLowerCase() : `xl/${target.replace(/^\.\//, '')}`.toLowerCase()
         if (entries.has(norm)) return norm

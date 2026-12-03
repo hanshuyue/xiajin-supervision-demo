@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { today } from '@/stores/persist'
 import { computed, onActivated, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Map, FileBarChart, Download, Printer, History, ArrowUpRight, MonitorPlay, Siren, ShieldAlert, Building2, Coins, Crosshair } from 'lucide-vue-next'
@@ -59,8 +60,9 @@ function pickTown(id: string) {
   if (id) system.log('supervision', '查看', townName(id), '查看镇街问题清单')
 }
 
-const reportOpen = ref(false), scope = ref<'领域' | '乡镇'>('领域'), focus = ref(''), month = ref('2026-10')
-const report = computed(() => buildReport(risk.active.map(i => ({ domain: i.domain, townName: i.town ? townName(i.town) : '县直部门', level: i.level, title: i.title, status: i.status, amount: i.amount })), { month: month.value, scope: scope.value, focus: focus.value || undefined }))
+const reportOpen = ref(false), scope = ref<'领域' | '乡镇'>('领域'), focus = ref(''), month = ref(today().slice(0, 7))
+const report = computed(() => buildReport(risk.items.map(i => ({ date: i.date, domain: i.domain, townName: i.town ? townName(i.town) : '县直部门', level: i.level, title: i.title, status: i.status, amount: i.amount })), { month: month.value, scope: scope.value, focus: focus.value || undefined }))
+const reportMonths = computed(() => [...new Set([today().slice(0, 7), ...risk.items.flatMap(i => i.date ? [i.date.slice(0, 7)] : [])])].sort().reverse())
 const focusOptions = computed(() => scope.value === '领域' ? Object.keys(domainColors) : towns.map(t => t.name))
 function openReport() { reportOpen.value = true; system.log('supervision', '生成', '监督分析月报', `按${scope.value}生成初稿`) }
 function exportHtml() { downloadText(`${report.value.title}.html`, reportDocument(report.value.title, renderReportHtml(report.value)), 'text/html;charset=utf-8'); sup.addReport(report.value.title, scope.value); system.log('supervision', '导出', report.value.title, 'HTML 导出'); toast('月报已导出') }
@@ -136,7 +138,7 @@ function print() { printHtml(report.value.title, renderReportHtml(report.value))
 
     <UiModal v-model="reportOpen" title="监督分析月报（初稿预览）" :width="860">
       <div class="report-opts">
-        <div><span class="label">统计月份</span><UiSelect v-model="month" label="统计月份" :options="[{ value: '2026-10', label: '2026年10月' }, { value: '2026-09', label: '2026年9月' }]" /></div>
+        <div><span class="label">统计月份</span><UiSelect v-model="month" label="统计月份" :options="reportMonths" /></div>
         <div><span class="label">汇总维度</span><UiSelect :model-value="scope" label="汇总维度" :options="[{ value: '领域', label: '按领域' }, { value: '乡镇', label: '按乡镇' }]" @update:model-value="v => { scope = v as '领域' | '乡镇'; focus = '' }" /></div>
         <div><span class="label">导出范围</span><UiSelect v-model="focus" label="导出范围" :options="[{ value: '', label: '全部' }, ...focusOptions]" /></div>
       </div>

@@ -92,6 +92,9 @@ export interface ReportEventItem {
 }
 
 export interface OpinionReport {
+  reviewStatus?: '初稿' | '待审核' | '已定稿'
+  dataScope?: string
+  reviewHistory?: { time: string; actor: string; action: string; note: string }[]
   id: string
   kind: ReportKind
   title: string
@@ -369,13 +372,17 @@ export function buildReportData(
   posts: OpinionPost[],
   todayStr: string,
   generatedAt: string,
+  range?: { from: string; to: string },
+  focus?: { id: string; feedback?: string; conclusion?: string; materials?: string },
 ): OpinionReport {
-  const firstDay = addDays(todayStr, -13)
-  const recentPosts = posts.filter(p => p.publishedAt.slice(0, 10) >= firstDay && p.publishedAt.slice(0, 10) <= todayStr)
-  const activeTopics = topics.filter(t => !t.historical)
+  const endDay = range?.to || todayStr
+  const firstDay = range?.from || addDays(endDay, kind === 'weekly' || kind === 'clarify' ? -6 : -13)
+  const recentPosts = posts.filter(p => p.publishedAt.slice(0, 10) >= firstDay && p.publishedAt.slice(0, 10) <= endDay)
+  const includedIds = new Set(recentPosts.map(p => p.topicId))
+  const activeTopics = topics.filter(t => includedIds.has(t.id))
   const highTopics = activeTopics.filter(t => t.level === 'high')
   const midTopics = activeTopics.filter(t => t.level === 'mid')
-  const snapshotPosts = posts.filter(p => p.evidenceStatus !== '原帖在架')
+  const snapshotPosts = recentPosts.filter(p => p.evidenceStatus.startsWith('已'))
   const crossTopics = activeTopics.filter(t => t.crossCount > 0)
   const clarifyTopics = activeTopics.filter(t => t.category === '涉纪不实传言')
   const collected = posts.some(p => p.collection)
@@ -400,8 +407,14 @@ export function buildReportData(
       subtitle: '落实“三个区分开来”，为合规履职干部核实澄清、护航担当作为',
     },
   }[kind]
+  meta.period = `${firstDay} 至 ${endDay}`
+  const focusedTopic = focus ? activeTopics.find(t => t.id === focus.id) : undefined
+  if (focusedTopic) {
+    meta.title = `${focusedTopic.title}核查与澄清建议专报`
+    meta.subtitle = '根据来源事件与核查反馈起草，后续建议须人工审核'
+  }
 
-  const selectedTopics = kind === 'clarify'
+  const selectedTopics = focus ? activeTopics.filter(t => t.id === focus.id) : kind === 'clarify'
     ? (clarifyTopics.length ? clarifyTopics : collected ? [] : activeTopics.slice(0, 2))
     : kind === 'campaign'
       ? activeTopics.filter(t => ['农村三资', '作风效能', '工程招投标', '校园餐与民生', '惠民补贴'].includes(t.category))
@@ -422,7 +435,9 @@ export function buildReportData(
     crossCount: t.crossCount,
   }))
 
-  const series = build14DaySeries(recentPosts, todayStr)
+  const days = Math.min(366, Math.max(1, Math.round((Date.parse(endDay) - Date.parse(firstDay)) / 86400000) + 1))
+  const labels = Array.from({ length: days }, (_, i) => addDays(firstDay, i))
+  const series = { labels: labels.map(d => d.slice(5)), total: labels.map(d => recentPosts.filter(p => p.publishedAt.slice(0, 10) === d).length) }
   const categoryDist = opinionCategories.map(c => ({
     label: c.label,
     value: recentPosts.filter(p => p.category === c.key).length,
@@ -436,7 +451,12 @@ export function buildReportData(
     .sort((a, b) => b.value - a.value)
     .slice(0, 6)
 
-  const kpis = kind === 'clarify'
+  const kpis = focus ? [
+    { label: '来源事件', value: selectedTopics.length, unit: '件', hint: '仅统计本次关联事件' },
+    { label: '相关公开信息', value: recentPosts.length, unit: '条', hint: '保留原帖和采集来源' },
+    { label: '核查反馈', value: focus.feedback ? 1 : 0, unit: '份', hint: focus.conclusion ? `承办结论：${focus.conclusion}` : '尚待人工核实' },
+    { label: '材料说明', value: focus.materials ? 1 : 0, unit: '项', hint: focus.materials || '尚未登记' },
+  ] : kind === 'clarify'
     ? [
         { label: '疑似不实传言话题', value: clarifyTopics.length, unit: '个', hint: '经语义与现场跟帖交叉初筛' },
         { label: '关联公开帖文', value: recentPosts.filter(p => p.category === '涉纪不实传言').length, unit: '条', hint: '含现场目击还原与权威评论' },
@@ -450,7 +470,11 @@ export function buildReportData(
         { label: '证据保全快照', value: snapshotPosts.length, unit: '份', hint: '含删帖保全与改文留痕对比' },
       ]
 
-  const conclusions = collected ? [
+  const conclusions = focus ? [
+    `来源事件：${focusedTopic?.title || '所选周期内没有相关事件'}；当前办理状态：${focusedTopic?.statusText || '请调整统计周期'}。`,
+    focus.feedback ? `承办核查反馈${focus.conclusion ? `（${focus.conclusion}）` : ''}：${focus.feedback}` : '当前尚无核查反馈，请补充事实与材料后研拟澄清建议。',
+    `材料说明：${focus.materials || '尚未登记'}。是否启动澄清及公布范围，由有权人员审核决定。`,
+  ] : collected ? [
     `本期（${meta.period}）汇集公开采集内容 ${recentPosts.length} 条；现有 ${activeTopics.length} 个未沉底话题，按当前人工研判状态列示。`,
     kind === 'clarify' ? `其中 ${clarifyTopics.length} 个话题涉及疑似不实传言，相关事实及是否具备澄清条件均待核实。` : `红色关注 ${highTopics.length} 项，橙色关注 ${midTopics.length} 项；关注等级属于初筛参考。`,
     '本专报仅使用公开采集记录，不引用演示线索作为印证；未取得真实信访、审计等核实资料，不作事实结论。',
@@ -466,7 +490,10 @@ export function buildReportData(
         '同步识别 1 起针对基层合规拆违的断章取义传言（建议核实澄清）及 1 类市政路灯/改造咨询（建议按非纪检受理范围归档并转民生参考），严守受理边界与留痕规范。',
       ]
 
-  const recommendations = collected ? [
+  const recommendations = focus ? [
+    '逐项复核公开原文、核查反馈与材料记录，保留核查过程及出处。',
+    '根据复核结论起草回应建议，明确拟回应事项、适用范围及依据，再按程序审核。',
+  ] : collected ? [
     '核对原帖上下文、时间与属地，将关键反映事项逐项列入人工核实清单。',
     '依据事项实际情况调取对应公示、业务台账及原始凭证，记录来源和核实结果。',
     '经人工核实后按程序选择转问题线索、交办核查、持续关注、澄清建议或非涉纪归档。',

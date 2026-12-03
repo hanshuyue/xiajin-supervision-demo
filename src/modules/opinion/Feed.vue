@@ -59,7 +59,8 @@ const sourceOptions = [
 const evOptions = [
   { value: 'all', label: '全部证据状态' },
   { value: 'snapshot', label: '仅看删帖/改文保全快照' },
-  { value: '原帖在架', label: '原帖在架' },
+  { value: '原帖在架', label: '原帖在架（样例）' },
+  { value: '采集时可访问', label: '采集时可访问' },
 ]
 
 const accOptions = [
@@ -76,8 +77,9 @@ const filtered = computed(() => {
     if (category.value !== 'all' && p.effectiveCategory !== category.value) return false
     if (tier.value !== 'all' && sourceById(p.sourceId).tier !== (tier.value as MediaTier)) return false
     if (sourceId.value !== 'all' && p.sourceId !== (sourceId.value as MediaSourceId)) return false
-    if (evidenceFilter.value === 'snapshot' && p.evidenceStatus === '原帖在架') return false
+    if (evidenceFilter.value === 'snapshot' && !p.evidenceStatus.startsWith('已')) return false
     if (evidenceFilter.value === '原帖在架' && p.evidenceStatus !== '原帖在架') return false
+    if (evidenceFilter.value === '采集时可访问' && p.evidenceStatus !== '采集时可访问') return false
     if (acceptanceFilter.value !== 'all' && p.effectiveAcceptance !== acceptanceFilter.value) return false
     if (!kw) return true
     const hay = `${p.title} ${p.content} ${p.townName} ${p.village || ''} ${p.sourceName} ${p.matchedWords.join(' ')}`.toLowerCase()

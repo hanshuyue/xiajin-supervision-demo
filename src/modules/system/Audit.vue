@@ -6,13 +6,13 @@ import { UiCard, UiTag, UiButton, UiEmpty, UiSelect } from '@/design/ui'
 import { useSystemStore } from '@/stores/system'
 import { roles } from '@/app/permissions'
 import { moduleOf, modules } from '@/app/modules'
-import { downloadText } from '@/app/download'
+import { downloadText, csvSafeCell } from '@/app/download'
 const system = useSystemStore()
 const q = ref(''), action = ref(''), mod = ref('')
 const acts = ['查看', '查询', '生成', '导出', '确认', '修改', '流转', '登录', '重置']
 const rows = computed(() => system.audit.filter(a => (!action.value || a.action === action.value) && (!mod.value || a.module === mod.value) && (!q.value || `${a.user}${a.target}${a.detail}`.includes(q.value))))
 const tone: Record<string, any> = { 查看: 'gray', 查询: 'blue', 生成: 'ai', 导出: 'gold', 确认: 'green', 修改: 'orange', 流转: 'red', 登录: 'gray', 重置: 'orange' }
-function exp() { downloadText('审计日志.csv', ['时间,用户,角色,模块,动作,对象,详情,资料标识', ...rows.value.map(a => [a.time, a.user, roles[a.role].name, moduleOf(a.module)?.title, a.action, a.target, a.detail, '样例/演示'].map(x => `"${String(x).replace(/"/g, '""')}"`).join(','))].join('\n'), 'text/csv;charset=utf-8'); system.log('system', '导出', '审计日志', `导出 ${rows.value.length} 条`) }
+function exp() { downloadText('审计日志.csv', ['时间,用户,角色,模块,动作,对象,详情,资料标识', ...rows.value.map(a => [a.time, a.user, roles[a.role].name, moduleOf(a.module)?.title, a.action, a.target, a.detail, '样例/演示'].map(csvSafeCell).join(','))].join('\n'), 'text/csv;charset=utf-8'); system.log('system', '导出', '审计日志', `导出 ${rows.value.length} 条`) }
 </script>
 <template>
   <div class="page">

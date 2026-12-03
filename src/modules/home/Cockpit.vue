@@ -70,7 +70,11 @@ watch(bottomDockRef, element => {
   if (!element || typeof ResizeObserver === 'undefined') return
   bottomObserver = new ResizeObserver(() => {
     const stage = stageRef.value
-    if (stage) stage.style.setProperty('--ck-attribution-bottom', `${stage.getBoundingClientRect().bottom - element.getBoundingClientRect().top + 8}px`)
+    if (stage) {
+      stage.style.setProperty('--ck-attribution-bottom', `${stage.getBoundingClientRect().bottom - element.getBoundingClientRect().top + 8}px`)
+      const strip = element.querySelector('.ck-bottom-strip')
+      if (strip) stage.style.setProperty('--ck-strip-height', `${strip.getBoundingClientRect().height}px`)
+    }
   })
   bottomObserver.observe(element)
 }, { flush: 'post' })
@@ -116,6 +120,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   topObserver?.disconnect()
   bottomObserver?.disconnect()
+  if (kpiRaf) window.cancelAnimationFrame(kpiRaf)
   if (clockTimer) clearInterval(clockTimer)
   if (tourTimer) clearInterval(tourTimer)
   document.removeEventListener('fullscreenchange', syncFs)
@@ -228,6 +233,29 @@ const kpis = computed(() => [
   { label: '全县超期督办', value: overdueTotal.value, unit: '项', sub: `任务超期 ${system.overdue.length} 项`, tone: '#C8601A', icon: AlarmClock, to: '/clues/linkage' },
   { label: '全县在办案卷', value: cs.cases.length, unit: '件', sub: `巡察问题 ${insp.issues.length} 项`, tone: '#687D7A', icon: Scale, to: '/cases/evidence' },
 ])
+
+// 平稳 400ms 等宽数字滚动（支持 prefers-reduced-motion 自动直达）
+const displayKpiValues = ref<number[]>(kpis.value.map(k => k.value))
+let kpiRaf = 0
+watch(() => kpis.value.map(k => k.value), targets => {
+  if (kpiRaf) { window.cancelAnimationFrame(kpiRaf); kpiRaf = 0 }
+  const reduced = typeof window === 'undefined' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  if (reduced || typeof window.requestAnimationFrame !== 'function') {
+    displayKpiValues.value = [...targets]
+    return
+  }
+  const from = displayKpiValues.value.length === targets.length ? [...displayKpiValues.value] : targets.map(() => 0)
+  const start = performance.now()
+  const duration = 400
+  const tickRoll = (now: number) => {
+    const p = Math.min(1, (now - start) / duration)
+    const eased = 1 - Math.pow(1 - p, 3)
+    displayKpiValues.value = targets.map((to, i) => Math.round((from[i] ?? 0) + (to - (from[i] ?? 0)) * eased))
+    if (p < 1) kpiRaf = window.requestAnimationFrame(tickRoll)
+    else kpiRaf = 0
+  }
+  kpiRaf = window.requestAnimationFrame(tickRoll)
+}, { immediate: true })
 
 // 单行专题研判摘要
 const chapterBrief = computed(() => {
@@ -458,9 +486,9 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
       <!-- 中央顶部：6 项核心 KPI + 五章叙事切换（带巡演光条） + 单行专题研判 -->
       <section ref="topOverlayRef" class="ck-top-overlay" aria-label="核心监督指标与五章叙事">
         <div class="ck-kpis">
-          <RouterLink v-for="k in kpis" :key="k.label" :to="k.to" :title="`${k.label}：${k.value}${k.unit}；${k.sub}；按当前专题范围统计`" class="ck-kpi" :style="{ '--kpi-tone': k.tone }">
+          <RouterLink v-for="(k, ki) in kpis" :key="k.label" :to="k.to" :title="`${k.label}：${k.value}${k.unit}；${k.sub}；按当前专题范围统计`" class="ck-kpi" :style="{ '--kpi-tone': k.tone }">
             <div class="k-head"><span class="k-ic"><component :is="k.icon" :size="12" /></span><span>{{ k.label }}</span><ChevronRight :size="11" class="k-ar" /></div>
-            <strong class="num">{{ k.value }}<small>{{ k.unit }}</small></strong>
+            <strong class="num">{{ displayKpiValues[ki] ?? k.value }}<small>{{ k.unit }}</small></strong>
             <span class="k-sub">{{ k.sub }}</span>
           </RouterLink>
         </div>
@@ -485,7 +513,7 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
             <button type="button" title="暂停巡演" @click="touring = false"><Pause :size="11" /></button>
             <button type="button" title="下一章" @click="stepChapter(1)"><ChevronRight :size="12" /></button>
           </div>
-          <p :title="`${businessDateLabel()} · ${chapterBrief}`">{{ chapterBrief }}</p>
+          <p :key="chapterBrief" class="cb-text" :title="`${businessDateLabel()} · ${chapterBrief}`">{{ chapterBrief }}</p>
           <div id="cockpit-weather" class="ck-weather-host" />
           <button v-if="selectedDomain" type="button" class="cb-chip" @click="selectedDomain = ''">{{ selectedDomain }} <X :size="11" /></button>
           <RouterLink v-if="selectedTown" :to="`/supervision/riskmap?town=${townName(selectedTown)}`" class="cb-go">下钻明细 ›</RouterLink>
@@ -602,14 +630,15 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
 
 <style scoped>
 .cockpit{position:relative;height:100dvh;width:100%;overflow:hidden;display:flex;flex-direction:column;background:var(--ck-frame);color:var(--text)}
-.cockpit.ck-dark{--ck-frame:#090C13;--ck-stage-bg:#0D121C;--ck-panel:linear-gradient(160deg,rgba(19,24,36,.92),rgba(11,15,24,.88));--ck-panel-solid:#121826;--ck-border:rgba(232,204,154,.24);--text:#EEF4FB;--text-2:#CBD6E6;--text-3:#A8B9CF;--line:rgba(255,255,255,.11);--surface:#121826;--red-25:rgba(184,28,40,.16);--red-50:rgba(184,28,40,.24);--red-line:rgba(245,139,151,.32);--map-hud-bg:rgba(18,24,38,.94);--map-hud-border:rgba(220,229,241,.20);--map-hud-ink:#EEF4FB;--risk-high:#FF7B87;--risk-mid:#FFB06C;--ok:#8FB6A7;--surface-2:rgba(255,255,255,.06);--surface-3:rgba(255,255,255,.10);color:#EEF4FB}
+.cockpit.ck-dark{--ck-frame:#090C13;--ck-stage-bg:#0D121C;--ck-panel:linear-gradient(160deg,rgba(19,24,36,.96),rgba(11,15,24,.94));--ck-panel-solid:#121826;--ck-border:rgba(232,204,154,.24);--text:#EEF4FB;--text-2:#CBD6E6;--text-3:#A8B9CF;--line:rgba(255,255,255,.11);--surface:#121826;--red-25:rgba(184,28,40,.16);--red-50:rgba(184,28,40,.24);--red-line:rgba(245,139,151,.32);--map-hud-bg:rgba(18,24,38,.96);--map-hud-border:rgba(220,229,241,.20);--map-hud-ink:#EEF4FB;--risk-high:#FF7B87;--risk-mid:#FFB06C;--ok:#8FB6A7;--surface-2:rgba(255,255,255,.06);--surface-3:rgba(255,255,255,.10);color:#EEF4FB}
 
 /* 顶部礼仪通栏 */
 .ck-head{position:relative;z-index:20;height:56px;flex:none;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px;padding:0 14px;background:var(--ck-panel);border-bottom:1px solid var(--ck-border);box-shadow:0 4px 16px rgba(24,14,14,.08)}
 .ck-head::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;background:linear-gradient(90deg,transparent 0%,var(--ck-plaque-rim) 50%,transparent 100%);pointer-events:none}
 .ck-hl,.ck-hr{display:flex;align-items:center;gap:6px;min-width:0}
 .ck-hr{justify-content:flex-end}
-.ck-plaque{display:inline-flex;align-items:center;gap:10px;height:44px;padding:0 26px;border-radius:0 0 18px 18px;margin-top:-12px;background:linear-gradient(135deg,var(--ck-plaque-start),var(--ck-plaque-end));color:#FFF8EB;border:1px solid var(--ck-plaque-rim);border-top:0;box-shadow:0 8px 22px rgba(120,14,22,.30)}
+.ck-plaque{position:relative;display:inline-flex;align-items:center;gap:10px;height:44px;padding:0 26px;border-radius:0 0 18px 18px;margin-top:-12px;background:linear-gradient(135deg,var(--ck-plaque-start),var(--ck-plaque-end));color:#FFF8EB;border:1px solid var(--ck-plaque-rim);border-top:0;box-shadow:0 8px 22px rgba(120,14,22,.30)}
+.ck-plaque::after{content:"";position:absolute;left:20px;right:20px;bottom:0;height:2px;border-radius:999px;background:linear-gradient(90deg,transparent,rgba(247,217,152,.92),transparent);animation:plaqueRim 4.4s ease-in-out infinite;pointer-events:none}
 .ck-plaque span{font-size:17px;font-weight:700;letter-spacing:.09em;white-space:nowrap}
 
 .ck-seg{display:inline-flex;padding:2px;border-radius:7px;background:var(--surface-3);border:1px solid var(--ck-border)}
@@ -686,7 +715,7 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
 .cb-clear:hover{color:var(--red)}
 
 /* 选中乡镇浮窗廉情体检卡 */
-.ck-spotlight{position:absolute;right:330px;top:156px;z-index:12;width:236px;padding:11px 12px;border-radius:10px;background:var(--ck-panel);border:1px solid var(--ck-plaque-rim);box-shadow:0 12px 30px rgba(24,14,14,.20);backdrop-filter:blur(18px);display:flex;flex-direction:column;gap:8px;animation:rise 200ms var(--ease)}
+.ck-spotlight{position:absolute;right:330px;top:156px;z-index:12;width:236px;padding:11px 12px;border-radius:10px;background:var(--ck-panel);border:1px solid var(--ck-plaque-rim);box-shadow:0 12px 30px rgba(24,14,14,.20);display:flex;flex-direction:column;gap:8px;animation:rise 200ms var(--ease)}
 .sp-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:6px;border-bottom:1px solid var(--line)}
 .sp-title{display:flex;align-items:center;gap:5px;min-width:0}
 .sp-ic{color:var(--red);flex:none}
@@ -719,7 +748,7 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
 .sp-btn.pri{background:var(--brand-grad);border-color:transparent;color:#fff}
 
 /* 左右悬浮面板 */
-.ck-rail{position:absolute;top:10px;bottom:10px;z-index:10;display:flex;flex-direction:column;gap:6px;padding:8px 11px;border-radius:10px;background:var(--ck-panel);border:1px solid var(--ck-border);box-shadow:0 10px 28px rgba(24,16,14,.14);overflow-y:auto;backdrop-filter:blur(18px);transition:transform 320ms var(--ease),opacity 260ms}
+.ck-rail{position:absolute;top:10px;bottom:10px;z-index:10;display:flex;flex-direction:column;gap:6px;padding:8px 11px;border-radius:10px;background:var(--ck-panel);border:1px solid var(--ck-border);box-shadow:0 10px 28px rgba(24,16,14,.14);overflow-y:auto;transition:transform 320ms var(--ease),opacity 260ms}
 .ck-left{left:14px;width:288px}
 .ck-right{right:14px;width:304px}
 
@@ -753,7 +782,8 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
 .ck-dark .rb-title a{color:#F2CF8D}
 
 .mini-donut{display:flex;align-items:center;gap:9px}
-.arc-btn{cursor:pointer;transition:opacity 180ms}
+.arc-btn{cursor:pointer;transform-origin:40px 40px;transition:opacity 200ms,transform 220ms var(--ease)}
+.arc-btn:hover{transform:scale(1.045)}
 .md-val{font-size:15px;font-weight:800;fill:var(--text)}
 .md-lbl{font-size:9px;fill:var(--text-3)}
 .mini-donut ul{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
@@ -770,7 +800,8 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
 .ci-top{display:flex;justify-content:space-between;font-size:12px;color:var(--text-2)}
 .ci-top b{color:var(--text);font-size:12px}
 .ci-bar{height:6px;border-radius:3px;background:color-mix(in srgb,var(--text-3) 20%,var(--surface-2));overflow:hidden}
-.ci-bar i{display:block;height:100%;border-radius:3px}
+.ci-bar i{position:relative;display:block;height:100%;border-radius:3px;overflow:hidden;transition:width 460ms var(--ease)}
+.ci-bar i::after,.tr-bar i::after{content:"";position:absolute;inset:0;width:45%;background:linear-gradient(90deg,transparent,rgba(255,248,225,.36),transparent);animation:barSheen 5.2s ease-in-out infinite}
 
 .t-rank{display:flex;flex-direction:column;gap:4px}
 .t-rank li{display:grid;grid-template-columns:16px 84px 1fr 38px;align-items:center;gap:6px;font-size:12px;padding:2px 4px;border-radius:5px;cursor:pointer;transition:background 150ms}
@@ -779,7 +810,7 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
 .t-rank li:nth-child(-n+3) .tr-no{background:var(--red);color:#fff}
 .tr-nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
 .tr-bar{height:6px;border-radius:3px;background:color-mix(in srgb,var(--text-3) 20%,var(--surface-2));overflow:hidden}
-.tr-bar i{display:block;height:100%;border-radius:3px;background:#E5BD54}
+.tr-bar i{position:relative;display:block;height:100%;border-radius:3px;background:#E5BD54;overflow:hidden;transition:width 460ms var(--ease)}
 .tr-bar i.high{background:var(--risk-high)}.tr-bar i.mid{background:var(--risk-mid)}
 .t-rank b{text-align:right;font-size:12px;color:var(--text-2)}
 
@@ -863,4 +894,9 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
 @media(min-width:1760px){.cockpit .ck-rail.issue-rail{--issue-rail-w:344px}}@media(max-width:1280px){.cockpit .ck-rail.issue-rail{--issue-rail-w:264px}}
 @media(max-width:1000px){.ck-left{display:none}.ck-top-overlay,.ck-bottom-strip,.ck-reticle{left:var(--ck-map-left);right:var(--ck-map-right)}.cockpit:not(.pure-map) :deep(.amap-wrap.fullbleed .hud-bar),.cockpit:not(.pure-map) :deep(.sandtable.fullbleed .hud-bar){left:var(--ck-map-left);right:var(--ck-map-right);flex-wrap:wrap}}
 @media(max-width:700px){.cockpit .ck-rail.issue-rail{display:none}.cockpit.map-selection:not(.pure-map) .ck-rail.issue-rail{display:flex;top:auto;left:10px;right:10px;bottom:10px;width:auto;height:30%}.ck-top-overlay{left:var(--ck-map-left);right:var(--ck-map-right)}.ck-bottom-strip,.ck-reticle{display:none}.cockpit:not(.pure-map) :deep(.amap-wrap.fullbleed .hud-bar),.cockpit:not(.pure-map) :deep(.sandtable.fullbleed .hud-bar){left:var(--ck-map-left);right:var(--ck-map-right);bottom:16px;justify-content:flex-end}.cockpit.map-selection:not(.pure-map) :deep(.amap-wrap.fullbleed .hud-bar),.cockpit.map-selection:not(.pure-map) :deep(.sandtable.fullbleed .hud-bar){bottom:calc(30% + 22px)}.cockpit :deep(.hud-legend){display:none}.cockpit :deep(.amap-crumb.fullbleed){top:190px}.cockpit :deep(.map-arrival.fullbleed){top:226px}}
+.cb-text{animation:briefFade 260ms var(--ease)}
+@keyframes plaqueRim{0%,100%{opacity:.42}50%{opacity:1}}
+@keyframes barSheen{0%,55%{transform:translateX(-140%)}100%{transform:translateX(280%)}}
+@keyframes briefFade{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){.ck-plaque::after,.ci-bar i::after,.tr-bar i::after,.cb-text{animation:none}}
 </style>

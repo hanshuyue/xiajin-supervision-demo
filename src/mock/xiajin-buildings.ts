@@ -563,4 +563,4 @@ export function getXiajinBuildings(): BuildingFootprint[] {
   return getXiajinScene().buildings
 }
 
-export const XIAJIN_BUILDING_COUNT = getXiajinScene().buildingCount
+export const getXiajinBuildingCount = () => getXiajinScene().buildingCount

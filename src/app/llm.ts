@@ -11,24 +11,37 @@ export async function* streamChat(messages: ChatMessage[], opts: { signal?: Abor
   })
   if (!res.ok || !res.body) throw new Error(`模型服务返回 ${res.status}`)
   const reader = res.body.getReader(), decoder = new TextDecoder()
-  let buf = ''
-  for (;;) {
-    const { value, done } = await reader.read()
-    if (done) break
-    buf += decoder.decode(value, { stream: true })
-    const lines = buf.split('\n'); buf = lines.pop() || ''
-    for (const line of lines) {
-      const t = line.trim()
-      if (!t.startsWith('data:')) continue
-      const data = t.slice(5).trim()
-      if (data === '[DONE]') return
-      try {
-        const delta = JSON.parse(data).choices?.[0]?.delta || {}
-        const r = delta.reasoning ?? delta.reasoning_content
-        if (r) yield { type: 'reasoning', text: r }
-        if (delta.content) yield { type: 'content', text: delta.content }
-      } catch { /* 忽略不完整片段 */ }
+  let buf = '', completed = false
+  function* parse(line: string): Generator<StreamChunk> {
+    const text = line.trim()
+    if (!text.startsWith('data:')) return
+    const data = text.slice(5).trim()
+    if (!data) return
+    if (data === '[DONE]') { completed = true; return }
+    const payload = JSON.parse(data)
+    if (payload.error) throw new Error('模型生成失败，请重试')
+    const choice = payload.choices?.[0]
+    const delta = choice?.delta || {}
+    const reasoning = delta.reasoning ?? delta.reasoning_content
+    if (reasoning) yield { type: 'reasoning', text: reasoning }
+    if (delta.content) yield { type: 'content', text: delta.content }
+    if (choice?.finish_reason === 'length' || choice?.finish_reason === 'content_filter') throw new Error('模型输出未完整结束，请重试')
+  }
+  try {
+    for (;;) {
+      const { value, done } = await reader.read()
+      buf += done ? decoder.decode() : decoder.decode(value, { stream: true })
+      const lines = buf.split('\n'); buf = lines.pop() || ''
+      for (const line of lines) { yield* parse(line); if (completed) return }
+      if (done) {
+        if (buf.trim()) yield* parse(buf)
+        if (!completed) throw new Error('模型连接提前结束，结果不完整，请重试')
+        return
+      }
     }
+  } finally {
+    await reader.cancel().catch(() => {})
+    reader.releaseLock()
   }
 }
 /** 连通性检测：发一个极短请求，3 秒内成功即视为可用。 */

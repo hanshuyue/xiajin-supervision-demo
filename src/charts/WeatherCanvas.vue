@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, onActivated, onDeactivated, ref, watch } from 'vue'
 import type { WeatherKind } from '@/services/weather'
 
 /**
@@ -17,6 +17,13 @@ const props = withDefaults(defineProps<{
 })
 
 const canvasEl = ref<HTMLCanvasElement | null>(null)
+let active = true
+function stopAnimation() { if (rafId) window.cancelAnimationFrame(rafId); rafId = 0 }
+function syncAnimation() {
+  stopAnimation()
+  if (active && !document.hidden && props.enabled && props.weather !== 'clear') rafId = window.requestAnimationFrame(renderFrame)
+  else { const el = canvasEl.value; el?.getContext('2d')?.clearRect(0, 0, el.width, el.height) }
+}
 
 interface Particle {
   x: number
@@ -111,11 +118,8 @@ function resizeCanvas() {
 }
 
 function renderFrame(ts: number) {
+  if (!active || document.hidden || !props.enabled || props.weather === 'clear') { rafId = 0; return }
   rafId = window.requestAnimationFrame(renderFrame)
-  if (document.hidden || props.enabled === false) {
-    lastTs = ts
-    return
-  }
   const el = canvasEl.value
   if (!el || w < 2 || h < 2) return
   const ctx = el.getContext('2d')
@@ -287,10 +291,16 @@ onMounted(() => {
     ro = new ResizeObserver(resizeCanvas)
     ro.observe(canvasEl.value)
   }
-  rafId = window.requestAnimationFrame(renderFrame)
+  syncAnimation()
+  document.addEventListener('visibilitychange', syncAnimation)
 })
 
+watch(() => [props.weather, props.enabled], syncAnimation)
+onActivated(() => { active = true; syncAnimation() })
+onDeactivated(() => { active = false; stopAnimation() })
+
 onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', syncAnimation)
   if (rafId) window.cancelAnimationFrame(rafId)
   ro?.disconnect()
 })

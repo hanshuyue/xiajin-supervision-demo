@@ -9,6 +9,8 @@ import OpinionEvidenceDrawer from './components/OpinionEvidenceDrawer.vue'
 import DispositionModal from './components/DispositionModal.vue'
 import TopicAdjustModal from './components/TopicAdjustModal.vue'
 import SimulatePostModal from './components/SimulatePostModal.vue'
+import OpinionWorkflowPanel from './components/OpinionWorkflowPanel.vue'
+import OpinionScopeBar from './components/OpinionScopeBar.vue'
 import { useOpinionStore, type EnrichedTopic } from '@/stores/opinion'
 import { opinionCategories, type OpinionCategory } from '@/mock/opinion'
 import type { OpinionAgentMode } from '@/engines/opinion-agent'
@@ -21,6 +23,8 @@ const store = useOpinionStore()
 const bucket = ref<'pending' | 'handled' | 'historical'>('pending')
 const selectedCat = ref<'all' | OpinionCategory>('all')
 const query = ref('')
+const stageFilter = ref('all')
+const workId = ref<string | null>(null)
 const highlightTopicId = ref<string | null>(null)
 
 const drawerOpen = ref(false)
@@ -46,9 +50,20 @@ function launchAgent(mode: OpinionAgentMode, topicId: string | null = null) {
 function resetFilter() {
   selectedCat.value = 'all'
   query.value = ''
+  stageFilter.value = 'all'
 }
 
-watch(() => route.query, q => {
+watch(() => [route.path, route.query] as const, ([path, q]) => {
+  // KeepAlive 中的页面仍会接收路由变化，仅当前列表页可以打开自己的浮层。
+  if (path !== '/opinion/alerts') {
+    drawerOpen.value = false
+    disposeOpen.value = false
+    adjustOpen.value = false
+    simOpen.value = false
+    return
+  }
+  stageFilter.value = typeof q.stage === 'string' ? q.stage : 'all'
+  selectedCat.value = 'all'
   if (q.cat && opinionCategories.some(c => c.key === q.cat)) {
     selectedCat.value = q.cat as OpinionCategory
   }
@@ -57,7 +72,9 @@ watch(() => route.query, q => {
     if (t) {
       bucket.value = t.statusBucket
       selectedCat.value = 'all'
+      query.value = ''
       highlightTopicId.value = t.id
+      workId.value = t.id
       drawerListIds.value = t.posts.map(p => p.id)
       drawerPostId.value = t.primaryPost.id
       drawerOpen.value = true
@@ -66,13 +83,13 @@ watch(() => route.query, q => {
 }, { immediate: true })
 
 const tabs = computed(() => [
-  { value: 'pending', label: '待研判', count: store.pendingTopics.length },
-  { value: 'handled', label: '已处置', count: store.handledTopics.length },
-  { value: 'historical', label: '历史沉底（超30天）', count: store.historicalTopics.length },
+  { value: 'pending', label: '在办事件', count: store.topics.filter(t => t.statusBucket === 'pending').length },
+  { value: 'handled', label: '已办结 / 归档', count: store.handledTopics.length },
+  { value: 'historical', label: '历史办结记录', count: store.historicalTopics.length },
 ])
 
 const bucketList = computed(() => {
-  if (bucket.value === 'pending') return store.pendingTopics
+  if (bucket.value === 'pending') return store.topics.filter(t => t.statusBucket === 'pending')
   if (bucket.value === 'handled') return store.handledTopics
   return store.historicalTopics
 })
@@ -90,6 +107,9 @@ const railItems = computed(() => [
 const filtered = computed(() => {
   const kw = query.value.trim().toLowerCase()
   return bucketList.value.filter(t => {
+    if (stageFilter.value === 'overdue' && !t.overdue) return false
+    if (stageFilter.value === 'today' && t.firstSeen !== store.referenceDate) return false
+    if (!['all', 'overdue', 'today'].includes(stageFilter.value) && t.stage !== stageFilter.value) return false
     if (selectedCat.value !== 'all' && t.category !== selectedCat.value) return false
     if (!kw) return true
     const hay = `${t.title} ${t.summary} ${t.townName} ${t.village || ''} ${t.entities.people.join(' ')} ${t.entities.codes.join(' ')} ${t.entities.companies.join(' ')}`.toLowerCase()
@@ -121,6 +141,10 @@ function reopen(t: EnrichedTopic) {
 
 <template>
   <div class="alerts-page">
+    <OpinionScopeBar />
+    <div class="stage-filters" aria-label="办理阶段筛选">
+      <button v-for="stage in ['all','待研判','待交办','核查中','待复核','持续关注','overdue']" :key="stage" type="button" :aria-pressed="stageFilter === stage" @click="stageFilter = stage; bucket = 'pending'">{{ stage === 'all' ? '全部阶段' : stage === 'overdue' ? '超期事项' : stage }}</button>
+    </div>
     <div class="top-bar">
       <UiTabs v-model="bucket" :items="tabs" />
       <div class="tb-right">
@@ -185,6 +209,7 @@ function reopen(t: EnrichedTopic) {
               <UiTag v-else tone="gray">日常参考</UiTag>
               <UiTag v-if="t.snapshotCount" tone="red" size="sm" :icon="ShieldAlert">含 {{ t.snapshotCount }} 份保全快照</UiTag>
               <span class="ac-outline-tag">{{ t.acceptance }}</span>
+              <UiTag :tone="t.overdue ? 'red' : 'blue'">{{ t.stage }}{{ t.overdue ? ' · 超期' : '' }}</UiTag>
               <span class="ac-ctx">{{ t.category }} · {{ t.townName }}{{ t.village ? ` · ${t.village}` : '' }}</span>
             </div>
             <span class="ac-time num">首发 {{ t.firstSeen }} · 最新 {{ t.lastSeen }}</span>
@@ -246,6 +271,7 @@ function reopen(t: EnrichedTopic) {
               </UiButton>
             </div>
             <div class="acf-r">
+              <UiButton size="sm" variant="secondary" @click="workId = workId === t.id ? null : t.id">{{ workId === t.id ? '收起工作单' : '事件工作单' }}</UiButton>
               <UiButton v-if="t.statusBucket === 'handled'" size="sm" variant="ghost" :icon="RotateCcw" @click="reopen(t)">
                 恢复待研判
               </UiButton>
@@ -254,6 +280,7 @@ function reopen(t: EnrichedTopic) {
               </UiButton>
             </div>
           </footer>
+          <OpinionWorkflowPanel v-if="workId === t.id" :topic-id="t.id" />
         </article>
       </section>
     </div>
@@ -272,6 +299,7 @@ function reopen(t: EnrichedTopic) {
 </template>
 
 <style scoped>
+.stage-filters{display:flex;gap:8px;flex-wrap:wrap}.stage-filters button{padding:7px 12px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--text-2)}.stage-filters button[aria-pressed=true]{color:var(--red);border-color:var(--red-line);background:var(--red-50)}
 .alerts-page{display:flex;flex-direction:column;gap:14px}
 .top-bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
 .tb-right{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
