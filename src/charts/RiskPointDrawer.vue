@@ -4,15 +4,16 @@ import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   X, MapPin, ArrowUpRight, Send, CheckCircle2, Orbit, ShieldAlert,
-  Link2, Sparkles, Clock3, Building2,
+  Link2, Sparkles, Clock3, Building2, BellRing, FilePenLine, Bot,
 } from 'lucide-vue-next'
 import type { RiskItem } from '@/stores/risk'
 import { domainColors } from '@/stores/risk'
 import { useSupervisionStore } from '@/stores/supervision'
 import { useSystemStore } from '@/stores/system'
+import { requestDossier } from '@/app/useDossierAgent'
 import { townName } from '@/mock/geo'
 import { addDays } from '@/engines/deadline'
-import { today } from '@/stores/persist'
+import { nowText, today } from '@/stores/persist'
 import { toast } from '@/app/toast'
 
 const props = defineProps<{
@@ -27,6 +28,7 @@ const emit = defineEmits<{
   close: []
   'toggle-orbit': []
   dispatched: [item: RiskItem]
+  'open-ai': [subject: string]
 }>()
 
 const router = useRouter()
@@ -38,9 +40,19 @@ const showDispatchForm = ref(false)
 const assignee = ref('')
 const deadline = ref('')
 const note = ref('')
+const urgedMap = ref<Record<string, string>>({})
+const showDirectiveForm = ref(false)
+const directiveText = ref('')
+const directivesMap = ref<Record<string, { text: string; time: string; user: string }>>({})
+const directivePresets = [
+  '请于 3 个工作日内核实资金去向与村级决议程序并报结果。',
+  '请联合相关业务室调取银行流水及合同原件交叉印证。',
+]
 
 watch(() => props.item?.id, () => {
   showDispatchForm.value = false
+  showDirectiveForm.value = false
+  directiveText.value = ''
   if (!props.item) return
   assignee.value = props.item.town ? `${townName(props.item.town)}纪委` : '监督检查室'
   deadline.value = addDays(today(), props.item.level === 'high' ? 7 : 15)
@@ -48,6 +60,36 @@ watch(() => props.item?.id, () => {
 }, { immediate: true })
 
 const existingTask = computed(() => (props.item ? system.taskFor(props.item.id) : undefined))
+const currentUrgedAt = computed(() => existingTask.value ? urgedMap.value[existingTask.value.id] : '')
+const currentDirective = computed(() => props.item ? directivesMap.value[props.item.id] : undefined)
+
+function urgeExistingTask() {
+  if (!existingTask.value) return
+  const t = existingTask.value
+  const at = nowText()
+  urgedMap.value[t.id] = at.slice(11, 16)
+  system.log(t.module, '流转', t.id, `驾驶舱原地催办：督促「${t.assignee}」加快核查进度（期限 ${t.deadline}）`)
+  toast(`已向「${t.assignee}」发送催办提醒并写入审计留痕`, 'ok')
+}
+
+function saveDirective() {
+  if (!props.item) return
+  const text = directiveText.value.trim()
+  if (!text) return
+  const mod = props.item.domain === '信访线索' ? 'clues' : props.item.domain === '涉纪舆情' ? 'opinion' : 'supervision'
+  directivesMap.value[props.item.id] = { text, time: nowText().slice(5, 16), user: system.user }
+  system.log(mod, '确认', props.item.id, `领导批示留痕：${text}`)
+  showDirectiveForm.value = false
+  directiveText.value = ''
+  toast('批示意见已登记留痕', 'ok')
+}
+
+function startDossier() {
+  if (!props.item) return
+  const subject = props.item.village || props.item.dept || (props.item.town ? townName(props.item.town) : props.item.title.slice(0, 8))
+  requestDossier(subject)
+  emit('open-ai', subject)
+}
 
 const steps = computed(() => {
   const task = existingTask.value
@@ -151,7 +193,7 @@ function goDetail(path: string) {
       <p>{{ item.ruleSummary }}</p>
     </div>
 
-    <!-- 现场一键交办核查 -->
+    <!-- 现场一键交办核查 / 原地催办 / 领导批示 / 全景研判 -->
     <div class="rp-dispatch">
       <div v-if="existingTask" class="rp-task-hit">
         <CheckCircle2 :size="14" class="rp-ok" />
@@ -159,11 +201,22 @@ function goDetail(path: string) {
           <strong>已转核查任务 {{ existingTask.id }}（{{ existingTask.status }}）</strong>
           <small>承办：{{ existingTask.assignee }} · 期限 {{ existingTask.deadline }}</small>
         </div>
-        <button type="button" class="rp-link-btn" @click="goDetail(`/home/tasks?id=${existingTask.id}`)">办理 ›</button>
+        <div class="rp-task-acts">
+          <button
+            v-if="existingTask.status === '处理中'"
+            type="button"
+            class="rp-urge-btn"
+            :class="{ done: Boolean(currentUrgedAt) }"
+            @click="urgeExistingTask"
+          >
+            <BellRing :size="11" />{{ currentUrgedAt ? '已催办' : '催办' }}
+          </button>
+          <button type="button" class="rp-link-btn" @click="goDetail(`/home/tasks?id=${existingTask.id}`)">办理 ›</button>
+        </div>
       </div>
 
       <template v-else>
-        <div v-if="!showDispatchForm" class="rp-act-row">
+        <div v-if="!showDispatchForm" class="rp-act-row" :class="{ single: inline }">
           <button type="button" class="rp-btn pri" @click="showDispatchForm = true"><Send :size="13" />现场确认 · 派发核查督办</button>
           <button v-if="!inline" type="button" class="rp-btn" :class="{ on: orbiting }" title="围绕该点位低空 360° 环绕特写" @click="emit('toggle-orbit')">
             <Orbit :size="13" />{{ orbiting ? '停止环绕' : '低空环绕' }}
@@ -190,6 +243,30 @@ function goDetail(path: string) {
           </div>
         </div>
       </template>
+
+      <div class="rp-quick-row">
+        <button type="button" class="rp-btn ai-call" @click="startDossier"><Bot :size="13" />智能全景研判</button>
+        <button type="button" class="rp-btn" :class="{ on: showDirectiveForm }" @click="showDirectiveForm = !showDirectiveForm">
+          <FilePenLine :size="13" />{{ currentDirective ? '追加批示' : '领导批示' }}
+        </button>
+      </div>
+
+      <div v-if="currentDirective" class="rp-directive-card">
+        <div class="rp-sec-h"><span><FilePenLine :size="11" />最新批示留痕</span><small>{{ currentDirective.user }} · {{ currentDirective.time }}</small></div>
+        <p>{{ currentDirective.text }}</p>
+      </div>
+
+      <div v-if="showDirectiveForm" class="rp-form">
+        <div class="rp-sec-h"><span>登记领导批示意见</span><small>提交后写入审计日志</small></div>
+        <div class="rp-presets">
+          <button v-for="p in directivePresets" :key="p" type="button" @click="directiveText = p">{{ p }}</button>
+        </div>
+        <textarea v-model="directiveText" rows="2" placeholder="输入批示意见，如：请督促镇纪委限期核实并反馈…" />
+        <div class="rp-form-acts">
+          <button type="button" class="rp-btn" @click="showDirectiveForm = false">取消</button>
+          <button type="button" class="rp-btn pri" :disabled="!directiveText.trim()" @click="saveDirective">确认留痕</button>
+        </div>
+      </div>
     </div>
 
     <!-- 跨模块一案到底穿透联动 -->
@@ -288,6 +365,22 @@ function goDetail(path: string) {
 .rp-drawer.dark .rp-box p{color:#CBD5E1}
 
 .rp-act-row{display:grid;grid-template-columns:1.45fr 1fr;gap:6px}
+.rp-act-row.single{grid-template-columns:1fr}
+.rp-dispatch{display:flex;flex-direction:column;gap:6px}
+.rp-quick-row{display:grid;grid-template-columns:1.25fr 1fr;gap:6px}
+.rp-btn.ai-call{background:rgba(184,28,40,.08);border-color:rgba(184,28,40,.28);color:#9E121B}
+.rp-drawer.dark .rp-btn.ai-call{background:rgba(242,207,141,.14);border-color:rgba(242,207,141,.38);color:#F2CF8D}
+.rp-task-acts{display:inline-flex;align-items:center;gap:4px;flex:none}
+.rp-urge-btn{display:inline-flex;align-items:center;gap:3px;height:24px;padding:0 7px;border-radius:5px;background:rgba(217,119,6,.16);border:1px solid rgba(217,119,6,.36);color:#B45309;font-size:11px;font-weight:700;cursor:pointer}
+.rp-urge-btn:hover{background:#D97706;color:#fff}
+.rp-urge-btn.done{background:rgba(35,120,83,.14);border-color:rgba(35,120,83,.3);color:#15803D}
+.rp-drawer.dark .rp-urge-btn{color:#FDBA74;background:rgba(245,158,11,.18);border-color:rgba(245,158,11,.36)}
+.rp-directive-card{padding:7px 9px;border-radius:7px;background:rgba(202,138,4,.09);border:1px solid rgba(202,138,4,.26)}
+.rp-directive-card p{margin:0;font-size:11.5px;line-height:1.5;color:inherit}
+.rp-presets{display:flex;flex-direction:column;gap:4px}
+.rp-presets button{text-align:left;font-size:10.5px;padding:4px 6px;border-radius:5px;background:rgba(0,0,0,.04);border:1px solid rgba(0,0,0,.08);color:inherit;cursor:pointer}
+.rp-presets button:hover{border-color:#B81C28;color:#B81C28}
+.rp-drawer.dark .rp-presets button{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.1)}
 .rp-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;height:30px;padding:0 9px;border-radius:7px;font-size:11.5px;font-weight:600;background:rgba(0,0,0,.05);border:1px solid rgba(0,0,0,.1);color:inherit;transition:all 160ms;cursor:pointer}
 .rp-btn:hover,.rp-btn.on{border-color:#B81C28;color:#B81C28;background:rgba(184,28,40,.08)}
 .rp-btn.pri{background:linear-gradient(135deg,#C91519,#9E121B);border-color:transparent;color:#FFF8EB;box-shadow:0 4px 12px rgba(160,16,24,.26)}

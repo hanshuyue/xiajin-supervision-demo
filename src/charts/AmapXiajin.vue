@@ -2,7 +2,7 @@
 import './map-hud.css'
 import { fitProjectedMap } from './map-screen-fit'
 import { computed, onActivated, onBeforeUnmount, onMounted, onDeactivated, ref, watch } from 'vue'
-import { Radio, LoaderCircle, ChevronRight, MapPin } from 'lucide-vue-next'
+import { Radio, LoaderCircle, ChevronRight, MapPin, Layers, RotateCcw, Plus, Minus, Compass } from 'lucide-vue-next'
 import { loadAmap } from '@/app/amap'
 import { towns, divisionLabel, townName } from '@/mock/geo'
 import {
@@ -60,6 +60,12 @@ const props = withDefaults(defineProps<{
   mode: AmapLayerMode
   forceDark?: boolean
   compact?: boolean
+  compactHud?: boolean
+  showWeather?: boolean
+  defaultHeat?: boolean
+  defaultCleanPoi?: boolean
+  autoArcs?: boolean
+  autoRadar?: boolean
   hudTarget?: string
   weatherTarget?: string
   fullbleed?: boolean
@@ -71,6 +77,12 @@ const props = withDefaults(defineProps<{
   showDetail: true,
   forceDark: false,
   compact: false,
+  compactHud: false,
+  showWeather: true,
+  defaultHeat: false,
+  defaultCleanPoi: false,
+  autoArcs: false,
+  autoRadar: false,
   fullbleed: false,
   legend: true,
 })
@@ -106,13 +118,21 @@ const showPlaceNames = defineModel<boolean>('showPlaceNames', { default: true })
 const layers = ref({
   buildings: showBuildings.value,
   borders: true,
-  heat: false,
-  arcs: false,
-  radar: false,
+  heat: props.defaultHeat,
+  arcs: props.autoArcs,
+  radar: props.autoRadar,
   pins: true,
   riskPoints: true,
   placeNames: showPlaceNames.value,
 })
+const hudDrawerOpen = ref(false)
+const modeLabel = computed(() => ({ 'amap-3d': '三维实景', 'amap-sat': '卫星影像', 'amap-road': '电子路网', 'amap-night': '暗夜态势' })[props.mode] || '三维实景')
+function onDocClickHud(e: MouseEvent) {
+  if (!hudDrawerOpen.value) return
+  if (!(e.target as HTMLElement)?.closest?.('.hud-bar.is-compact-hud')) hudDrawerOpen.value = false
+}
+watch(() => props.autoArcs, on => { layers.value.arcs = Boolean(on) })
+watch(() => props.autoRadar, on => { layers.value.radar = Boolean(on) })
 watch([showBuildings, showPlaceNames], ([buildings, placeNames]) => { layers.value.buildings = buildings; layers.value.placeNames = placeNames })
 watch(() => [layers.value.buildings, layers.value.placeNames], ([buildings, placeNames]) => { showBuildings.value = buildings!; showPlaceNames.value = placeNames! })
 
@@ -173,6 +193,7 @@ let satLayer: any = null
 let roadNetLayer: any = null
 let buildingGl: AmapBuildingLayerHandle | null = null
 let countyBackdrop: any = null
+let countyHalo: any = null
 let countyBorder: any = null
 let internalBorderLines: any[] = []
 let internalBordersBuilt = false
@@ -199,11 +220,11 @@ function markInteracting() {
 }
 
 function levelColor(level: RiskLevel | null, dark: boolean) {
-  // 去掉大块强饱和底色，仅保留极柔和的底纹与清晰边界色
-  if (level === 'high') return { fill: dark ? '#C9383E' : '#C9383E', opacity: dark ? 0.08 : 0.055, stroke: dark ? '#F29CA0' : '#B8282E' }
-  if (level === 'mid') return { fill: dark ? '#D97B38' : '#D98642', opacity: dark ? 0.07 : 0.045, stroke: dark ? '#F2BF8A' : '#C87228' }
-  if (level === 'low') return { fill: dark ? '#C4A03C' : '#CFA94E', opacity: dark ? 0.05 : 0.035, stroke: dark ? '#E8D284' : '#B58D32' }
-  return { fill: dark ? '#1E3A5F' : '#8C7A65', opacity: dark ? 0.04 : 0.02, stroke: dark ? '#67B8C8' : '#7B7368' }
+  // 温和通透的宣瓷/暗夜分级着墨，既有空间热力层次又不遮挡底图肌理
+  if (level === 'high') return { fill: dark ? '#DC2626' : '#C91519', opacity: dark ? 0.16 : 0.11, stroke: dark ? '#F87171' : '#B8232A' }
+  if (level === 'mid') return { fill: dark ? '#F59E0B' : '#DF792B', opacity: dark ? 0.13 : 0.085, stroke: dark ? '#FBBF24' : '#C87228' }
+  if (level === 'low') return { fill: dark ? '#EAB308' : '#CFA94E', opacity: dark ? 0.09 : 0.055, stroke: dark ? '#FDE047' : '#B58D32' }
+  return { fill: dark ? '#1E3A5F' : '#8C7A65', opacity: dark ? 0.055 : 0.025, stroke: dark ? '#67B8C8' : '#7B7368' }
 }
 
 function pinDot(level: RiskLevel | null) {
@@ -445,7 +466,8 @@ function redrawOverlays() {
   const dark = isDark.value
   const feat: string[] = ['bg', 'road']
   if (layers.value.buildings) feat.push('building')
-  if (layers.value.placeNames) feat.push('point')
+  // 驾驶舱全县宏观视图默认隐去高德日常杂项 POI，避免与监督标位争抢焦点；下钻镇街后完整显示
+  if (layers.value.placeNames && (!props.defaultCleanPoi || Boolean(props.selected))) feat.push('point')
   const featuresKey = feat.join(',')
   if (featuresKey !== lastFeaturesKey) {
     map.setFeatures(feat)
@@ -466,19 +488,43 @@ function redrawOverlays() {
   buildingGl?.setFocusedBuilding(focusedRisk.value?.locationTarget?.modelBuilding || null)
   syncWebglFx()
 
-  // A hole follows the complete county boundary; outside geography is softened only.
-  const backdropStyle = { fillColor: dark ? '#080E1A' : '#EEF2EC', fillOpacity: dark ? .54 : .40, strokeOpacity: 0 }
+  // 县域聚光灯反向蒙版：县界之外柔和压暗/宣纸淡化，将夏津版图作为核心沙盘托出
+  const backdropStyle = {
+    fillColor: dark ? '#070C18' : '#F2ECE3',
+    fillOpacity: props.selected ? (dark ? 0.48 : 0.44) : (dark ? 0.72 : 0.68),
+    strokeOpacity: 0,
+  }
   if (countyBackdrop) countyBackdrop.setOptions(backdropStyle)
   else {
     countyBackdrop = new AMapRef.Polygon({ path: [[[110, 42], [122, 42], [122, 32], [110, 32]], countyOutlineLngLat], ...backdropStyle, zIndex: 9, bubble: true })
     map.add(countyBackdrop)
   }
 
-  // 1. 夏津县精准外轮廓线（广域羽化光圈由 WebGL GPU 零开销绘制，避免高德粗描边多边形在缩放时 CPU 重复剖分）
+  // 1. 夏津县外轮廓礼仪微光环 + 精准外轮廓线
+  const haloOpts = {
+    strokeColor: dark ? '#38BDF8' : '#D99B43',
+    strokeWeight: 6.5,
+    strokeOpacity: dark ? 0.28 : 0.24,
+  }
+  if (countyHalo) {
+    countyHalo.setOptions(haloOpts)
+  } else {
+    countyHalo = new AMapRef.Polygon({
+      path: countyOutlineLngLat,
+      fillColor: 'transparent',
+      fillOpacity: 0,
+      ...haloOpts,
+      lineJoin: 'round',
+      zIndex: 34,
+      bubble: true,
+    })
+    map.add(countyHalo)
+  }
+
   const borderOpts = {
     strokeColor: dark ? '#67E8F9' : '#B8232A',
-    strokeWeight: 2.3,
-    strokeOpacity: 0.94,
+    strokeWeight: 2.4,
+    strokeOpacity: 0.96,
   }
   if (countyBorder) {
     countyBorder.setOptions(borderOpts)
@@ -821,18 +867,23 @@ watch(orbiting, on => {
 
 onMounted(() => {
   void initMap()
-  void loadWeather(weatherLocId.value, false)
+  if (props.showWeather) void loadWeather(weatherLocId.value, false)
+  document.addEventListener('click', onDocClickHud)
 })
 onActivated(() => { buildingGl?.resume(); map?.resize?.(); if (viewIntent === 'scope') syncScopeCamera(true) })
 onDeactivated(() => { orbiting.value = false; buildingGl?.pause() })
 onBeforeUnmount(() => {
   disposing = true
+  document.removeEventListener('click', onDocClickHud)
   stopViewportObserver?.()
   unbindMouseCamera?.()
   if (interactTimer) clearTimeout(interactTimer)
   if (orbitTimer) clearInterval(orbitTimer)
   if (buildingGl) { buildingGl.destroy(); buildingGl = null }
   if (map) { map.destroy(); map = null }
+  countyBackdrop = null
+  countyHalo = null
+  countyBorder = null
   internalBordersBuilt = false
   internalBorderDark = null
   lastFeaturesKey = ''
@@ -852,7 +903,7 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- 气象胶囊与夏津县天气预报查询浮窗（常驻可查） -->
-    <Teleport defer :to="weatherTarget || 'body'" :disabled="!weatherTarget">
+    <Teleport v-if="showWeather" defer :to="weatherTarget || 'body'" :disabled="!weatherTarget">
     <SolarWeatherHud
       v-if="ready"
       :forecast="forecast"
@@ -877,7 +928,7 @@ onBeforeUnmount(() => {
         type="button"
         :class="{ cur: !focusedRisk }"
         @click="backToTown"
-      >{{ townName(focusedRisk?.town || selected || '') }}</button>
+      >{{ (focusedRisk?.town || selected) ? townName(focusedRisk?.town || selected || '') : '县直部门' }}</button>
       <template v-if="focusedRisk">
         <ChevronRight :size="12" />
         <span class="cur-pt"><MapPin :size="11" />{{ focusedRisk.village || focusedRisk.siteName || focusedRisk.domain }}</span>
@@ -925,7 +976,7 @@ onBeforeUnmount(() => {
 
     <!-- 底部悬浮 HUD：左图例/图层 + 右镜头/底图模式切换 -->
     <Teleport defer :to="hudTarget || 'body'" :disabled="!hudTarget">
-    <div v-if="legend" class="hud-bar map-hud">
+    <div v-if="legend" class="hud-bar map-hud" :class="{ 'is-compact-hud': compactHud, 'drawer-open': hudDrawerOpen }">
       <div class="hud-legend">
         <div class="hl-head">
           <strong>风险分级</strong>
@@ -937,11 +988,24 @@ onBeforeUnmount(() => {
           <span><i class="l" />黄 1–2 条</span>
           <span><i class="n" />平稳</span>
         </div>
+      </div>
 
+      <div v-if="compactHud" class="hud-compact-bar">
+        <button type="button" class="hc-pill" :class="{ on: hudDrawerOpen }" :aria-expanded="hudDrawerOpen" @click.stop="hudDrawerOpen = !hudDrawerOpen">
+          <Layers :size="13" /><span>{{ modeLabel }} · 图层</span>
+        </button>
+        <div class="hc-mini-nav" role="group" aria-label="快捷镜头控制">
+          <button type="button" :class="{ on: mouseRotate }" :title="mouseRotate ? '当前左键旋转，点击切回左键平移' : '当前左键平移，点击切换左键旋转'" @click.stop="mouseRotate = !mouseRotate">
+            <Compass :size="13" /><span>{{ mouseRotate ? '旋转' : '平移' }}</span>
+          </button>
+          <button type="button" title="还原当前视角" aria-label="还原视角" @click.stop="resetView"><RotateCcw :size="13" /></button>
+          <button type="button" title="放大" @click.stop="changeZoom(1)"><Plus :size="13" /></button>
+          <button type="button" title="缩小" @click.stop="changeZoom(-1)"><Minus :size="13" /></button>
+        </div>
       </div>
 
       <MapCameraControls v-model:mouse-rotate="mouseRotate" :tilt="cameraTilt" :bearing="cameraBearing" @tilt="setTilt" @bearing="setBearing" @zoom="changeZoom" @pan="panMap" @reset="resetView" />
-      <section class="hud-ctrl map-settings-panel" aria-label="地图工具">
+      <section v-show="!compactHud || hudDrawerOpen" class="hud-ctrl map-settings-panel" aria-label="地图工具">
         <div class="map-settings-row"><strong class="map-settings-title">地图底图</strong>
           <div class="hc-seg primary" role="group" aria-label="底图切换">
             <button type="button" :class="{ on: mode === 'amap-3d' }" @click="emit('update:mode', 'amap-3d')">三维实景</button>
@@ -1114,5 +1178,7 @@ onBeforeUnmount(() => {
 :deep(.amap-hq-pin.dark .ah-txt){color:#F7D998;text-shadow:0 0 3px rgba(6,10,20,.96),0 0 6px rgba(0,0,0,.92)}
 
 @keyframes pinRipple{0%{opacity:.78;transform:scale(.82)}80%{opacity:0;transform:scale(1.85)}100%{opacity:0}}
-.amap-wrap :deep(.amap-issue-group){display:flex;align-items:center;gap:8px;min-height:34px;padding:6px 10px;background:#fffdfb;border:1px solid #b81c28;border-radius:8px;box-shadow:0 3px 12px #84202024;color:#8f1822;font:600 13px var(--font);white-space:nowrap}.amap-wrap :deep(.amap-issue-group b){background:#b81c28;color:white;border-radius:5px;padding:1px 5px}.amap-wrap :deep(.amap-issue-group:hover){background:#fff0ed}.hud-bar{gap:8px}.hl-head,.hl-ramp{font-size:12px}
+.amap-wrap :deep(.amap-issue-group){display:flex;align-items:center;gap:6px;min-height:28px;padding:4px 8px;background:#fffdfb;border:1px solid #b81c28;border-radius:7px;box-shadow:0 3px 10px #84202024;color:#8f1822;font:600 12px var(--font);white-space:nowrap}.amap-wrap :deep(.amap-issue-group b){background:#b81c28;color:white;border-radius:4px;padding:1px 5px;font-size:11px}.amap-wrap :deep(.amap-issue-group:hover){background:#fff0ed}.hud-bar{gap:8px}.hl-head,.hl-ramp{font-size:12px}
+.amap-wrap.is-dark :deep(.amap-logo img){filter:brightness(1.45) contrast(1.06);opacity:.86}
+.amap-wrap.is-dark :deep(.amap-copyright){color:rgba(216,228,244,.78)!important;text-shadow:0 1px 2px rgba(0,0,0,.7)}
 </style>

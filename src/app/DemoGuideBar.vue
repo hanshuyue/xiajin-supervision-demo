@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   Compass, ChevronLeft, ChevronRight, RotateCcw, X, Check, Sparkles,
@@ -7,9 +7,11 @@ import {
 import { useSystemStore } from '@/stores/system'
 import { toast } from './toast'
 
-const props = withDefaults(defineProps<{ dark?: boolean; cockpit?: boolean; inline?: boolean }>(), {
+const props = withDefaults(defineProps<{ dark?: boolean; cockpit?: boolean; inline?: boolean; hideFab?: boolean; offsetRight?: boolean }>(), {
   dark: false,
   cockpit: false,
+  hideFab: false,
+  offsetRight: false,
 })
 
 const route = useRoute()
@@ -28,6 +30,18 @@ function setOpen(v: boolean) {
   confirmingReset.value = false
   try { sessionStorage.setItem(STORAGE_KEY, v ? '1' : '0') } catch { /* noop */ }
 }
+
+function toggle() {
+  setOpen(!open.value)
+}
+
+function onEsc(e: KeyboardEvent) {
+  if (e.key === 'Escape' && open.value) setOpen(false)
+}
+onMounted(() => window.addEventListener('keydown', onEsc))
+onBeforeUnmount(() => window.removeEventListener('keydown', onEsc))
+
+defineExpose({ open, setOpen, toggle })
 
 const tourSteps = [
   {
@@ -105,9 +119,8 @@ function resetDemo() {
 
 <template>
   <Teleport to="body" :disabled="inline">
-    <div class="dg-root" :class="{ dark, 'is-cockpit': cockpit, 'is-inline': inline, open }">
+    <div v-if="!open && !hideFab" class="dg-root" :class="{ dark, 'is-cockpit': cockpit, 'is-inline': inline, 'offset-right': offsetRight }">
       <button
-        v-if="!open"
         type="button"
         class="dg-fab"
         title="打开对外展示 6 步全闭环汇报导览条"
@@ -117,8 +130,12 @@ function resetDemo() {
         <span>汇报导览</span>
         <i class="dg-dot" />
       </button>
+    </div>
+  </Teleport>
 
-      <section v-else class="dg-bar" aria-label="对外汇报全闭环导览条">
+  <Teleport to="body">
+    <div v-if="open" class="dg-root open" :class="{ dark, 'is-cockpit': cockpit, 'offset-right': offsetRight }">
+      <section class="dg-bar" aria-label="对外汇报全闭环导览条">
         <div class="dg-top">
           <span class="dg-badge"><Sparkles :size="12" />对外汇报闭环导览（东李镇张法寺村主线）</span>
           <div class="dg-steps" role="tablist">
@@ -144,7 +161,7 @@ function resetDemo() {
               <component :is="confirmingReset ? Check : RotateCcw" :size="12" />
               <span>{{ confirmingReset ? '确认复位' : '复位演示' }}</span>
             </button>
-            <button type="button" class="dg-ic" title="收起导览条" @click="setOpen(false)"><X :size="14" /></button>
+            <button type="button" class="dg-ic" title="收起导览条 (Esc)" @click="setOpen(false)"><X :size="14" /></button>
           </div>
         </div>
         <div class="dg-talk">
@@ -157,9 +174,10 @@ function resetDemo() {
 </template>
 
 <style scoped>
-.dg-root{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:260;pointer-events:none}
-.dg-root.is-cockpit{left:auto;right:18px;bottom:14px;transform:none}
-.dg-root.is-cockpit.open{left:50%;right:auto;transform:translateX(-50%)}
+.dg-root{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:280;pointer-events:none;transition:left 260ms var(--ease)}
+.dg-root.offset-right{left:calc(50% - 216px)}
+.dg-root.is-cockpit{left:auto;right:18px;bottom:76px;transform:none}
+.dg-root.is-cockpit.open{left:50%;right:auto;bottom:74px;transform:translateX(-50%)}
 
 .dg-fab{pointer-events:auto;display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:999px;background:rgba(158,20,32,.94);color:#FFF8EB;border:1px solid rgba(247,217,152,.65);font-size:12px;font-weight:700;letter-spacing:.03em;box-shadow:0 8px 22px rgba(120,14,22,.32);cursor:pointer;transition:transform 160ms,filter 160ms}
 .dg-fab:hover{transform:translateY(-2px);filter:brightness(1.06)}
@@ -195,5 +213,6 @@ function resetDemo() {
 .dg-talk strong{color:#9E121B}
 .dg-root.dark .dg-talk{color:#CBD5E1;border-top-color:rgba(255,255,255,.1)}
 .dg-root.dark .dg-talk strong{color:#F2CF8D}
-.dg-root.is-inline{position:relative;left:auto;right:auto;top:auto;bottom:auto;transform:none;z-index:45;flex:none}.dg-root.is-inline .dg-fab{border-radius:7px;height:30px;padding:0 9px;box-shadow:none}.dg-root.is-inline.open{position:static;transform:none}.dg-root.is-inline .dg-bar{position:fixed;top:var(--guide-top,80px);left:50%;transform:translateX(-50%);max-height:calc(100dvh - 110px);overflow:auto}
+.dg-root.is-inline{position:relative;left:auto;right:auto;top:auto;bottom:auto;transform:none;z-index:45;flex:none}
+.dg-root.is-inline .dg-fab{border-radius:7px;height:30px;padding:0 9px;box-shadow:none}
 </style>

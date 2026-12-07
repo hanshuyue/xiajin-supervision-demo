@@ -5,10 +5,19 @@ import { useRouter } from 'vue-router'
 import { useMapScope } from '@/app/useMapScope'
 import MapIssuePanel from '@/charts/MapIssuePanel.vue'
 import RiskPointDrawer from '@/charts/RiskPointDrawer.vue'
+import AssistantPanel from '@/app/AssistantPanel.vue'
+import Toaster from '@/app/Toaster.vue'
+import { dossierRequest, requestDossier } from '@/app/useDossierAgent'
+import { toast } from '@/app/toast'
+import { roles } from '@/app/permissions'
+import { buildReport, renderReportHtml } from '@/engines/report'
+import { downloadText, printHtml, reportDocument } from '@/app/download'
 import {
   ArrowRight, Play, Pause, Moon, Sun, Maximize2, Minimize2, Palette,
-  Inbox, Siren, ShieldAlert, ClipboardList, AlarmClock, Scale,
-  Bot, Radio, Building2, ChevronRight, ChevronLeft, Sparkles, Compass, PanelLeftClose, PanelLeftOpen, X, MapPin, Crosshair,
+  Inbox, Siren, ShieldAlert, AlarmClock, CheckCircle2,
+  Bot, Radio, Building2, ChevronRight, ChevronLeft, Sparkles, Compass,
+  PanelLeftClose, PanelLeftOpen, X, SlidersHorizontal, BellRing, FileText,
+  Printer, Download, UserCheck, ChevronDown, ListFilter, Check,
 } from 'lucide-vue-next'
 import BrandMark from '@/app/BrandMark.vue'
 import DemoGuideBar from '@/app/DemoGuideBar.vue'
@@ -23,13 +32,14 @@ import { useInspectionStore } from '@/stores/inspection'
 import { useCasesStore } from '@/stores/cases'
 import { useArchiveStore } from '@/stores/outreach'
 import { useOpinionStore } from '@/stores/opinion'
-import { useRiskStore, domainColors } from '@/stores/risk'
+import { useRiskStore, domainColors, type RiskItem } from '@/stores/risk'
 import { aggregateByTown } from '@/engines/supervision'
-import { towns, townName, divisionLabel, xiajinProfile } from '@/mock/geo'
+import { towns, townName, xiajinProfile } from '@/mock/geo'
 import { archivedWeekly } from '@/mock/clues'
 import { addDays } from '@/engines/deadline'
 import { today, businessDateLabel } from '@/stores/persist'
 import { moduleOf } from '@/app/modules'
+import type { RoleKey } from '@/types'
 
 const router = useRouter()
 const system = useSystemStore()
@@ -41,7 +51,7 @@ const opinion = useOpinionStore()
 useBankFlowStore(); useArchiveStore()
 const risk = useRiskStore()
 
-// 大屏状态：汇报叙事态/日常调度态、宣瓷浅色/漆黑鎏金深色大屏、纯图展开、领域联动、五章自动巡演
+// ── 驾驶舱模式、主题、弹层与下钻状态 ──────────────────────────────
 const cockpitMode = ref<'brief' | 'dispatch'>('brief')
 const darkScreen = ref(theme.value === 'dark')
 watch(theme, t => { darkScreen.value = t === 'dark' })
@@ -53,14 +63,38 @@ watch(darkScreen, d => {
 
 const { town: selectedTown, focus: focusedRiskId, village: selectedVillage, selectTown, selectVillage } = useMapScope()
 const focusedItem = computed(() => risk.items.find(i => i.id === focusedRiskId.value) || null)
-watch(focusedItem, item => { if (!item) return; if (item.town) selectedTown.value = item.town; selectedVillage.value = item.village || '' })
+watch(focusedItem, item => {
+  if (!item) return
+  if (item.town) selectedTown.value = item.town
+  else deptScope.value = true
+  selectedVillage.value = item.village || ''
+})
+
 const selectedDomain = ref('')
+const deptScope = ref(false)
+const showTownList = ref(false)
 const chapter = ref(0)
 const touring = ref(false)
 const tourTick = ref(0)
 const pureMap = ref(false)
-watch([selectedTown, focusedRiskId], ([town, focus]) => { if (town || focus) pureMap.value = false })
-const themePop = ref(false)
+watch([selectedTown, focusedRiskId, deptScope], ([town, focus, dept]) => {
+  if (town || focus || dept) pureMap.value = false
+  if (town) { deptScope.value = false; showTownList.value = false }
+})
+
+// 顶栏精简菜单：演示工具箱 / 角色视角 / AI 助手 / 简报弹窗
+const toolsOpen = ref(false)
+const roleOpen = ref(false)
+const aiOpen = ref(false)
+const briefingOpen = ref(false)
+const demoGuideRef = ref<InstanceType<typeof DemoGuideBar> | null>(null)
+watch(dossierRequest, v => { if (v) aiOpen.value = true })
+
+// 日常调度态筛选：时间范围 + 优先队列
+const dispatchRange = ref<'7d' | '30d' | 'quarter' | 'year'>('30d')
+const dispatchFilter = ref<'all' | 'high' | 'overdue' | 'dept'>('all')
+const urgedIds = ref<Record<string, boolean>>({})
+
 const topOverlayRef = ref<HTMLElement | null>(null)
 const stageRef = ref<HTMLElement | null>(null)
 const bottomDockRef = ref<HTMLElement | null>(null)
@@ -78,27 +112,56 @@ watch(bottomDockRef, element => {
   })
   bottomObserver.observe(element)
 }, { flush: 'post' })
+
 let topObserver: ResizeObserver | undefined
 watch(topOverlayRef, element => {
   topObserver?.disconnect()
   if (!element || typeof ResizeObserver === 'undefined') return
   topObserver = new ResizeObserver(() => {
     const stage = stageRef.value
-    if (stage) stage.style.setProperty('--ck-map-top', `${element.getBoundingClientRect().bottom - stage.getBoundingClientRect().top + 14}px`)
+    if (stage) stage.style.setProperty('--ck-map-top', `${element.getBoundingClientRect().bottom - stage.getBoundingClientRect().top + 12}px`)
   })
   topObserver.observe(element)
 }, { flush: 'post' })
+
 const rightTab = ref<'linkage' | 'opinion'>('linkage')
 const isFs = ref(false)
 
 function setCockpitMode(m: 'brief' | 'dispatch') {
   cockpitMode.value = m
   pureMap.value = false
+  if (m === 'dispatch') {
+    touring.value = false
+    showTownList.value = false
+  } else {
+    dispatchFilter.value = 'all'
+    if (deptScope.value) deptScope.value = false
+  }
 }
 
 function stepChapter(delta: number) {
   chapter.value = (chapter.value + delta + chapters.length) % chapters.length
   tourTick.value++
+}
+
+// 角色视角联动：不同业务室自动高亮本室关注领域与叙事章节
+const roleFocusHints: Record<RoleKey, { short: string; chapter: number; domain: string; note: string }> = {
+  leader: { short: '委领导', chapter: 0, domain: '', note: '全域监督与执纪办案统筹视角' },
+  xinfang: { short: '信访室', chapter: 4, domain: '信访线索', note: '聚焦待处置信访线索与县乡联动督办' },
+  jiandu: { short: '监督检查室', chapter: 2, domain: '', note: '聚焦集中整治“三资”与惠民资金穿透' },
+  xuncha: { short: '巡察办', chapter: 3, domain: '巡察问题', note: '聚焦巡察问题台账与整改销号闭环' },
+  shenli: { short: '审理室', chapter: 0, domain: '', note: '聚焦在办案卷、证据链与办结闭环' },
+}
+
+function switchRole(key: RoleKey) {
+  system.setRole(key)
+  roleOpen.value = false
+  const hint = roleFocusHints[key]
+  if (cockpitMode.value === 'brief') {
+    chapter.value = hint.chapter
+    selectedDomain.value = hint.domain
+  }
+  toast(`已切换至「${roles[key].name}」视角：${hint.note}`, 'info')
 }
 
 // 实时时钟
@@ -111,11 +174,19 @@ function tick() {
 }
 let clockTimer: number | null = null
 let tourTimer: number | null = null
+function onKey(e: KeyboardEvent) {
+  if (e.key === 'Escape') {
+    toolsOpen.value = false
+    roleOpen.value = false
+    briefingOpen.value = false
+  }
+}
 onMounted(() => {
   tick()
   clockTimer = window.setInterval(tick, 1000)
   document.addEventListener('fullscreenchange', syncFs)
   document.addEventListener('click', closePop)
+  window.addEventListener('keydown', onKey)
 })
 onBeforeUnmount(() => {
   topObserver?.disconnect()
@@ -125,15 +196,20 @@ onBeforeUnmount(() => {
   if (tourTimer) clearInterval(tourTimer)
   document.removeEventListener('fullscreenchange', syncFs)
   document.removeEventListener('click', closePop)
+  window.removeEventListener('keydown', onKey)
 })
 function syncFs() { isFs.value = Boolean(document.fullscreenElement) }
-function closePop(e: MouseEvent) { if (!(e.target as HTMLElement).closest('.ck-theme-wrap')) themePop.value = false }
+function closePop(e: MouseEvent) {
+  const el = e.target as HTMLElement
+  if (!el.closest('.ck-tools-wrap')) toolsOpen.value = false
+  if (!el.closest('.ck-role-wrap')) roleOpen.value = false
+}
 function toggleFs() {
   if (!document.fullscreenElement) void document.documentElement.requestFullscreen?.()
   else void document.exitFullscreen?.()
 }
 
-// 五章汇报叙事（各章自动联动过滤中心高德地图与研判摘要）
+// 五章汇报叙事（切章自动联动过滤中心高德地图、督办光轨与研判摘要）
 const chapters = [
   { key: 'all', title: '全域监督总览', domains: [] as string[] },
   { key: 'towns', title: '镇街全域体检', domains: [] as string[] },
@@ -141,6 +217,9 @@ const chapters = [
   { key: 'inspect', title: '招投公务巡察', domains: ['工程招投标', '公务支出', '巡察问题'] },
   { key: 'linkage', title: '县乡联动舆情', domains: ['信访线索', '涉纪舆情'] },
 ]
+
+// 自动点亮地图督办细弧与预警波纹：日常调度态 或 第五章“县乡联动舆情”
+const autoMapFx = computed(() => cockpitMode.value === 'dispatch' || chapter.value === 4)
 
 watch(touring, on => {
   if (tourTimer) { clearInterval(tourTimer); tourTimer = null }
@@ -154,6 +233,7 @@ watch(touring, on => {
 
 watch(chapter, idx => {
   selectedDomain.value = ''
+  deptScope.value = false
   if (idx === 1 && !selectedTown.value && topTowns.value[0]) {
     selectTown(topTowns.value[0].id)
   } else if (idx !== 1 && !touring.value && !focusedRiskId.value) {
@@ -163,15 +243,44 @@ watch(chapter, idx => {
   else if (idx === 0) rightTab.value = 'linkage'
 })
 
-// 按章节 + 左侧领域环形图点击联合过滤风险数据（100% 绑定实时业务仓库）
+watch(dispatchFilter, f => {
+  if (f === 'dept') {
+    selectTown('')
+    deptScope.value = true
+  } else if (deptScope.value) {
+    deptScope.value = false
+  }
+})
+
+// ── 按模式 + 章节 + 领域 + 调度筛选过滤风险数据（100% 绑定实时业务仓库） ──
+const rangeCutoff = computed(() => {
+  if (cockpitMode.value !== 'dispatch') return ''
+  const days = { '7d': 7, '30d': 35, quarter: 95, year: 365 }[dispatchRange.value]
+  return addDays(today(), -days)
+})
+
 const chapterItems = computed(() => {
-  const doms = chapters[chapter.value]?.domains || []
+  const doms = cockpitMode.value === 'brief' ? (chapters[chapter.value]?.domains || []) : []
   return risk.active.filter(i => {
     if (selectedDomain.value && i.domain !== selectedDomain.value) return false
-    return !doms.length || doms.includes(i.domain)
+    if (doms.length && !doms.includes(i.domain)) return false
+    if (cockpitMode.value === 'dispatch') {
+      if (dispatchFilter.value === 'high' && i.level !== 'high') return false
+      if (dispatchFilter.value === 'dept' && i.town) return false
+      if (dispatchRange.value !== 'year' && i.date && i.date.length >= 10 && i.date < rangeCutoff.value) return false
+    }
+    return true
   })
 })
-const scopedItems = computed(() => selectedTown.value ? chapterItems.value.filter(i => i.town === selectedTown.value) : chapterItems.value)
+
+const scopedItems = computed(() => {
+  if (deptScope.value) return chapterItems.value.filter(i => !i.town)
+  if (selectedTown.value) return chapterItems.value.filter(i => i.town === selectedTown.value)
+  return chapterItems.value
+})
+
+const townScopedCount = computed(() => chapterItems.value.filter(i => Boolean(i.town)).length)
+const deptScopedCount = computed(() => chapterItems.value.filter(i => !i.town).length)
 const mapHeat = computed(() => aggregateByTown(chapterItems.value))
 
 // 每个乡镇的研判元信息
@@ -188,26 +297,6 @@ const townMeta = computed<Record<string, TownMetaInfo>>(() => {
   return out
 })
 
-// 选中乡镇浮窗体检数据
-const spotlightTown = computed(() => {
-  if (!selectedTown.value) return null
-  const t = towns.find(x => x.id === selectedTown.value)
-  if (!t) return null
-  const list = chapterItems.value.filter(i => i.town === t.id)
-  const info = mapHeat.value[t.id] || { count: 0, level: null }
-  const meta = townMeta.value[t.id]
-  return {
-    ...t,
-    level: info.level,
-    total: list.length,
-    high: list.filter(x => x.level === 'high').length,
-    mid: list.filter(x => x.level === 'mid').length,
-    low: list.filter(x => x.level === 'low').length,
-    overdue: meta?.overdue || 0,
-    topDomain: meta?.topDomain || '暂无高发领域',
-  }
-})
-
 // 督办光轨目标乡镇：高风险或有超期交办件的乡镇
 const dispatchTowns = computed(() => {
   const ids = new Set<string>()
@@ -217,27 +306,33 @@ const dispatchTowns = computed(() => {
   return [...ids]
 })
 
-// 核心 6 KPI（与当前章节/镇街范围严格同口径）
+// ── 核心 5 项 KPI（口径完全透明自洽：镇街+县直=总数，红+橙+黄=总数） ──
 const pendingClues = computed(() => clues.list.filter(c => !c.state.done && !c.state.invalid && !c.state.mergedInto && (!selectedTown.value || c.town === selectedTown.value)))
-const openScopedCount = computed(() => scopedItems.value.filter(x => x.status === 'open').length)
+const overdueClues = computed(() => clues.list.filter(c => c.dl.state === '已超期' && !c.state.done && !c.state.invalid && (!selectedTown.value || c.town === selectedTown.value)))
 const highRiskCount = computed(() => scopedItems.value.filter(x => x.level === 'high').length)
+const midRiskCount = computed(() => scopedItems.value.filter(x => x.level === 'mid').length)
+const lowRiskCount = computed(() => scopedItems.value.filter(x => x.level === 'low').length)
 const doingTasks = computed(() => system.tasks.filter(t => t.status === '处理中'))
 const doneTasks = computed(() => system.tasks.filter(t => t.status === '已完成'))
-const overdueTotal = computed(() => system.overdue.length + clues.list.filter(c => c.dl.state === '已超期' && !c.state.done && !c.state.invalid).length)
+const overdueTotal = computed(() => system.overdue.length + overdueClues.value.length)
+const closureRate = computed(() => {
+  const all = system.tasks.length
+  if (!all) return 100
+  return Math.round((doneTasks.value.length / all) * 100)
+})
 
-const kpis = computed(() => [
-  { label: '待处置线索', value: pendingClues.value.length, unit: '条', sub: `高价值 ${pendingClues.value.filter(c => c.grading.highValue).length} 条`, tone: '#B81C28', icon: Inbox, to: '/clues/ledger' },
-  { label: '预警疑点总数', value: scopedItems.value.length, unit: '条', sub: `待研判 ${openScopedCount.value} 条`, tone: '#687D7A', icon: Siren, to: '/supervision/riskmap' },
-  { label: '红色疑点总数', value: highRiskCount.value, unit: '条', sub: `橙色 ${scopedItems.value.filter(x => x.level === 'mid').length} 条`, tone: '#DC2626', icon: ShieldAlert, to: '/supervision/riskmap' },
-  { label: '全县办理任务', value: doingTasks.value.length, unit: '项', sub: `已办结 ${doneTasks.value.length} 项`, tone: '#687D7A', icon: ClipboardList, to: '/home/tasks' },
-  { label: '全县超期督办', value: overdueTotal.value, unit: '项', sub: `任务超期 ${system.overdue.length} 项`, tone: '#C8601A', icon: AlarmClock, to: '/clues/linkage' },
-  { label: '全县在办案卷', value: cs.cases.length, unit: '件', sub: `巡察问题 ${insp.issues.length} 项`, tone: '#687D7A', icon: Scale, to: '/cases/evidence' },
+const kpiTargets = computed(() => [
+  scopedItems.value.length,
+  highRiskCount.value,
+  pendingClues.value.length,
+  overdueTotal.value,
+  closureRate.value,
 ])
 
-// 平稳 400ms 等宽数字滚动（支持 prefers-reduced-motion 自动直达）
-const displayKpiValues = ref<number[]>(kpis.value.map(k => k.value))
+// 平稳 400ms 等宽数字滚动
+const displayKpiValues = ref<number[]>([...kpiTargets.value])
 let kpiRaf = 0
-watch(() => kpis.value.map(k => k.value), targets => {
+watch(kpiTargets, targets => {
   if (kpiRaf) { window.cancelAnimationFrame(kpiRaf); kpiRaf = 0 }
   const reduced = typeof window === 'undefined' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
   if (reduced || typeof window.requestAnimationFrame !== 'function') {
@@ -257,39 +352,48 @@ watch(() => kpis.value.map(k => k.value), targets => {
   kpiRaf = window.requestAnimationFrame(tickRoll)
 }, { immediate: true })
 
-// 单行专题研判摘要
+// 完整专题研判摘要（去除天气占用，完整展示关键红橙预警口径）
 const chapterBrief = computed(() => {
   const highT = Object.values(mapHeat.value).filter(x => x.level === 'high').length
   const midT = Object.values(mapHeat.value).filter(x => x.level === 'mid').length
+  if (deptScope.value) {
+    return `聚焦「县直部门」：归集 ${deptScopedCount.value} 条疑点（红 ${highRiskCount.value} · 橙 ${midRiskCount.value} · 黄 ${lowRiskCount.value}），全县合计 ${chapterItems.value.length} 条。`
+  }
   if (selectedTown.value) {
     const nm = townName(selectedTown.value)
     const meta = townMeta.value[selectedTown.value]
-    return `${nm}当前归集疑点线索 ${scopedItems.value.length} 条（红色 ${highRiskCount.value} 条）${meta?.topDomain ? `，高发领域为「${meta.topDomain}」` : ''}${meta?.overdue ? `，存在 ${meta.overdue} 件超期督办件需优先跟进` : '，办理进度总体可控'}。`
+    return `${nm}共归集疑点 ${scopedItems.value.length} 条（红 ${highRiskCount.value} · 橙 ${midRiskCount.value} · 黄 ${lowRiskCount.value}）${meta?.topDomain ? `，高发领域为「${meta.topDomain}」` : ''}${meta?.overdue ? `，${meta.overdue} 件超期件待优先催办` : '，整体进度可控'}。`
   }
   if (selectedDomain.value) {
-    return `当前聚焦「${selectedDomain.value}」专项穿透：全县共识别 ${chapterItems.value.length} 条有效疑点，涉及红色预警乡镇 ${highT} 个、橙色 ${midT} 个。`
+    return `聚焦「${selectedDomain.value}」专项穿透：全县共 ${chapterItems.value.length} 条疑点（红 ${highRiskCount.value} · 橙 ${midRiskCount.value}），红警镇街 ${highT} 个、橙警 ${midT} 个。`
+  }
+  if (cockpitMode.value === 'dispatch') {
+    const rangeName = { '7d': '近7天', '30d': '本月', quarter: '本季', year: '今年以来' }[dispatchRange.value]
+    return `${rangeName}调度口径：待研判疑点 ${scopedItems.value.filter(x => x.status === 'open').length} 条，超期督办 ${overdueTotal.value} 项（任务 ${system.overdue.length} · 线索 ${overdueClues.value.length}），地图已自动点亮督办光轨。`
   }
   const mapText = [
-    `全县 10 镇 2 乡 2 个街道和 1 个省级经济开发区（${xiajinProfile.villagesCount} 行政村、${xiajinProfile.communitiesCount} 社区）归集有效疑点 ${chapterItems.value.length} 条，红警镇街 ${highT} 个、橙警镇街 ${midT} 个。`,
-    `按 10 镇 2 乡 2 街道 1 省级经开区横向体检：${topTowns.value[0]?.name || '东李镇'}、${topTowns.value[1]?.name || '双庙镇'}疑点集中，点击镇街进入区域问题清单。`,
-    `集中整治聚焦农村集体“三资”、惠民资金与群众身边信访，已穿透识别 ${chapterItems.value.length} 条线索疑点，形成核查闭环。`,
-    `工程招投标围串标、公务支出异常与巡察台账阅卷共沉淀 ${chapterItems.value.length} 条风险信号，支持一键转核查任务并留痕。`,
-    `县乡联动交办覆盖 10 镇 2 乡 2 个街道及经开区，当前超期督办 ${overdueTotal.value} 项，涉纪舆情待研判苗头 ${opinion.pendingTopics.length} 项。`,
+    `全县 10镇2乡2街1经开区归集疑点 ${chapterItems.value.length} 条（镇街 ${townScopedCount.value} · 县直 ${deptScopedCount.value}），红警镇街 ${highT} 个、橙警 ${midT} 个。`,
+    `全域镇街横向体检：${topTowns.value[0]?.name || '东李镇'}（${topTowns.value[0]?.count || 0}条）、${topTowns.value[1]?.name || '双庙镇'}（${topTowns.value[1]?.count || 0}条）疑点集中，点击镇街进入穿透清单。`,
+    `集中整治聚焦农村“三资”、惠民资金与群众信访，已穿透识别 ${chapterItems.value.length} 条疑点，核查办结率 ${closureRate.value}%。`,
+    `招投标围串标、公务支出异常与巡察阅卷共沉淀 ${chapterItems.value.length} 条风险信号，支持原地一键派发核查与批示留痕。`,
+    `县乡联动已点亮高风险督办光轨：当前超期督办 ${overdueTotal.value} 项，涉纪舆情待研判苗头 ${opinion.pendingTopics.length} 项。`,
   ]
   return mapText[chapter.value] || mapText[0]
 })
 
-// 左侧栏数据：领域构成（始终基于未按单领域过滤的基数，便于自由点选切换）
+// ── 左侧栏数据 ──────────────────────────────────────────────────────
 const domainBaseItems = computed(() => {
-  const doms = chapters[chapter.value]?.domains || []
+  const doms = cockpitMode.value === 'brief' ? (chapters[chapter.value]?.domains || []) : []
   return risk.active.filter(i => (!doms.length || doms.includes(i.domain)) && (!selectedTown.value || i.town === selectedTown.value))
 })
 const domainList = computed(() => {
   const total = Math.max(1, domainBaseItems.value.length)
   return Object.keys(domainColors)
     .map(label => {
-      const value = domainBaseItems.value.filter(i => i.domain === label).length
-      return { label, value, pct: Math.round((value / total) * 100), color: domainColors[label]! }
+      const list = domainBaseItems.value.filter(i => i.domain === label)
+      const value = list.length
+      const open = list.filter(i => i.status === 'open').length
+      return { label, value, open, pct: Math.round((value / total) * 100), color: domainColors[label]! }
     })
     .filter(x => x.value > 0)
     .sort((a, b) => b.value - a.value)
@@ -324,10 +428,29 @@ const campaignBars = computed(() => [
 }))
 
 const topTowns = computed(() => towns
-  .map(t => ({ id: t.id, name: t.kind === '开发区' ? '夏津经开区' : t.name, ...(mapHeat.value[t.id] || { count: 0, level: null }) }))
+  .map(t => ({
+    id: t.id,
+    name: t.kind === '开发区' ? '夏津经开区' : t.name,
+    overdue: townMeta.value[t.id]?.overdue || 0,
+    pending: townMeta.value[t.id]?.pending || 0,
+    ...(mapHeat.value[t.id] || { count: 0, level: null }),
+  }))
   .filter(t => t.count > 0)
   .sort((a, b) => b.count - a.count)
   .slice(0, 5))
+
+const dispatchTownRank = computed(() => towns
+  .map(t => ({
+    id: t.id,
+    name: t.kind === '开发区' ? '夏津经开区' : t.name,
+    overdue: townMeta.value[t.id]?.overdue || 0,
+    pending: townMeta.value[t.id]?.pending || 0,
+    count: mapHeat.value[t.id]?.count || 0,
+    level: mapHeat.value[t.id]?.level || null,
+  }))
+  .filter(t => t.overdue > 0 || t.pending > 0)
+  .sort((a, b) => b.overdue - a.overdue || b.pending - a.pending)
+  .slice(0, 6))
 
 const aiWork = computed(() => {
   const parsed = clues.list.length
@@ -338,57 +461,97 @@ const aiWork = computed(() => {
   return { parsed, findings, read, generated, hours }
 })
 
-// 右侧栏数据：办结率仪表弧、8 周微趋势、重点任务/预警、县乡联动/涉纪舆情双签
-const closureRate = computed(() => {
-  const all = system.tasks.length
-  if (!all) return 100
-  return Math.round((doneTasks.value.length / all) * 100)
-})
+// ── 右侧栏数据：闭环仪表弧 + 8周趋势 + 超期红榜 + 县乡联动/舆情 ──────
 const gaugeArc = computed(() => {
   const pct = Math.min(100, Math.max(0, closureRate.value)) / 100
   const circ = Math.PI * 30
   return { dash: `${(circ * pct).toFixed(1)} ${circ.toFixed(1)}` }
 })
 
-const sparkPath = computed(() => {
+const sparkData = computed(() => {
   const weeks = Array.from({ length: 8 }, (_, i) => addDays(today(), -7 * (7 - i)))
   const inW = (d: string | undefined, w: string) => !!d && d > addDays(w, -7) && d <= w
   const s1 = weeks.map(w => (archivedWeekly[w]?.[0] || 0) + clues.list.filter(c => inW(c.receivedAt, w)).length)
   const s2 = weeks.map(w => (archivedWeekly[w]?.[1] || 0) + system.tasks.filter(t => inW(t.createdAt.slice(0, 10), w)).length)
   const max = Math.max(4, ...s1, ...s2)
   const line = (vals: number[]) => vals.map((v, i) => `${i ? 'L' : 'M'}${(6 + i * 34).toFixed(1)},${(44 - (v / max) * 34).toFixed(1)}`).join('')
-  return { l1: line(s1), l2: line(s2), a1: `${line(s1)}L244,46L6,46Z` }
+  return {
+    l1: line(s1),
+    l2: line(s2),
+    a1: `${line(s1)}L244,46L6,46Z`,
+    latestClues: s1[s1.length - 1] || 0,
+    latestTasks: s2[s2.length - 1] || 0,
+  }
 })
 
-const urgentList = computed(() => {
-  if (selectedTown.value) {
-    // 优先交错展示不同领域的高危疑点，点击直接穿透地图定位
-    const sorted = [...scopedItems.value].sort((a, b) => ({ high: 0, mid: 1, low: 2 }[a.level] - { high: 0, mid: 1, low: 2 }[b.level]))
-    const picked: typeof sorted = []
-    const seenDom = new Set<string>()
-    for (const item of sorted) {
-      if (!seenDom.has(item.domain)) {
-        seenDom.add(item.domain)
-        picked.push(item)
-      }
-      if (picked.length >= 4) break
-    }
-    for (const item of sorted) {
-      if (picked.length >= 4) break
-      if (!picked.some(p => p.id === item.id)) picked.push(item)
-    }
-    return picked.map(i => ({
-      id: i.id, title: i.title, sub: `${i.village || townName(selectedTown.value)} · ${i.domain}`,
-      tag: i.processStage || (i.status === 'confirmed' ? '已转核查' : '待研判'), tone: i.level === 'high' ? 'high' : 'mid', to: i.to, canFocus: true,
+// 统一超期/急办清单（支持原地一键催办）
+interface DispatchItem {
+  id: string
+  kind: 'task' | 'clue'
+  title: string
+  sub: string
+  tag: string
+  overdue: boolean
+  assignee: string
+  town?: string
+  to: string
+  module: 'home' | 'clues' | 'supervision' | 'inspection' | 'bankflow' | 'cases' | 'archive' | 'opinion' | 'assistant' | 'system'
+}
+
+const overdueQueue = computed<DispatchItem[]>(() => {
+  const taskItems: DispatchItem[] = system.overdue.map(t => ({
+    id: t.id,
+    kind: 'task',
+    title: t.title,
+    sub: `${moduleOf(t.module)?.short || '核查'} · ${t.assignee} · 限 ${t.deadline.slice(5)}`,
+    tag: '任务超期',
+    overdue: true,
+    assignee: t.assignee,
+    to: `/home/tasks?id=${t.id}`,
+    module: t.module,
+  }))
+  const clueItems: DispatchItem[] = overdueClues.value
+    .slice()
+    .sort((a, b) => a.dl.left - b.dl.left)
+    .map(c => ({
+      id: c.id,
+      kind: 'clue',
+      title: `${c.parsed.fields.accused.value || c.village} · ${c.parsed.fields.issue.value}`,
+      sub: `${c.townName} · ${c.village} · 超期 ${Math.abs(c.dl.left)} 天`,
+      tag: `超期${Math.abs(c.dl.left)}天`,
+      overdue: true,
+      assignee: `${c.townName}纪委`,
+      town: c.town,
+      to: `/clues/ledger?id=${c.id}`,
+      module: 'clues',
     }))
-  }
-  return [...doingTasks.value]
+  return [...taskItems, ...clueItems]
+})
+
+const urgentBriefList = computed<DispatchItem[]>(() => {
+  if (overdueQueue.value.length >= 3) return overdueQueue.value.slice(0, 3)
+  const extra: DispatchItem[] = doingTasks.value
+    .filter(t => !system.overdue.some(o => o.id === t.id))
     .sort((a, b) => a.deadline.localeCompare(b.deadline))
-    .slice(0, 4)
     .map(t => ({
-      id: t.id, title: t.title, sub: `${moduleOf(t.module)?.short || '核查'} · ${t.assignee} · 限 ${t.deadline.slice(5)}`,
-      tag: t.deadline < today() ? '已超期' : '办理中', tone: t.deadline < today() ? 'high' : 'mid', to: `/home/tasks?id=${t.id}`, canFocus: false,
+      id: t.id,
+      kind: 'task',
+      title: t.title,
+      sub: `${moduleOf(t.module)?.short || '核查'} · ${t.assignee} · 限 ${t.deadline.slice(5)}`,
+      tag: '办理中',
+      overdue: false,
+      assignee: t.assignee,
+      to: `/home/tasks?id=${t.id}`,
+      module: t.module,
     }))
+  return [...overdueQueue.value, ...extra].slice(0, 3)
+})
+
+const highPendingQueue = computed<RiskItem[]>(() => {
+  return chapterItems.value
+    .filter(i => i.status === 'open')
+    .sort((a, b) => ({ high: 0, mid: 1, low: 2 }[a.level] - { high: 0, mid: 1, low: 2 }[b.level]))
+    .slice(0, 5)
 })
 
 const linkagePreview = computed(() => clues.list
@@ -396,65 +559,215 @@ const linkagePreview = computed(() => clues.list
   .sort((a, b) => a.dl.left - b.dl.left)
   .slice(0, 2))
 
-const opinionPreview = computed(() => opinion.activeTopics.slice(0, 2))
+const opinionPreview = computed(() => opinion.pendingTopics.length ? opinion.pendingTopics.slice(0, 2) : opinion.activeTopics.slice(0, 2))
+const urgedCount = computed(() => Object.values(urgedIds.value).filter(Boolean).length)
 const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) || themes[0]!)
+
+// ── 原地闭环动作：催办、批量催办、直飞点位、智能研判、态势简报 ────────
+function urgeItem(item: DispatchItem) {
+  urgedIds.value[item.id] = true
+  system.log(item.module, '流转', item.id, `驾驶舱原地催办：督促「${item.assignee}」加快办理「${item.title}」`)
+  toast(`已向「${item.assignee}」发送催办提醒并审计留痕`, 'ok')
+}
+
+function urgeAllOverdue() {
+  if (!overdueQueue.value.length) {
+    toast('当前暂无超期督办项', 'info')
+    return
+  }
+  for (const item of overdueQueue.value) urgedIds.value[item.id] = true
+  system.log('clues', '流转', `超期督办批量提醒（${overdueQueue.value.length}项）`, `驾驶舱日常调度一键催办全县 ${overdueQueue.value.length} 项超期任务与线索`)
+  toast(`已一键向 ${overdueQueue.value.length} 项超期承办单位发送督办提醒`, 'ok')
+}
+
+function flyToRiskFromQueue(item: RiskItem) {
+  if (item.town) {
+    deptScope.value = false
+    selectTown(item.town)
+  } else {
+    deptScope.value = true
+  }
+  focusedRiskId.value = item.id
+}
+
+function openDeptScope() {
+  selectTown('')
+  focusedRiskId.value = ''
+  showTownList.value = false
+  if (cockpitMode.value === 'dispatch') dispatchFilter.value = 'dept'
+  deptScope.value = true
+}
+
+function openOverdueDispatch() {
+  setCockpitMode('dispatch')
+  dispatchFilter.value = 'overdue'
+  selectTown('')
+  focusedRiskId.value = ''
+  deptScope.value = false
+}
+
+function onPanelSelectTown(id: string) {
+  showTownList.value = false
+  deptScope.value = false
+  selectTown(id)
+}
+
+function closeRightDrill() {
+  deptScope.value = false
+  showTownList.value = false
+  selectTown('')
+  focusedRiskId.value = ''
+}
+
+function openAiWithSubject(subject?: string) {
+  aiOpen.value = true
+  if (subject) requestDossier(subject)
+}
+
+function openCockpitAi() {
+  aiOpen.value = !aiOpen.value
+  if (aiOpen.value && selectedTown.value) {
+    requestDossier(townName(selectedTown.value))
+  }
+}
+
+function toggleDemoGuide() {
+  toolsOpen.value = false
+  demoGuideRef.value?.toggle()
+}
+
+// ── 本期监督态势简报（与当前驾驶舱所见范围 100% 同口径，支持预览 / 打印 / 导出网页版） ──
+const cockpitReport = computed(() => {
+  const focus = deptScope.value ? '县直部门' : selectedTown.value ? townName(selectedTown.value) : selectedDomain.value || undefined
+  const scope: '领域' | '乡镇' = selectedDomain.value ? '领域' : '乡镇'
+  return buildReport(
+    scopedItems.value.map(i => ({
+      date: today(),
+      domain: i.domain,
+      townName: i.town ? townName(i.town) : '县直部门',
+      level: i.level,
+      title: i.title,
+      status: i.status,
+      amount: i.amount,
+    })),
+    { month: today().slice(0, 7), scope, focus },
+  )
+})
+
+function openBriefing() {
+  toolsOpen.value = false
+  briefingOpen.value = true
+  system.log('supervision', '生成', '监督态势简报', `驾驶舱生成「${cockpitReport.value.title}」`)
+}
+
+function exportBriefingHtml() {
+  const r = cockpitReport.value
+  downloadText(`${r.title}.html`, reportDocument(r.title, renderReportHtml(r)), 'text/html;charset=utf-8')
+  system.log('supervision', '导出', r.title, '驾驶舱导出态势简报网页版')
+  toast('本期监督态势简报已导出', 'ok')
+}
+
+function printBriefing() {
+  const r = cockpitReport.value
+  printHtml(r.title, renderReportHtml(r))
+  system.log('supervision', '导出', r.title, '驾驶舱打印态势简报')
+}
+
+const showingRightDrill = computed(() => Boolean(selectedTown.value || deptScope.value || showTownList.value))
 </script>
 
 <template>
-  <div class="cockpit" :class="{ 'ck-dark': darkScreen, 'mode-dispatch': cockpitMode === 'dispatch', 'pure-map': pureMap, 'map-selection': selectedTown || focusedRiskId }">
-    <!-- 顶栏：居中礼仪牌匾 + 双态/纯图/联动 + 配色/巡演/深浅大屏/工作台 -->
+  <div class="cockpit" :class="{ 'ck-dark': darkScreen, 'mode-dispatch': cockpitMode === 'dispatch', 'pure-map': pureMap, 'map-selection': selectedTown || focusedRiskId || deptScope }">
+    <!-- 顶部单行礼仪通栏：左双态+角色 · 中礼仪牌匾 · 右智能研判+深浅+演示工具箱+工作台+全屏 -->
     <header class="ck-head">
       <div class="ck-hl">
-        <div class="ck-seg">
+        <div class="ck-seg" role="tablist" aria-label="驾驶舱工作模式">
           <button type="button" :class="{ on: cockpitMode === 'brief' && !pureMap }" @click="setCockpitMode('brief')">汇报叙事态</button>
-          <button type="button" :class="{ on: cockpitMode === 'dispatch' && !pureMap }" @click="setCockpitMode('dispatch')">日常调度态</button>
+          <button type="button" :class="{ on: cockpitMode === 'dispatch' && !pureMap }" @click="setCockpitMode('dispatch')">
+            日常调度态<i v-if="overdueTotal" class="seg-dot num">{{ overdueTotal }}</i>
+          </button>
         </div>
-        <button type="button" class="ck-btn" :class="{ on: pureMap }" @click="pureMap = !pureMap">
-          <component :is="pureMap ? PanelLeftOpen : PanelLeftClose" :size="13" />{{ pureMap ? '展开双栏' : '纯图模式' }}
-        </button>
-        <button type="button" class="ck-btn" @click="router.push('/supervision/riskmap')"><Compass :size="13" />风险一张图</button>
-        <button type="button" class="ck-btn hide-md" @click="router.push('/clues/linkage')"><Building2 :size="13" />县乡联动 <b class="num">{{ overdueTotal }}</b></button>
+
+        <div class="ck-role-wrap">
+          <button type="button" class="ck-btn role-btn" :title="`当前视角：${roles[system.role].name}（点击切换五类业务视角）`" @click="roleOpen = !roleOpen">
+            <UserCheck :size="13" />
+            <span>{{ roleFocusHints[system.role].short }}</span>
+            <ChevronDown :size="12" />
+          </button>
+          <div v-if="roleOpen" class="ck-pop role-pop">
+            <p><UserCheck :size="12" />切换纪检业务视角</p>
+            <button v-for="(r, key) in roles" :key="key" type="button" :class="{ on: system.role === key }" @click="switchRole(key as RoleKey)">
+              <div>
+                <strong>{{ r.name }}</strong>
+                <small>{{ roleFocusHints[key as RoleKey].note }}</small>
+              </div>
+              <Check v-if="system.role === key" :size="13" class="ck-ok" />
+            </button>
+          </div>
+        </div>
       </div>
 
       <div class="ck-plaque">
-        <BrandMark :size="26" />
-        <span class="serif">夏津县纪检监察 · 智能监督大屏驾驶舱</span>
+        <BrandMark :size="24" />
+        <div class="plaque-copy">
+          <span class="serif">夏津县纪检监察 · 智能监督大屏驾驶舱</span>
+          <small class="num hide-sm">{{ nowDate }} {{ nowClock }} · {{ businessDateLabel() }}</small>
+        </div>
       </div>
 
       <div class="ck-hr">
-        <DemoGuideBar :dark="darkScreen" cockpit inline />
-        <button type="button" class="ck-btn" :class="{ on: touring }" @click="touring = !touring">
-          <component :is="touring ? Pause : Play" :size="13" />{{ touring ? '停止巡演' : '五章巡演' }}
+        <button type="button" class="ck-btn ai-trigger" :class="{ on: aiOpen }" title="唤起纪检智能体（全景研判 / 法规查询 / 摘要提炼）" @click="openCockpitAi">
+          <Sparkles :size="13" /><span>智能研判</span>
         </button>
-        <button type="button" class="ck-btn" :class="{ on: darkScreen }" @click="darkScreen = !darkScreen">
-          <component :is="darkScreen ? Sun : Moon" :size="13" />{{ darkScreen ? '宣瓷浅色' : '深色大屏' }}
+
+        <button type="button" class="ck-btn" :class="{ on: darkScreen }" :title="darkScreen ? '切换为宣瓷浅色大屏' : '切换为深色指挥大屏'" @click="darkScreen = !darkScreen">
+          <component :is="darkScreen ? Sun : Moon" :size="13" /><span class="hide-md">{{ darkScreen ? '宣瓷浅色' : '深色大屏' }}</span>
         </button>
-        <div class="ck-theme-wrap">
-          <button type="button" class="ck-btn" @click="themePop = !themePop">
-            <i class="sw" :style="{ background: `linear-gradient(135deg, ${activeThemeMeta.swatch[0]} 0 55%, ${activeThemeMeta.swatch[1]} 55%)` }" />
-            配色
+
+        <div class="ck-tools-wrap">
+          <button type="button" class="ck-btn" :class="{ on: toolsOpen || touring || pureMap }" title="演示巡演、闭环导览、6套配色与简报工具" @click="toolsOpen = !toolsOpen">
+            <SlidersHorizontal :size="13" /><span>演示工具</span>
+            <i v-if="touring || pureMap" class="tool-dot" />
           </button>
-          <div v-if="themePop" class="ck-tpop">
-            <p><Palette :size="12" />切换 6 套政务配色</p>
-            <div>
-              <button v-for="t in themes" :key="t.key" type="button" :class="{ on: theme === t.key }" @click="applyTheme(t.key); themePop = false">
-                <i :style="{ background: `linear-gradient(135deg, ${t.swatch[0]} 0 55%, ${t.swatch[1]} 55%)` }" />{{ t.name }}
+          <div v-if="toolsOpen" class="ck-pop tools-pop">
+            <p><SlidersHorizontal :size="12" />大屏演示与视图工具</p>
+            <div class="tp-actions">
+              <button type="button" :class="{ on: touring }" @click="touring = !touring; if (touring) cockpitMode = 'brief'; toolsOpen = false">
+                <component :is="touring ? Pause : Play" :size="13" /><span>{{ touring ? '停止五章巡演' : '五章自动巡演' }}</span>
+              </button>
+              <button type="button" @click="toggleDemoGuide">
+                <Compass :size="13" /><span>6步汇报闭环导览</span>
+              </button>
+              <button type="button" :class="{ on: pureMap }" @click="pureMap = !pureMap; toolsOpen = false">
+                <component :is="pureMap ? PanelLeftOpen : PanelLeftClose" :size="13" /><span>{{ pureMap ? '恢复双栏面板' : '纯图全幅模式' }}</span>
+              </button>
+              <button type="button" @click="openBriefing">
+                <FileText :size="13" /><span>生成本期态势简报</span>
+              </button>
+              <button type="button" @click="toolsOpen = false; router.push('/supervision/riskmap')">
+                <Building2 :size="13" /><span>进入风险一张图</span>
+              </button>
+            </div>
+            <p class="tp-sub"><Palette :size="12" />6 套政务配色方案</p>
+            <div class="tp-themes">
+              <button v-for="t in themes" :key="t.key" type="button" :class="{ on: theme === t.key }" @click="applyTheme(t.key); toolsOpen = false">
+                <i :style="{ background: `linear-gradient(135deg, ${t.swatch[0]} 0 55%, ${t.swatch[1]} 55%)` }" />{{ t.short }}
               </button>
             </div>
           </div>
         </div>
-        <div class="ck-clock hide-md">
-          <strong class="num">{{ nowClock }}</strong>
-          <span>{{ nowDate }}</span>
-        </div>
-        <button type="button" class="ck-wb" @click="router.push('/home/dashboard')">管理工作台 <ArrowRight :size="14" /></button>
+
+        <button type="button" class="ck-wb" @click="router.push('/home/dashboard')">管理工作台 <ArrowRight :size="13" /></button>
         <button type="button" class="ck-icon" :title="isFs ? '退出全屏' : '全屏大屏演示'" @click="toggleFs">
-          <component :is="isFs ? Minimize2 : Maximize2" :size="15" />
+          <component :is="isFs ? Minimize2 : Maximize2" :size="14" />
         </button>
       </div>
     </header>
 
-    <!-- 主舞台：底层全幅高德实景地图居中铺满 + 四角金韵景框 + 左/中/右悬浮面板 -->
+    <!-- 隐藏触发钮的汇报导览条（由演示工具触发，展开后独立 Teleport 至 body 顶层） -->
+    <DemoGuideBar ref="demoGuideRef" :dark="darkScreen" cockpit hide-fab />
+
+    <!-- 主舞台：底层全幅高德实景地图（带县域聚光灯蒙版与极简收折 HUD）+ 左/中/右悬浮面板 -->
     <main ref="stageRef" class="ck-stage">
       <div class="ck-map-layer">
         <TownHeatMap
@@ -467,8 +780,13 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
           :dispatch-towns="dispatchTowns"
           :town-meta="townMeta"
           hud-target="#cockpit-map-tools"
-          weather-target="#cockpit-weather"
           fullbleed
+          compact-hud
+          :show-weather="false"
+          default-heat
+          default-clean-poi
+          :auto-arcs="autoMapFx"
+          :auto-radar="autoMapFx"
           :show-detail="false"
           :selected-village="selectedVillage"
           @select-village="selectVillage"
@@ -478,22 +796,72 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
         />
       </div>
 
-      <!-- 中央地图四角指挥景框装饰 -->
-      <div class="ck-reticle" aria-hidden="true">
-        <i class="tl" /><i class="tr" /><i class="bl" /><i class="br" />
-      </div>
-
-      <!-- 中央顶部：6 项核心 KPI + 五章叙事切换（带巡演光条） + 单行专题研判 -->
-      <section ref="topOverlayRef" class="ck-top-overlay" aria-label="核心监督指标与五章叙事">
+      <!-- 中央顶部：5 项主次分明、口径自洽的核心 KPI + 五章/调度条 + 完整研判摘要 -->
+      <section ref="topOverlayRef" class="ck-top-overlay" aria-label="核心监督指标与态势控制">
         <div class="ck-kpis">
-          <RouterLink v-for="(k, ki) in kpis" :key="k.label" :to="k.to" :title="`${k.label}：${k.value}${k.unit}；${k.sub}；按当前专题范围统计`" class="ck-kpi" :style="{ '--kpi-tone': k.tone }">
-            <div class="k-head"><span class="k-ic"><component :is="k.icon" :size="12" /></span><span>{{ k.label }}</span><ChevronRight :size="11" class="k-ar" /></div>
-            <strong class="num">{{ displayKpiValues[ki] ?? k.value }}<small>{{ k.unit }}</small></strong>
-            <span class="k-sub">{{ k.sub }}</span>
+          <!-- KPI 1: 预警疑点总数（明确拆解 镇街 + 县直） -->
+          <div class="ck-kpi" style="--kpi-tone:#687D7A" @click="router.push('/supervision/riskmap')">
+            <div class="k-head">
+              <span class="k-ic"><Siren :size="12" /></span>
+              <span>预警疑点总数</span>
+              <ChevronRight :size="11" class="k-ar" />
+            </div>
+            <strong class="num">{{ displayKpiValues[0] }}<small>条</small></strong>
+            <div class="k-sub-split">
+              <span>镇街 {{ townScopedCount }}</span>
+              <button type="button" class="k-dept-btn" :class="{ on: deptScope }" title="点击原地查看县直单位疑点明细" @click.stop="openDeptScope">
+                县直 {{ deptScopedCount }} ›
+              </button>
+            </div>
+          </div>
+
+          <!-- KPI 2: 红色高危预警（视觉聚焦 + 红橙黄完整口径） -->
+          <div class="ck-kpi is-alert-red" style="--kpi-tone:#DC2626" @click="cockpitMode === 'dispatch' ? (dispatchFilter = dispatchFilter === 'high' ? 'all' : 'high') : router.push('/supervision/riskmap')">
+            <div class="k-head">
+              <span class="k-ic"><ShieldAlert :size="12" /></span>
+              <span>红色高危预警</span>
+              <i class="k-pulse red" aria-hidden="true" />
+            </div>
+            <strong class="num k-val-red">{{ displayKpiValues[1] }}<small>条</small></strong>
+            <span class="k-sub num">红 {{ highRiskCount }} · 橙 {{ midRiskCount }} · 黄 {{ lowRiskCount }}</span>
+          </div>
+
+          <!-- KPI 3: 待处置线索 -->
+          <RouterLink to="/clues/ledger" class="ck-kpi" style="--kpi-tone:#B81C28">
+            <div class="k-head">
+              <span class="k-ic"><Inbox :size="12" /></span>
+              <span>待处置线索</span>
+              <ChevronRight :size="11" class="k-ar" />
+            </div>
+            <strong class="num">{{ displayKpiValues[2] }}<small>条</small></strong>
+            <span class="k-sub">高价值 {{ pendingClues.filter(c => c.grading.highValue).length }} 条 · 巡察 {{ insp.issues.length }}</span>
+          </RouterLink>
+
+          <!-- KPI 4: 超期督办预警（点击直入日常调度超期红榜） -->
+          <div class="ck-kpi is-alert-warn" style="--kpi-tone:#C8601A" @click="openOverdueDispatch">
+            <div class="k-head">
+              <span class="k-ic"><AlarmClock :size="12" /></span>
+              <span>超期督办预警</span>
+              <i v-if="overdueTotal" class="k-pulse warn" aria-hidden="true" />
+            </div>
+            <strong class="num k-val-warn">{{ displayKpiValues[3] }}<small>项</small></strong>
+            <span class="k-sub">任务超期 {{ system.overdue.length }} · 线索 {{ overdueClues.length }}</span>
+          </div>
+
+          <!-- KPI 5: 核查闭环办结率 -->
+          <RouterLink to="/home/tasks" class="ck-kpi is-ok" style="--kpi-tone:#237853">
+            <div class="k-head">
+              <span class="k-ic"><CheckCircle2 :size="12" /></span>
+              <span>核查闭环办结</span>
+              <ChevronRight :size="11" class="k-ar" />
+            </div>
+            <strong class="num k-val-ok">{{ displayKpiValues[4] }}<small>%</small></strong>
+            <span class="k-sub">办结 {{ doneTasks.length }} · 在办 {{ doingTasks.length }} · 案卷 {{ cs.cases.length }}</span>
           </RouterLink>
         </div>
 
-        <nav class="ck-chapters" aria-label="五章汇报叙事">
+        <!-- 汇报叙事态：五章汇报叙事切换 -->
+        <nav v-if="cockpitMode === 'brief'" class="ck-chapters" aria-label="五章汇报叙事">
           <button
             v-for="(ch, idx) in chapters"
             :key="ch.key"
@@ -506,397 +874,742 @@ const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) |
           </button>
         </nav>
 
+        <!-- 日常调度态：时间维度 + 优先队列筛选 + 一键催办指挥条 -->
+        <div v-else class="ck-dispatch-bar" aria-label="日常调度筛选指挥条">
+          <div class="db-group">
+            <span class="db-lbl"><ListFilter :size="12" />时段</span>
+            <button v-for="r in ([['7d', '近7天'], ['30d', '本月'], ['quarter', '本季'], ['year', '全年']] as const)" :key="r[0]" type="button" :class="{ on: dispatchRange === r[0] }" @click="dispatchRange = r[0]">{{ r[1] }}</button>
+          </div>
+          <div class="db-group">
+            <span class="db-lbl">聚焦</span>
+            <button v-for="f in ([['all', '全部待办'], ['high', '仅红警'], ['overdue', '超期红牌'], ['dept', '县直部门']] as const)" :key="f[0]" type="button" :class="{ on: dispatchFilter === f[0] }" @click="dispatchFilter = f[0]">{{ f[1] }}</button>
+          </div>
+          <button type="button" class="db-urge-all" @click="urgeAllOverdue">
+            <BellRing :size="12" />一键催办超期 ({{ overdueTotal }})
+          </button>
+        </div>
+
+        <!-- 单行完整研判摘要（移除天气遮挡，完整呈现口径并附态势简报入口） -->
         <div class="ck-brief">
-          <span class="cb-tag" :title="businessDateLabel()"><Sparkles :size="11" />{{ touring ? `巡演 ${chapter + 1}/5` : '专题研判' }}</span>
+          <span class="cb-tag" :title="businessDateLabel()">
+            <Sparkles :size="11" />{{ cockpitMode === 'dispatch' ? '调度简报' : touring ? `巡演 ${chapter + 1}/5` : '专题研判' }}
+          </span>
           <div v-if="touring" class="cb-tour-nav">
             <button type="button" title="上一章" @click="stepChapter(-1)"><ChevronLeft :size="12" /></button>
             <button type="button" title="暂停巡演" @click="touring = false"><Pause :size="11" /></button>
             <button type="button" title="下一章" @click="stepChapter(1)"><ChevronRight :size="12" /></button>
           </div>
           <p :key="chapterBrief" class="cb-text" :title="`${businessDateLabel()} · ${chapterBrief}`">{{ chapterBrief }}</p>
-          <div id="cockpit-weather" class="ck-weather-host" />
           <button v-if="selectedDomain" type="button" class="cb-chip" @click="selectedDomain = ''">{{ selectedDomain }} <X :size="11" /></button>
-          <RouterLink v-if="selectedTown" :to="`/supervision/riskmap?town=${townName(selectedTown)}`" class="cb-go">下钻明细 ›</RouterLink>
-          <button v-if="selectedTown" type="button" class="cb-clear" @click="selectTown('')">返回全县</button>
+          <button v-if="deptScope" type="button" class="cb-clear" @click="deptScope = false">返回全县</button>
+          <button v-else-if="selectedTown" type="button" class="cb-clear" @click="selectTown('')">返回全县</button>
+          <button type="button" class="cb-report" title="基于当前口径生成可打印/导出的监督态势简报" @click="openBriefing">
+            <FileText :size="11" />态势简报
+          </button>
         </div>
       </section>
 
-      <!-- 选中乡镇浮窗廉情体检卡（聚焦具体可疑点抽屉时自动让位） -->
-
-
-      <!-- 左侧悬浮栏：夏津县情家底 + 领域环形图（可点击过滤地图）+ 集中整治 + 乡镇 TOP5 + 智能减负 -->
+      <!-- 左侧悬浮栏：随双态切换（汇报态看全域家底+风险穿透；调度态看超期负荷+镇街攻坚） -->
       <aside class="ck-rail ck-left scroll-thin">
-        <div class="rail-head">
-          <span class="rh-ribbon">全域家底与风险穿透</span>
-          <RouterLink :to="selectedTown ? `/supervision/riskmap?town=${selectedTown}` : '/supervision/riskmap'" class="rh-more">{{ selectedTown ? townName(selectedTown) : '全县' }} · 明细 <ChevronRight :size="12" /></RouterLink>
-        </div>
-
-        <div class="r-block profile-box" :title="`${xiajinProfile.source}：${xiajinProfile.divisionSummary}，耕地 ${xiajinProfile.farmlandWanMu} 万亩`">
-          <div class="pf-grid">
-            <div><strong class="num">10镇2乡2街</strong><span>+1省级经开区</span></div>
-            <div><strong class="num">{{ xiajinProfile.villagesCount }}/{{ xiajinProfile.communitiesCount }}</strong><span>行政村/社区</span></div>
-            <div><strong class="num">{{ xiajinProfile.residentPopWan }}万</strong><span>常住 · {{ xiajinProfile.areaKm2 }}km²</span></div>
-            <div><strong class="num">{{ xiajinProfile.partyMembers.toLocaleString() }}</strong><span>党员 · {{ xiajinProfile.partyOrgs }}组织</span></div>
+        <template v-if="cockpitMode === 'brief'">
+          <div class="rail-head">
+            <span class="rh-ribbon">全域家底与风险穿透</span>
+            <RouterLink :to="selectedTown ? `/supervision/riskmap?town=${selectedTown}` : '/supervision/riskmap'" class="rh-more">{{ selectedTown ? townName(selectedTown) : '全县' }} · 明细 <ChevronRight :size="12" /></RouterLink>
           </div>
-        </div>
 
-        <div class="r-block">
-          <div class="rb-title">
-            <span>监督领域构成</span>
-            <small>{{ selectedDomain ? '点击取消筛选' : '点击联动地图' }}</small>
+          <div class="r-block profile-box" :title="`${xiajinProfile.source}：${xiajinProfile.divisionSummary}，耕地 ${xiajinProfile.farmlandWanMu} 万亩`">
+            <div class="pf-grid">
+              <div><strong class="num">10镇2乡2街</strong><span>+1省级经开区</span></div>
+              <div><strong class="num">{{ xiajinProfile.villagesCount }}/{{ xiajinProfile.communitiesCount }}</strong><span>行政村/社区</span></div>
+              <div><strong class="num">{{ xiajinProfile.residentPopWan }}万</strong><span>常住 · {{ xiajinProfile.areaKm2 }}km²</span></div>
+              <div><strong class="num">{{ xiajinProfile.partyMembers.toLocaleString() }}</strong><span>党员 · {{ xiajinProfile.partyOrgs }}组织</span></div>
+            </div>
           </div>
-          <div class="mini-donut">
-            <svg width="80" height="80" viewBox="0 0 80 80" aria-hidden="true">
-              <path
-                v-for="a in donutArcs"
-                :key="a.label"
-                :d="a.d"
-                :fill="a.color"
-                :opacity="!selectedDomain || selectedDomain === a.label ? 1 : .28"
-                class="arc-btn"
-                @click="toggleDomain(a.label)"
-              />
-              <text x="40" y="38" text-anchor="middle" class="md-val num">{{ scopedItems.length }}</text>
-              <text x="40" y="50" text-anchor="middle" class="md-lbl">{{ selectedDomain ? selectedDomain.slice(0, 4) : '疑点' }}</text>
-            </svg>
-            <ul>
-              <li
-                v-for="d in domainList"
-                :key="d.label"
-                :class="{ on: selectedDomain === d.label, dim: selectedDomain && selectedDomain !== d.label }"
-                @click="toggleDomain(d.label)"
-              >
-                <i :style="{ background: d.color }" /><span>{{ d.label }}</span><b class="num">{{ d.value }}</b><small class="num">{{ d.pct }}%</small>
+
+          <div class="r-block">
+            <div class="rb-title">
+              <span>监督领域构成</span>
+              <small>{{ selectedDomain ? '点击取消筛选' : '点击联动地图' }}</small>
+            </div>
+            <div class="mini-donut">
+              <svg width="80" height="80" viewBox="0 0 80 80" aria-hidden="true">
+                <path
+                  v-for="a in donutArcs"
+                  :key="a.label"
+                  :d="a.d"
+                  :fill="a.color"
+                  :opacity="!selectedDomain || selectedDomain === a.label ? 1 : .28"
+                  class="arc-btn"
+                  @click="toggleDomain(a.label)"
+                />
+                <text x="40" y="38" text-anchor="middle" class="md-val num">{{ scopedItems.length }}</text>
+                <text x="40" y="50" text-anchor="middle" class="md-lbl">{{ selectedDomain ? selectedDomain.slice(0, 4) : '疑点' }}</text>
+              </svg>
+              <ul>
+                <li
+                  v-for="d in domainList"
+                  :key="d.label"
+                  :class="{ on: selectedDomain === d.label, dim: selectedDomain && selectedDomain !== d.label }"
+                  @click="toggleDomain(d.label)"
+                >
+                  <i :style="{ background: d.color }" /><span>{{ d.label }}</span><b class="num">{{ d.value }}</b><small class="num">{{ d.pct }}%</small>
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="r-block">
+            <div class="rb-title"><span>集中整治三大领域<em v-if="selectedTown" class="scope-tag">全县</em></span><RouterLink to="/supervision/campaign">专题 ›</RouterLink></div>
+            <div class="camp-list">
+              <RouterLink v-for="c in campaignBars" :key="c.label" :to="c.to" class="camp-item">
+                <div class="ci-top"><span>{{ c.label }}</span><b class="num">{{ c.done }}/{{ c.total }} · {{ c.pct }}%</b></div>
+                <div class="ci-bar"><i :style="{ width: `${c.pct}%`, background: c.color }" /></div>
+              </RouterLink>
+            </div>
+          </div>
+
+          <div class="r-block">
+            <div class="rb-title"><span>重点预警镇街 TOP5<em v-if="selectedTown" class="scope-tag">全县</em></span><small>点击地图飞转</small></div>
+            <ol class="t-rank">
+              <li v-for="(t, i) in topTowns" :key="t.id" :class="{ on: selectedTown === t.id }" @click="selectTown(selectedTown === t.id ? '' : t.id)">
+                <span class="tr-no num">{{ i + 1 }}</span>
+                <span class="tr-nm">{{ t.name }}</span>
+                <span class="tr-bar"><i :style="{ width: `${(t.count / (topTowns[0]?.count || 1)) * 100}%` }" :class="t.level || ''" /></span>
+                <b class="num">{{ t.count }} 条</b>
               </li>
-            </ul>
+            </ol>
           </div>
-        </div>
 
-        <div class="r-block">
-          <div class="rb-title"><span>集中整治三大领域<em v-if="selectedTown" class="scope-tag">全县</em></span><RouterLink to="/supervision/campaign">专题 ›</RouterLink></div>
-          <div class="camp-list">
-            <RouterLink v-for="c in campaignBars" :key="c.label" :to="c.to" class="camp-item">
-              <div class="ci-top"><span>{{ c.label }}</span><b class="num">{{ c.done }}/{{ c.total }} · {{ c.pct }}%</b></div>
-              <div class="ci-bar"><i :style="{ width: `${c.pct}%`, background: c.color }" /></div>
-            </RouterLink>
+          <div class="r-block ai-box">
+            <div class="rb-title"><span><Bot :size="12" />智能引擎累计减负</span><b class="num save">约 {{ aiWork.hours }} 小时</b></div>
+            <div class="ai-grid">
+              <div><strong class="num">{{ aiWork.parsed }}</strong><span>线索解析</span></div>
+              <div><strong class="num">{{ aiWork.findings }}</strong><span>疑点识别</span></div>
+              <div><strong class="num">{{ aiWork.read }}</strong><span>台账阅卷</span></div>
+              <div><strong class="num">{{ aiWork.generated }}</strong><span>初稿摘要</span></div>
+            </div>
           </div>
-        </div>
+        </template>
 
-        <div class="r-block">
-          <div class="rb-title"><span>重点预警镇街 TOP5<em v-if="selectedTown" class="scope-tag">全县</em></span><small>点击地图飞转</small></div>
-          <ol class="t-rank">
-            <li v-for="(t, i) in topTowns" :key="t.id" :class="{ on: selectedTown === t.id }" @click="selectTown(selectedTown === t.id ? '' : t.id)">
-              <span class="tr-no num">{{ i + 1 }}</span>
-              <span class="tr-nm">{{ t.name }}</span>
-              <span class="tr-bar"><i :style="{ width: `${(t.count / (topTowns[0]?.count || 1)) * 100}%` }" :class="t.level || ''" /></span>
-              <b class="num">{{ t.count }} 条</b>
-            </li>
-          </ol>
-        </div>
-
-        <div class="r-block ai-box">
-          <div class="rb-title"><span><Bot :size="12" />智能引擎累计减负</span><b class="num save">约 {{ aiWork.hours }} 小时</b></div>
-          <div class="ai-grid">
-            <div><strong class="num">{{ aiWork.parsed }}</strong><span>线索解析</span></div>
-            <div><strong class="num">{{ aiWork.findings }}</strong><span>疑点识别</span></div>
-            <div><strong class="num">{{ aiWork.read }}</strong><span>台账阅卷</span></div>
-            <div><strong class="num">{{ aiWork.generated }}</strong><span>初稿摘要</span></div>
+        <!-- 日常调度态左栏：督办负荷 + 镇街超期红黑榜 + 待研判领域队列 -->
+        <template v-else>
+          <div class="rail-head">
+            <span class="rh-ribbon">日常调度负荷与攻坚</span>
+            <span class="rh-live"><i />实时联动</span>
           </div>
-        </div>
+
+          <div class="r-block">
+            <div class="disp-quad">
+              <div class="dq-cell red"><b class="num">{{ system.overdue.length }}</b><span>任务超期</span></div>
+              <div class="dq-cell warn"><b class="num">{{ overdueClues.length }}</b><span>线索超期</span></div>
+              <div class="dq-cell"><b class="num">{{ highPendingQueue.length }}</b><span>高危待研判</span></div>
+              <div class="dq-cell ok"><b class="num">{{ urgedCount }}</b><span>本轮已催办</span></div>
+            </div>
+          </div>
+
+          <div class="r-block">
+            <div class="rb-title"><span>镇街超期与待办排行</span><small>点击飞转核查</small></div>
+            <ol class="t-rank disp-rank">
+              <li v-for="(t, i) in dispatchTownRank" :key="t.id" :class="{ on: selectedTown === t.id }" @click="selectTown(selectedTown === t.id ? '' : t.id)">
+                <span class="tr-no num">{{ i + 1 }}</span>
+                <span class="tr-nm">{{ t.name }}</span>
+                <span class="dr-tags">
+                  <em v-if="t.overdue" class="dr-ov num">超{{ t.overdue }}</em>
+                  <em class="dr-pd num">待{{ t.pending }}</em>
+                </span>
+              </li>
+            </ol>
+          </div>
+
+          <div class="r-block">
+            <div class="rb-title"><span>各领域待研判负荷</span><small>{{ selectedDomain ? '点击取消' : '点击筛选' }}</small></div>
+            <div class="camp-list">
+              <button v-for="d in domainList" :key="d.label" type="button" class="camp-item btn-reset" :class="{ on: selectedDomain === d.label }" @click="toggleDomain(d.label)">
+                <div class="ci-top"><span>{{ d.label }}</span><b class="num">待 {{ d.open }} / {{ d.value }}</b></div>
+                <div class="ci-bar"><i :style="{ width: `${Math.round((d.open / Math.max(1, d.value)) * 100)}%`, background: d.color }" /></div>
+              </button>
+            </div>
+          </div>
+
+          <div class="r-block">
+            <div class="rb-title"><span>集中整治销号进度</span><RouterLink to="/supervision/campaign">进入专题 ›</RouterLink></div>
+            <div class="camp-list">
+              <RouterLink v-for="c in campaignBars" :key="c.label" :to="c.to" class="camp-item">
+                <div class="ci-top"><span>{{ c.label }}</span><b class="num">{{ c.done }}/{{ c.total }} · {{ c.pct }}%</b></div>
+                <div class="ci-bar"><i :style="{ width: `${c.pct}%`, background: c.color }" /></div>
+              </RouterLink>
+            </div>
+          </div>
+        </template>
       </aside>
 
-      <!-- 右侧悬浮栏：办结率仪表 + 8 周趋势 + 重点事项 + 县乡联动/涉纪舆情 -->
-      <aside class="ck-rail ck-right issue-rail">
-        <RiskPointDrawer v-if="focusedItem" :item="focusedItem" inline @close="focusedRiskId = ''" />
-        <MapIssuePanel v-else :items="chapterItems" :selected="selectedTown" :focused-id="focusedRiskId" v-model:village="selectedVillage" @select="selectTown" @focus="id => focusedRiskId = id" />
+      <!-- 右侧悬浮栏：点位穿透抽屉 / 镇街或县直问题清单 / 全县闭环态势总览（彻底消除镇街4重冗余） -->
+      <aside class="ck-rail ck-right" :class="{ 'issue-rail': Boolean(focusedItem || showingRightDrill), 'scroll-thin': !focusedItem && !showingRightDrill }">
+        <!-- 优先级 1：聚焦具体疑点时的站内闭环处置抽屉 -->
+        <RiskPointDrawer
+          v-if="focusedItem"
+          :item="focusedItem"
+          :dark="darkScreen"
+          inline
+          @close="focusedRiskId = ''"
+          @open-ai="openAiWithSubject"
+        />
+
+        <!-- 优先级 2：选中具体镇街 / 县直部门 / 手动展开镇街列表 -->
+        <MapIssuePanel
+          v-else-if="showingRightDrill"
+          :items="chapterItems"
+          :selected="deptScope ? '' : selectedTown"
+          :dept-only="deptScope"
+          :focused-id="focusedRiskId"
+          v-model:village="selectedVillage"
+          back-label="返回态势总览"
+          :allow-overview-back="showTownList"
+          @select="onPanelSelectTown"
+          @focus="id => focusedRiskId = id"
+          @back="closeRightDrill"
+        />
+
+        <!-- 优先级 3A：汇报叙事态默认右侧 — 监督闭环与动态态势 -->
+        <template v-else-if="cockpitMode === 'brief'">
+          <div class="rail-head">
+            <span class="rh-ribbon">监督闭环与动态态势</span>
+            <button type="button" class="rh-more" @click="showTownList = true">15镇街清单 <ChevronRight :size="12" /></button>
+          </div>
+
+          <div class="r-block">
+            <div class="rb-title"><span>核查闭环与处置效率</span><RouterLink to="/home/tasks">台账 ›</RouterLink></div>
+            <div class="gauge-row">
+              <svg width="74" height="44" viewBox="0 0 74 44" aria-hidden="true">
+                <path d="M7,38 A30,30 0 0 1 67,38" fill="none" stroke-width="6.5" stroke-linecap="round" class="g-bg" />
+                <path d="M7,38 A30,30 0 0 1 67,38" fill="none" stroke-width="6.5" stroke-linecap="round" class="g-fg" :stroke-dasharray="gaugeArc.dash" />
+                <text x="37" y="34" text-anchor="middle" class="g-val num">{{ closureRate }}%</text>
+              </svg>
+              <div class="g-info">
+                <strong>人工确认闭环办结率</strong>
+                <span>已办结 <b class="num">{{ doneTasks.length }}</b> 项 · 在办 <b class="num">{{ doingTasks.length }}</b> 项</span>
+                <small>在办案卷 {{ cs.cases.length }} 件 · 全程审计留痕</small>
+              </div>
+            </div>
+            <div class="tri-stat">
+              <RouterLink to="/home/tasks"><b class="num c-ok">{{ doneTasks.length }}</b><span>已办结任务</span></RouterLink>
+              <button type="button" @click="openOverdueDispatch"><b class="num c-red">{{ overdueTotal }}</b><span>超期督办项</span></button>
+              <button type="button" @click="openDeptScope"><b class="num c-mid">{{ deptScopedCount }}</b><span>县直疑点 ›</span></button>
+            </div>
+          </div>
+
+          <div class="r-block">
+            <div class="rb-title">
+              <span>近 8 周线索与核查趋势</span>
+              <small class="num">本周 {{ sparkData.latestClues }}/{{ sparkData.latestTasks }}</small>
+            </div>
+            <div class="spark-wrap">
+              <div class="sp-h">
+                <span>近 8 周走势</span>
+                <span><i class="s1" />新增线索 <i class="s2" />核查任务</span>
+              </div>
+              <svg viewBox="0 0 250 48" class="spark" aria-hidden="true">
+                <path :d="sparkData.a1" class="sp-area" />
+                <path :d="sparkData.l1" class="sp-l1" />
+                <path :d="sparkData.l2" class="sp-l2" />
+              </svg>
+            </div>
+          </div>
+
+          <div class="r-block">
+            <div class="rb-title">
+              <span>超期督办与急办提醒</span>
+              <button type="button" class="rb-act" @click="openOverdueDispatch">全部调度 ›</button>
+            </div>
+            <div class="urg-list">
+              <div v-for="u in urgentBriefList" :key="u.id" class="ul-row" @click="u.town ? selectTown(u.town) : router.push(u.to)">
+                <div class="ul-m">
+                  <strong>{{ u.title }}</strong>
+                  <small>{{ u.sub }}</small>
+                </div>
+                <button
+                  type="button"
+                  class="ul-urge"
+                  :class="{ done: urgedIds[u.id] }"
+                  @click.stop="urgeItem(u)"
+                >
+                  {{ urgedIds[u.id] ? '已催办' : '催办' }}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="r-block">
+            <div class="dual-head">
+              <div class="dh-tabs">
+                <button type="button" :class="{ on: rightTab === 'linkage' }" @click="rightTab = 'linkage'">县乡联动</button>
+                <button type="button" :class="{ on: rightTab === 'opinion' }" @click="rightTab = 'opinion'">涉纪舆情</button>
+              </div>
+              <RouterLink :to="rightTab === 'linkage' ? '/clues/linkage' : '/opinion/alerts'">更多 ›</RouterLink>
+            </div>
+
+            <div v-if="rightTab === 'linkage'" class="dual-list">
+              <div v-for="c in linkagePreview" :key="c.id" class="dl-item" @click="selectTown(c.town)">
+                <div class="dli-h">
+                  <span><Building2 :size="11" />{{ c.townName }} · {{ c.village }}</span>
+                  <b class="num" :class="c.dl.state === '已超期' ? 'red' : 'ok'">{{ c.dl.state === '已超期' ? `超期${Math.abs(c.dl.left)}天` : `余${c.dl.left}天` }}</b>
+                </div>
+                <p>{{ c.parsed.fields.accused.value || c.village }}：{{ c.parsed.fields.issue.value }}</p>
+              </div>
+            </div>
+
+            <div v-else class="dual-list">
+              <div v-for="o in opinionPreview" :key="o.id" class="dl-item" @click="router.push(`/opinion/alerts?id=${o.id}`)">
+                <div class="dli-h">
+                  <span><Radio :size="11" />{{ o.townName }} · {{ o.category }}</span>
+                  <b class="num" :class="o.level === 'high' ? 'red' : 'ok'">{{ o.postCount }} 条</b>
+                </div>
+                <p>{{ o.title }}</p>
+              </div>
+            </div>
+          </div>
+        </template>
+
+        <!-- 优先级 3B：日常调度态默认右侧 — 今日督办调度工作台 -->
+        <template v-else>
+          <div class="rail-head">
+            <span class="rh-ribbon">今日督办调度工作台</span>
+            <button type="button" class="rh-more" @click="showTownList = true">全部镇街 <ChevronRight :size="12" /></button>
+          </div>
+
+          <div class="r-block">
+            <div class="rb-title">
+              <span>超期督办红榜 ({{ overdueQueue.length }})</span>
+              <button type="button" class="rb-act" @click="urgeAllOverdue">批量催办</button>
+            </div>
+            <div class="urg-list dispatch-scroll scroll-thin">
+              <div v-for="u in overdueQueue.slice(0, 5)" :key="u.id" class="ul-row" @click="u.town ? selectTown(u.town) : router.push(u.to)">
+                <div class="ul-m">
+                  <strong>{{ u.title }}</strong>
+                  <small>{{ u.sub }}</small>
+                </div>
+                <span class="ul-tag high">{{ u.tag }}</span>
+                <button type="button" class="ul-urge" :class="{ done: urgedIds[u.id] }" @click.stop="urgeItem(u)">
+                  {{ urgedIds[u.id] ? '已催' : '催办' }}
+                </button>
+              </div>
+              <p v-if="!overdueQueue.length" class="ck-empty">当前筛选范围内暂无超期项</p>
+            </div>
+          </div>
+
+          <div class="r-block">
+            <div class="rb-title">
+              <span>待研判高危疑点速办</span>
+              <small>点击直飞点位</small>
+            </div>
+            <div class="urg-list">
+              <div v-for="item in highPendingQueue.slice(0, 4)" :key="item.id" class="ul-row" @click="flyToRiskFromQueue(item)">
+                <div class="ul-m">
+                  <strong>{{ item.title }}</strong>
+                  <small>{{ item.town ? townName(item.town) : '县直单位' }} · {{ item.domain }}</small>
+                </div>
+                <span class="ul-tag" :class="item.level === 'high' ? 'high' : 'mid'">{{ item.level === 'high' ? '红警' : '橙警' }}</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="r-block">
+            <div class="rb-title">
+              <span>涉纪舆情苗头速处</span>
+              <RouterLink to="/opinion/alerts">进入舆情 ›</RouterLink>
+            </div>
+            <div class="dual-list">
+              <div v-for="o in opinionPreview" :key="o.id" class="dl-item" @click="openAiWithSubject(o.entities.villages[0] || o.townName)">
+                <div class="dli-h">
+                  <span><Radio :size="11" />{{ o.townName }} · {{ o.statusText }}</span>
+                  <b class="red">智能研判 ›</b>
+                </div>
+                <p>{{ o.title }}</p>
+              </div>
+            </div>
+          </div>
+        </template>
       </aside>
 
-      <!-- 底部中央：14 个官方乡镇街道监督体感带 -->
+      <!-- 底部中央：极简收折 HUD + 15 镇街/经开区监督态势带 -->
       <section ref="bottomDockRef" class="ck-bottom-dock">
         <div id="cockpit-map-tools" class="ck-map-tools-host" />
         <section class="ck-bottom-strip">
-        <TownStrip
-          :data="mapHeat"
-          :selected="selectedTown"
-          :total-override="chapterItems.length"
-          :dark="darkScreen"
-          @select="selectTown"
-        />
+          <TownStrip
+            :data="mapHeat"
+            :selected="selectedTown"
+            :total-override="chapterItems.length"
+            :dark="darkScreen"
+            @select="selectTown"
+          />
         </section>
       </section>
     </main>
+
+    <!-- 驾驶舱内置 AI 纪检智能助手侧边抽屉（支持全景研判与日常问答） -->
+    <AssistantPanel v-model:open="aiOpen" />
+
+    <!-- 驾驶舱内置 Toast 通知提示 -->
+    <Toaster />
+
+    <!-- 本期监督态势简报预览与打印/导出弹窗 -->
+    <Teleport to="body">
+      <div v-if="briefingOpen" class="ck-modal-mask" :class="{ dark: darkScreen }" @click.self="briefingOpen = false">
+        <section class="ck-modal" role="dialog" aria-modal="true" aria-label="本期监督态势简报">
+          <header class="ck-m-head">
+            <div>
+              <h3><FileText :size="16" />{{ cockpitReport.title }}</h3>
+              <small>{{ businessDateLabel() }} · 夏津县纪委监委智能辅助初稿（疑点不代表认定问题）</small>
+            </div>
+            <button type="button" class="ck-m-close" aria-label="关闭简报" @click="briefingOpen = false"><X :size="16" /></button>
+          </header>
+          <div class="ck-m-body scroll-thin">
+            <div class="ck-m-summary">
+              <strong>一、总体态势</strong>
+              <p>{{ cockpitReport.summary }}</p>
+            </div>
+            <div v-for="sec in cockpitReport.sections.slice(0, 5)" :key="sec.heading" class="ck-m-sec">
+              <h4>{{ sec.heading }}</h4>
+              <p>{{ sec.text }}</p>
+            </div>
+            <div class="ck-m-advice">
+              <strong>工作建议</strong>
+              <ol>
+                <li v-for="a in cockpitReport.advice" :key="a">{{ a }}</li>
+              </ol>
+            </div>
+          </div>
+          <footer class="ck-m-foot">
+            <button type="button" class="ck-m-btn" @click="briefingOpen = false">关闭</button>
+            <button type="button" class="ck-m-btn" @click="exportBriefingHtml"><Download :size="13" />导出网页版</button>
+            <button type="button" class="ck-m-btn pri" @click="printBriefing"><Printer :size="13" />打印 / 另存电子文档</button>
+          </footer>
+        </section>
+      </div>
+    </Teleport>
   </div>
 </template>
 
 <style scoped>
-.cockpit{position:relative;height:100dvh;width:100%;overflow:hidden;display:flex;flex-direction:column;background:var(--ck-frame);color:var(--text)}
-.cockpit.ck-dark{--ck-frame:#090C13;--ck-stage-bg:#0D121C;--ck-panel:linear-gradient(160deg,rgba(19,24,36,.96),rgba(11,15,24,.94));--ck-panel-solid:#121826;--ck-border:rgba(232,204,154,.24);--text:#EEF4FB;--text-2:#CBD6E6;--text-3:#A8B9CF;--line:rgba(255,255,255,.11);--surface:#121826;--red-25:rgba(184,28,40,.16);--red-50:rgba(184,28,40,.24);--red-line:rgba(245,139,151,.32);--map-hud-bg:rgba(18,24,38,.96);--map-hud-border:rgba(220,229,241,.20);--map-hud-ink:#EEF4FB;--risk-high:#FF7B87;--risk-mid:#FFB06C;--ok:#8FB6A7;--surface-2:rgba(255,255,255,.06);--surface-3:rgba(255,255,255,.10);color:#EEF4FB}
+.cockpit{--header-h:56px;position:relative;height:100dvh;width:100%;overflow:hidden;display:flex;flex-direction:column;background:var(--ck-frame);color:var(--text)}
+.cockpit.ck-dark{
+  --ck-frame:#090C13;--ck-stage-bg:#0D121C;
+  --ck-panel:linear-gradient(160deg,rgba(16,22,35,.90),rgba(10,15,25,.88));
+  --ck-panel-solid:#121826;--ck-border:rgba(232,204,154,.24);
+  --panel-head:linear-gradient(120deg,#162033,#101726);
+  --text:#EEF4FB;--text-2:#CBD6E6;--text-3:#9FB0C7;--text-4:#7B8DA6;
+  --line:rgba(255,255,255,.11);--line-2:rgba(220,229,241,.22);--surface:#121826;
+  --red-25:rgba(184,28,40,.20);--red-50:rgba(184,28,40,.28);--red-line:rgba(245,139,151,.36);
+  --map-hud-bg:rgba(16,22,36,.92);--map-hud-border:rgba(220,229,241,.22);--map-hud-ink:#EEF4FB;
+  --risk-high:#FF7B87;--risk-mid:#FFB06C;--ok:#6EE7B7;
+  --surface-2:rgba(255,255,255,.06);--surface-3:rgba(255,255,255,.10);
+  color:#EEF4FB;
+}
 
-/* 顶部礼仪通栏 */
-.ck-head{position:relative;z-index:20;height:56px;flex:none;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px;padding:0 14px;background:var(--ck-panel);border-bottom:1px solid var(--ck-border);box-shadow:0 4px 16px rgba(24,14,14,.08)}
-.ck-head::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;background:linear-gradient(90deg,transparent 0%,var(--ck-plaque-rim) 50%,transparent 100%);pointer-events:none}
+/* 顶部单行礼仪通栏 */
+.ck-head{position:relative;z-index:25;height:56px;flex:none;display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:10px;padding:0 14px;background:var(--ck-panel);border-bottom:1px solid var(--ck-border);box-shadow:0 4px 18px rgba(24,14,14,.08);backdrop-filter:blur(12px)}
+.ck-head::after{content:"";position:absolute;left:0;right:0;bottom:0;height:1.5px;background:linear-gradient(90deg,transparent 0%,var(--ck-plaque-rim) 50%,transparent 100%);pointer-events:none}
 .ck-hl,.ck-hr{display:flex;align-items:center;gap:6px;min-width:0}
 .ck-hr{justify-content:flex-end}
-.ck-plaque{position:relative;display:inline-flex;align-items:center;gap:10px;height:44px;padding:0 26px;border-radius:0 0 18px 18px;margin-top:-12px;background:linear-gradient(135deg,var(--ck-plaque-start),var(--ck-plaque-end));color:#FFF8EB;border:1px solid var(--ck-plaque-rim);border-top:0;box-shadow:0 8px 22px rgba(120,14,22,.30)}
+
+.ck-plaque{position:relative;display:inline-flex;align-items:center;gap:9px;height:46px;padding:0 22px;border-radius:0 0 16px 16px;margin-top:-10px;background:linear-gradient(135deg,var(--ck-plaque-start),var(--ck-plaque-end));color:#FFF8EB;border:1px solid var(--ck-plaque-rim);border-top:0;box-shadow:0 8px 22px rgba(120,14,22,.28)}
 .ck-plaque::after{content:"";position:absolute;left:20px;right:20px;bottom:0;height:2px;border-radius:999px;background:linear-gradient(90deg,transparent,rgba(247,217,152,.92),transparent);animation:plaqueRim 4.4s ease-in-out infinite;pointer-events:none}
-.ck-plaque span{font-size:17px;font-weight:700;letter-spacing:.09em;white-space:nowrap}
+.plaque-copy{display:flex;flex-direction:column;align-items:center;line-height:1.15}
+.plaque-copy span{font-size:16px;font-weight:700;letter-spacing:.08em;white-space:nowrap}
+.plaque-copy small{font-size:10px;opacity:.82;letter-spacing:.03em;margin-top:1px;white-space:nowrap}
 
-.ck-seg{display:inline-flex;padding:2px;border-radius:7px;background:var(--surface-3);border:1px solid var(--ck-border)}
-.ck-seg button{height:26px;padding:0 9px;border-radius:5px;font-size:12px;font-weight:600;color:var(--text-2);transition:all 160ms;white-space:nowrap}
-.ck-seg button.on{background:var(--red);color:#fff}
+.ck-seg{display:inline-flex;padding:2px;border-radius:8px;background:var(--surface-3);border:1px solid var(--ck-border)}
+.ck-seg button{display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 10px;border-radius:6px;font-size:12px;font-weight:600;color:var(--text-2);transition:all 160ms;white-space:nowrap}
+.ck-seg button.on{background:var(--red);color:#fff;box-shadow:0 2px 8px rgba(184,28,40,.25)}
 .ck-dark .ck-seg button.on{background:#B81C28;color:#FFF8EB}
+.seg-dot{font-style:normal;min-width:16px;height:16px;padding:0 4px;border-radius:999px;background:rgba(200,96,26,.18);color:#C8601A;font-size:10.5px;font-weight:700;display:inline-flex;align-items:center;justify-content:center}
+.ck-seg button.on .seg-dot{background:rgba(255,248,235,.22);color:#FFF8EB}
 
-.ck-btn{display:inline-flex;align-items:center;gap:4px;height:30px;padding:0 9px;border-radius:7px;background:var(--surface-2);border:1px solid var(--ck-border);color:var(--text);font-size:12px;font-weight:600;white-space:nowrap;transition:all 160ms}
+.ck-btn{position:relative;display:inline-flex;align-items:center;gap:4px;height:30px;padding:0 10px;border-radius:7px;background:var(--surface-2);border:1px solid var(--ck-border);color:var(--text);font-size:12px;font-weight:600;white-space:nowrap;transition:all 160ms;cursor:pointer}
 .ck-btn:hover,.ck-btn.on{border-color:var(--red-line);color:var(--red);background:var(--red-25)}
 .ck-dark .ck-btn:hover,.ck-dark .ck-btn.on{border-color:#F2CF8D;color:#F2CF8D;background:rgba(242,207,141,.14)}
-.ck-btn b{padding:0 5px;border-radius:999px;background:var(--risk-high-bg);color:var(--risk-high);font-size:12px}
-.sw{width:13px;height:13px;border-radius:50%;box-shadow:0 0 0 1px rgba(0,0,0,.15) inset}
+.ck-btn.ai-trigger{background:linear-gradient(135deg,rgba(184,28,40,.11),rgba(202,138,4,.10));border-color:var(--red-line);color:var(--red)}
+.ck-dark .ck-btn.ai-trigger{background:linear-gradient(135deg,rgba(242,207,141,.16),rgba(184,28,40,.22));border-color:rgba(242,207,141,.42);color:#F2CF8D}
+.tool-dot{width:6px;height:6px;border-radius:50%;background:var(--red)}
+.ck-dark .tool-dot{background:#F2CF8D}
 
-.ck-theme-wrap{position:relative}
-.ck-tpop{position:absolute;right:0;top:36px;width:236px;padding:8px;border-radius:10px;background:var(--ck-panel-solid);border:1px solid var(--ck-border);box-shadow:var(--shadow-2);z-index:40}
-.ck-tpop p{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--text-3);margin-bottom:6px;padding:0 4px}
-.ck-tpop>div{display:grid;grid-template-columns:repeat(2,1fr);gap:5px}
-.ck-tpop button{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:6px;font-size:12px;background:var(--surface-2);border:1px solid var(--line);color:var(--text)}
-.ck-tpop button.on{border-color:var(--red);color:var(--red);font-weight:600}
-.ck-tpop i{width:14px;height:14px;border-radius:50%;flex:none}
+/* 顶部下拉弹窗（角色视角 / 演示工具箱） */
+.ck-role-wrap,.ck-tools-wrap{position:relative}
+.ck-pop{position:absolute;top:36px;padding:9px;border-radius:11px;background:var(--ck-panel-solid);border:1px solid var(--ck-border);box-shadow:0 14px 36px rgba(20,12,12,.22);z-index:90;animation:briefFade 160ms var(--ease)}
+.role-pop{left:0;width:248px;display:flex;flex-direction:column;gap:4px}
+.tools-pop{right:0;width:258px;display:flex;flex-direction:column;gap:6px}
+.ck-pop p{display:flex;align-items:center;gap:5px;font-size:11.5px;font-weight:700;color:var(--text-3);padding:2px 4px;margin:0}
+.tp-sub{margin-top:4px;padding-top:6px;border-top:1px dashed var(--line)}
+.role-pop button{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 8px;border-radius:7px;background:var(--surface-2);border:1px solid transparent;color:var(--text);text-align:left;cursor:pointer}
+.role-pop button:hover,.role-pop button.on{border-color:var(--red-line);background:var(--red-25)}
+.role-pop strong{display:block;font-size:12.5px}
+.role-pop small{display:block;font-size:11px;color:var(--text-3)}
+.ck-ok{color:var(--red);flex:none}
+.ck-dark .ck-ok{color:#F2CF8D}
 
-.ck-clock{text-align:right;line-height:1.15;padding:0 4px}
-.ck-clock strong{display:block;font-size:13.5px;font-weight:700}
-.ck-clock span{font-size:12px;color:var(--text-3)}
-.ck-wb{display:inline-flex;align-items:center;gap:5px;height:31px;padding:0 12px;border-radius:7px;background:var(--brand-grad);color:#fff;font-size:12px;font-weight:700;box-shadow:var(--shadow-red);white-space:nowrap}
+.tp-actions{display:flex;flex-direction:column;gap:4px}
+.tp-actions button{display:flex;align-items:center;gap:7px;padding:7px 9px;border-radius:7px;background:var(--surface-2);border:1px solid var(--line);color:var(--text);font-size:12px;font-weight:600;text-align:left;cursor:pointer;transition:all 140ms}
+.tp-actions button:hover,.tp-actions button.on{border-color:var(--red-line);background:var(--red-25);color:var(--red)}
+.ck-dark .tp-actions button:hover,.ck-dark .tp-actions button.on{border-color:#F2CF8D;color:#F2CF8D;background:rgba(242,207,141,.14)}
+.tp-themes{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
+.tp-themes button{display:flex;align-items:center;gap:5px;padding:5px 6px;border-radius:6px;font-size:11.5px;background:var(--surface-2);border:1px solid var(--line);color:var(--text);cursor:pointer}
+.tp-themes button.on{border-color:var(--red);color:var(--red);font-weight:700}
+.tp-themes i{width:12px;height:12px;border-radius:50%;flex:none}
+
+.ck-wb{display:inline-flex;align-items:center;gap:5px;height:30px;padding:0 12px;border-radius:7px;background:var(--brand-grad);color:#fff;font-size:12px;font-weight:700;box-shadow:var(--shadow-red);white-space:nowrap;cursor:pointer}
 .ck-wb:hover{filter:brightness(1.06)}
-.ck-icon{width:30px;height:30px;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;background:var(--surface-2);border:1px solid var(--ck-border);color:var(--text-2);transition:all 160ms;flex:none}
+.ck-icon{width:30px;height:30px;border-radius:7px;display:inline-flex;align-items:center;justify-content:center;background:var(--surface-2);border:1px solid var(--ck-border);color:var(--text-2);transition:all 160ms;flex:none;cursor:pointer}
 .ck-icon:hover{border-color:var(--red);color:var(--red);background:var(--red-50)}
 .ck-dark .ck-icon:hover{border-color:#F2CF8D;color:#F2CF8D;background:rgba(242,207,141,.14)}
 
 /* 主舞台与全幅居中地图层 */
 .ck-stage{position:relative;flex:1;min-height:0;overflow:hidden;background:var(--ck-stage-bg)}
-.cockpit.ck-dark .ck-stage::after{content:"";position:absolute;inset:0;z-index:2;pointer-events:none;background:radial-gradient(ellipse 64% 66% at 50% 50%,transparent 52%,rgba(5,9,18,.48) 100%)}
+.cockpit.ck-dark .ck-stage::after{content:"";position:absolute;inset:0;z-index:2;pointer-events:none;background:radial-gradient(ellipse 66% 68% at 50% 50%,transparent 54%,rgba(5,9,18,.48) 100%)}
 .ck-map-layer{position:absolute;inset:0;z-index:1}
 
-/* 中央指挥景框四角金韵装饰 */
-.ck-reticle{position:absolute;left:var(--ck-map-left);right:var(--ck-map-right);top:154px;bottom:136px;z-index:4;pointer-events:none;transition:left 320ms var(--ease),right 320ms var(--ease)}
-.ck-reticle i{position:absolute;width:16px;height:16px;border-color:rgba(184,28,40,.34);border-style:solid;border-width:0}
-.cockpit.ck-dark .ck-reticle i{border-color:rgba(242,207,141,.48)}
-.ck-reticle .tl{left:0;top:0;border-top-width:2px;border-left-width:2px;border-radius:4px 0 0 0}
-.ck-reticle .tr{right:0;top:0;border-top-width:2px;border-right-width:2px;border-radius:0 4px 0 0}
-.ck-reticle .bl{left:0;bottom:0;border-bottom-width:2px;border-left-width:2px;border-radius:0 0 0 4px}
-.ck-reticle .br{right:0;bottom:0;border-bottom-width:2px;border-right-width:2px;border-radius:0 0 4px 0}
-
-/* 中央顶部 6 KPI + 五章 + 单行研判 */
-.ck-top-overlay{position:absolute;left:var(--ck-map-left);right:var(--ck-map-right);top:10px;z-index:10;display:flex;flex-direction:column;gap:6px;pointer-events:none;transition:left 320ms var(--ease),right 320ms var(--ease)}
+/* 中央顶部 5 KPI + 五章/调度条 + 单行完整研判 */
+.ck-top-overlay{position:absolute;left:var(--ck-map-left);right:var(--ck-map-right);top:10px;z-index:12;display:flex;flex-direction:column;gap:6px;pointer-events:none;transition:left 320ms var(--ease),right 320ms var(--ease)}
 .ck-top-overlay>*{pointer-events:auto}
-.ck-kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
-.ck-kpi{position:relative;overflow:hidden;padding:7px 9px 6px;border-radius:8px;background:color-mix(in srgb,var(--kpi-tone) 6%,var(--ck-panel-solid));border:1px solid var(--ck-border);box-shadow:0 4px 12px rgba(20,16,14,.08);display:flex;flex-direction:column;gap:1px;transition:transform 180ms,border-color 180ms}
-.ck-kpi::before{content:"";position:absolute;left:0;right:0;top:0;height:3px;background:var(--kpi-tone)}
-.ck-kpi:hover{transform:translateY(-2px);border-color:var(--kpi-tone)}
-.k-head{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--text-2);font-weight:600}
-.k-ic{width:17px;height:17px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--kpi-tone) 15%,transparent);color:var(--kpi-tone);flex:none}
-.k-ar{margin-left:auto;opacity:.5}
-.ck-kpi strong{font-size:20px;line-height:1.15;font-weight:800;color:var(--text);margin-top:1px}
-.ck-kpi strong small{font-size:12px;font-weight:500;color:var(--text-3);margin-left:2px;font-family:var(--font)}
-.k-sub{font-size:12px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
-.ck-chapters{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px}
-.ck-chapters button{position:relative;overflow:hidden;height:28px;border-radius:6px;background:var(--ck-panel);border:1px solid var(--ck-border);color:var(--text-2);font-size:12px;font-weight:600;transition:all 160ms;box-shadow:0 2px 6px rgba(0,0,0,.06)}
+.ck-kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px}
+.ck-kpi{position:relative;overflow:hidden;padding:8px 10px 7px;border-radius:9px;background:color-mix(in srgb,var(--kpi-tone) 5%,var(--ck-panel-solid));border:1px solid var(--ck-border);box-shadow:0 4px 14px rgba(20,14,12,.08);display:flex;flex-direction:column;gap:2px;cursor:pointer;transition:transform 180ms,border-color 180ms,box-shadow 180ms;backdrop-filter:blur(10px)}
+.ck-kpi::before{content:"";position:absolute;left:0;right:0;top:0;height:3px;background:var(--kpi-tone)}
+.ck-kpi:hover{transform:translateY(-2px);border-color:var(--kpi-tone);box-shadow:0 8px 20px rgba(20,14,12,.14)}
+.ck-kpi.is-alert-red{background:linear-gradient(155deg,rgba(220,38,38,.11),color-mix(in srgb,var(--ck-panel-solid) 94%,transparent));border-color:rgba(220,38,38,.34)}
+.ck-kpi.is-alert-warn{background:linear-gradient(155deg,rgba(200,96,26,.11),color-mix(in srgb,var(--ck-panel-solid) 94%,transparent));border-color:rgba(200,96,26,.32)}
+.ck-dark .ck-kpi.is-alert-red{background:linear-gradient(155deg,rgba(239,68,68,.20),rgba(16,22,36,.94));border-color:rgba(248,113,113,.40)}
+.ck-dark .ck-kpi.is-alert-warn{background:linear-gradient(155deg,rgba(245,158,11,.18),rgba(16,22,36,.94));border-color:rgba(251,191,36,.38)}
+
+.k-head{display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--text-2);font-weight:600;white-space:nowrap}
+.k-ic{width:17px;height:17px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--kpi-tone) 15%,transparent);color:var(--kpi-tone);flex:none}
+.k-ar{margin-left:auto;opacity:.55;flex:none}
+.k-pulse{width:7px;height:7px;border-radius:50%;margin-left:auto;flex:none}
+.k-pulse.red{background:#DC2626;box-shadow:0 0 0 0 rgba(220,38,38,.55);animation:kpiPulse 2.2s ease-out infinite}
+.k-pulse.warn{background:#D97706;box-shadow:0 0 0 0 rgba(217,119,6,.55);animation:kpiPulse 2.6s ease-out infinite}
+
+.ck-kpi strong{font-size:24px;line-height:1.12;font-weight:800;color:var(--text);letter-spacing:-.02em}
+.ck-kpi strong small{font-size:12px;font-weight:500;color:var(--text-3);margin-left:2px;font-family:var(--font)}
+.k-val-red{color:#C91519 !important}
+.k-val-warn{color:#C8601A !important}
+.k-val-ok{color:#1E754F !important}
+.ck-dark .k-val-red{color:#FCA5A5 !important}
+.ck-dark .k-val-warn{color:#FDBA74 !important}
+.ck-dark .k-val-ok{color:#6EE7B7 !important}
+
+.k-sub{font-size:11px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.k-sub-split{display:flex;align-items:center;justify-content:space-between;gap:4px;font-size:11px;color:var(--text-3)}
+.k-dept-btn{padding:0 5px;height:17px;border-radius:4px;background:var(--red-25);border:1px solid var(--red-line);color:var(--red);font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap}
+.k-dept-btn:hover,.k-dept-btn.on{background:var(--red);color:#fff}
+.ck-dark .k-dept-btn{background:rgba(242,207,141,.16);border-color:rgba(242,207,141,.36);color:#F2CF8D}
+
+/* 五章叙事条 */
+.ck-chapters{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.ck-chapters button{position:relative;overflow:hidden;height:28px;border-radius:7px;background:var(--ck-panel);border:1px solid var(--ck-border);color:var(--text-2);font-size:12px;font-weight:600;transition:all 160ms;box-shadow:0 2px 8px rgba(0,0,0,.06);backdrop-filter:blur(10px);cursor:pointer}
 .ck-chapters button:hover{color:var(--text);border-color:var(--red-line)}
 .ck-chapters button.on{background:linear-gradient(135deg,var(--ck-plaque-start),var(--ck-plaque-end));color:#FFF8EB;border-color:var(--ck-plaque-rim);box-shadow:0 4px 12px rgba(140,16,24,.26)}
 .ch-prog{position:absolute;left:0;bottom:0;height:2.5px;width:100%;background:#F7D998;transform-origin:left center;animation:tourFill 6s linear forwards}
-@keyframes tourFill{from{transform:scaleX(0)}to{transform:scaleX(1)}}
 
-.ck-brief{display:flex;align-items:center;gap:8px;height:28px;padding:0 10px;border-radius:6px;background:var(--ck-panel);border:1px solid var(--ck-border);font-size:12px;color:var(--text-2);box-shadow:0 2px 8px rgba(0,0,0,.06)}
-.cb-tag{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:4px;background:var(--red-50);color:var(--red);font-size:12px;font-weight:700;flex:none}
+/* 日常调度筛选条 */
+.ck-dispatch-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 8px;height:30px;border-radius:7px;background:var(--ck-panel);border:1px solid var(--ck-border);box-shadow:0 2px 8px rgba(0,0,0,.07);backdrop-filter:blur(10px)}
+.db-group{display:inline-flex;align-items:center;gap:3px}
+.db-lbl{display:inline-flex;align-items:center;gap:3px;font-size:11px;font-weight:700;color:var(--text-3);margin-right:2px}
+.db-group button{height:22px;padding:0 7px;border-radius:5px;font-size:11.5px;font-weight:600;color:var(--text-2);background:var(--surface-2);cursor:pointer;transition:all 140ms}
+.db-group button:hover{color:var(--text)}
+.db-group button.on{background:var(--red);color:#fff}
+.db-urge-all{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 9px;border-radius:5px;background:linear-gradient(135deg,#D97706,#B45309);color:#fff;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap}
+.db-urge-all:hover{filter:brightness(1.08)}
+
+/* 专题研判条 */
+.ck-brief{display:flex;align-items:center;gap:8px;height:28px;padding:0 9px;border-radius:7px;background:var(--ck-panel);border:1px solid var(--ck-border);font-size:12px;color:var(--text-2);box-shadow:0 2px 8px rgba(0,0,0,.06);backdrop-filter:blur(10px)}
+.cb-tag{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:4px;background:var(--red-50);color:var(--red);font-size:11.5px;font-weight:700;flex:none}
 .ck-dark .cb-tag{background:rgba(242,207,141,.16);color:#F2CF8D}
-.ck-brief p{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.cb-chip{display:inline-flex;align-items:center;gap:3px;padding:1px 7px;border-radius:4px;background:var(--red);color:#fff;font-size:12px;font-weight:600;flex:none}
-.cb-go{font-size:12px;color:var(--red);font-weight:700;flex:none}
-.ck-dark .cb-go{color:#F2CF8D}
-.cb-clear{font-size:12px;color:var(--text-3);font-weight:600;flex:none}
+.ck-brief p{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0}
+.cb-chip{display:inline-flex;align-items:center;gap:3px;padding:1px 7px;border-radius:4px;background:var(--red);color:#fff;font-size:11.5px;font-weight:600;flex:none;cursor:pointer}
+.cb-clear{font-size:11.5px;color:var(--text-3);font-weight:600;flex:none;cursor:pointer}
 .cb-clear:hover{color:var(--red)}
-
-/* 选中乡镇浮窗廉情体检卡 */
-.ck-spotlight{position:absolute;right:330px;top:156px;z-index:12;width:236px;padding:11px 12px;border-radius:10px;background:var(--ck-panel);border:1px solid var(--ck-plaque-rim);box-shadow:0 12px 30px rgba(24,14,14,.20);display:flex;flex-direction:column;gap:8px;animation:rise 200ms var(--ease)}
-.sp-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:6px;border-bottom:1px solid var(--line)}
-.sp-title{display:flex;align-items:center;gap:5px;min-width:0}
-.sp-ic{color:var(--red);flex:none}
-.ck-dark .sp-ic{color:#F2CF8D}
-.sp-title strong{font-size:13.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.sp-kind{font-size:12px;padding:1px 5px;border-radius:4px;background:var(--red-50);color:var(--red);font-weight:600;flex:none}
-.ck-dark .sp-kind{background:rgba(242,207,141,.16);color:#F2CF8D}
-.sp-close{width:22px;height:22px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;color:var(--text-3)}
-.sp-close:hover{background:var(--surface-3);color:var(--text)}
-.sp-nums{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
-.sp-nums.four{grid-template-columns:repeat(4,1fr)}
-.sp-nums div{padding:5px 4px;border-radius:6px;background:var(--surface-2);border:1px solid var(--line);text-align:center}
-.sp-nums b{display:block;font-size:16px;font-weight:800;line-height:1.15}
-.sp-nums span{font-size:11px;color:var(--text-3)}
-.c-warn{color:#D97706}
-.c-low{color:#B4820C}
+.cb-report{display:inline-flex;align-items:center;gap:3px;height:20px;padding:0 7px;border-radius:4px;background:var(--surface-2);border:1px solid var(--ck-border);color:var(--red);font-size:11px;font-weight:700;flex:none;cursor:pointer}
+.cb-report:hover{background:var(--red);color:#fff;border-color:var(--red)}
+.ck-dark .cb-report{color:#F2CF8D;border-color:rgba(242,207,141,.3)}
 .cb-tour-nav{display:inline-flex;align-items:center;gap:2px;flex:none}
 .cb-tour-nav button{width:20px;height:20px;border-radius:4px;display:inline-flex;align-items:center;justify-content:center;background:var(--surface-3);color:var(--text-2);cursor:pointer}
 .cb-tour-nav button:hover{background:var(--red);color:#fff}
-.scope-tag{font-style:normal;font-size:10px;font-weight:600;padding:0 5px;border-radius:3px;background:var(--surface-3);color:var(--text-3);margin-left:4px}
-.ul-row{display:flex;align-items:center;gap:7px;padding:6px 8px;border-radius:6px;background:var(--surface-2);border:1px solid var(--line);cursor:pointer;transition:border-color 150ms,background 150ms}
-.ul-row:hover,.ul-row.on{border-color:var(--red-line);background:var(--red-25)}
-.ul-loc{color:var(--red);opacity:.78;display:inline-flex;flex:none}
-.ck-dark .ul-loc{color:#F2CF8D}
-.sp-meta{font-size:12px;color:var(--text-2);line-height:1.45}
-.sp-meta b{color:var(--text)}
-.sp-acts{display:grid;grid-template-columns:1.35fr 1fr;gap:6px;padding-top:4px}
-.sp-btn{height:27px;border-radius:6px;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;background:var(--surface-2);border:1px solid var(--line);color:var(--text-2);transition:all 160ms}
-.sp-btn:hover{border-color:var(--red-line);color:var(--red)}
-.sp-btn.pri{background:var(--brand-grad);border-color:transparent;color:#fff}
 
-/* 左右悬浮面板 */
-.ck-rail{position:absolute;top:10px;bottom:10px;z-index:10;display:flex;flex-direction:column;gap:6px;padding:8px 11px;border-radius:10px;background:var(--ck-panel);border:1px solid var(--ck-border);box-shadow:0 10px 28px rgba(24,16,14,.14);overflow-y:auto;transition:transform 320ms var(--ease),opacity 260ms}
+/* 左右悬浮毛玻璃面板 */
+.ck-rail{position:absolute;top:10px;bottom:10px;z-index:12;display:flex;flex-direction:column;gap:7px;padding:9px 11px;border-radius:11px;background:color-mix(in srgb,var(--ck-panel-solid) 92%,transparent);border:1px solid var(--ck-border);box-shadow:0 10px 30px rgba(24,14,12,.14);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);overflow-y:auto;transition:transform 320ms var(--ease),opacity 260ms}
+.cockpit.ck-dark .ck-rail{background:var(--ck-panel)}
 .ck-left{left:14px;width:288px}
 .ck-right{right:14px;width:304px}
 
 /* 纯图大屏模式 */
 .cockpit.pure-map .ck-left{transform:translateX(-115%);opacity:0;pointer-events:none}
 .cockpit.pure-map .ck-right{transform:translateX(115%);opacity:0;pointer-events:none}
-.cockpit.pure-map .ck-top-overlay,.cockpit.pure-map .ck-bottom-strip,.cockpit.pure-map .ck-reticle{left:var(--ck-map-left);right:var(--ck-map-right)}
-.cockpit.pure-map .ck-spotlight{right:24px}
-.cockpit.pure-map :deep(.amap-wrap.fullbleed .hud-bar),.cockpit.pure-map :deep(.sandtable.fullbleed .hud-bar){left:var(--ck-map-left);right:var(--ck-map-right)}
-.cockpit.pure-map :deep(.rp-drawer.fullbleed){right:24px}
+.cockpit.pure-map .ck-top-overlay,.cockpit.pure-map .ck-bottom-strip{left:var(--ck-map-left);right:var(--ck-map-right)}
 
-.rail-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+.rail-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:6px;border-bottom:1px solid var(--line);flex:none}
 .rh-ribbon{display:inline-flex;align-items:center;height:23px;padding:0 11px;border-radius:4px 12px 12px 4px;background:linear-gradient(135deg,var(--ck-plaque-start),var(--ck-plaque-end));color:#FFF8EB;font-size:12px;font-weight:700;letter-spacing:.04em}
-.rh-more{display:inline-flex;align-items:center;gap:2px;font-size:12px;color:var(--red);font-weight:600}
+.rh-more{display:inline-flex;align-items:center;gap:2px;font-size:12px;color:var(--red);font-weight:600;cursor:pointer}
 .ck-dark .rh-more{color:#F2CF8D}
-.rh-live{display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--ok);font-weight:600}
+.rh-live{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--ok);font-weight:600}
 .rh-live i{width:6px;height:6px;border-radius:50%;background:var(--ok)}
 
-.r-block{display:flex;flex-direction:column;gap:5px;padding-bottom:6px;border-bottom:1px dashed var(--line)}
+.r-block{display:flex;flex-direction:column;gap:5px;padding-bottom:7px;border-bottom:1px dashed var(--line)}
 .r-block:last-child{border-bottom:0;padding-bottom:0}
-.pf-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
-.pf-grid div{padding:4px 7px;border-radius:6px;background:var(--surface-2);border:1px solid var(--line);display:flex;flex-direction:column;gap:0}
-.pf-grid strong{font-size:12px;font-weight:800;color:var(--red);line-height:1.25}
+.pf-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+.pf-grid div{padding:5px 7px;border-radius:7px;background:var(--surface-2);border:1px solid var(--line);display:flex;flex-direction:column}
+.pf-grid strong{font-size:12.5px;font-weight:800;color:var(--red);line-height:1.25}
 .ck-dark .pf-grid strong{color:#F2CF8D}
 .pf-grid span{font-size:11px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 .rb-title{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:12px;font-weight:700;color:var(--text)}
 .rb-title span{display:inline-flex;align-items:center;gap:4px}
-.rb-title a,.rb-title small{font-size:12px;font-weight:500;color:var(--text-3)}
-.rb-title a{color:var(--red)}
-.ck-dark .rb-title a{color:#F2CF8D}
+.rb-title a,.rb-title small,.rb-act{font-size:11.5px;font-weight:600;color:var(--text-3)}
+.rb-title a,.rb-act{color:var(--red);cursor:pointer}
+.ck-dark .rb-title a,.ck-dark .rb-act{color:#F2CF8D}
+.scope-tag{font-style:normal;font-size:10px;font-weight:600;padding:0 5px;border-radius:3px;background:var(--surface-3);color:var(--text-3);margin-left:4px}
 
 .mini-donut{display:flex;align-items:center;gap:9px}
 .arc-btn{cursor:pointer;transform-origin:40px 40px;transition:opacity 200ms,transform 220ms var(--ease)}
 .arc-btn:hover{transform:scale(1.045)}
 .md-val{font-size:15px;font-weight:800;fill:var(--text)}
 .md-lbl{font-size:9px;fill:var(--text-3)}
-.mini-donut ul{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.mini-donut ul{flex:1;min-width:0;display:flex;flex-direction:column;gap:2.5px;margin:0;padding:0;list-style:none}
 .mini-donut li{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--text-2);padding:1px 4px;border-radius:4px;cursor:pointer;transition:background 150ms,opacity 150ms}
 .mini-donut li:hover,.mini-donut li.on{background:var(--red-25);color:var(--text);font-weight:600}
-.mini-donut li.dim{opacity:.45}
+.mini-donut li.dim{opacity:.42}
 .mini-donut li i{width:7px;height:7px;border-radius:2px;flex:none}
 .mini-donut li span{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mini-donut li b{color:var(--text);font-weight:700}
-.mini-donut li small{width:26px;text-align:right;color:var(--text-3);font-size:12px}
+.mini-donut li small{width:26px;text-align:right;color:var(--text-3);font-size:11.5px}
 
 .camp-list{display:flex;flex-direction:column;gap:5px}
-.camp-item{display:flex;flex-direction:column;gap:2px}
+.camp-item{display:flex;flex-direction:column;gap:2.5px;width:100%;text-align:left}
+.camp-item.btn-reset{cursor:pointer;padding:2px 4px;border-radius:5px}
+.camp-item.btn-reset:hover,.camp-item.btn-reset.on{background:var(--red-25)}
 .ci-top{display:flex;justify-content:space-between;font-size:12px;color:var(--text-2)}
-.ci-top b{color:var(--text);font-size:12px}
-.ci-bar{height:6px;border-radius:3px;background:color-mix(in srgb,var(--text-3) 20%,var(--surface-2));overflow:hidden}
+.ci-top b{color:var(--text);font-size:11.5px}
+.ci-bar{height:6px;border-radius:3px;background:color-mix(in srgb,var(--text-3) 18%,var(--surface-2));overflow:hidden}
 .ci-bar i{position:relative;display:block;height:100%;border-radius:3px;overflow:hidden;transition:width 460ms var(--ease)}
 .ci-bar i::after,.tr-bar i::after{content:"";position:absolute;inset:0;width:45%;background:linear-gradient(90deg,transparent,rgba(255,248,225,.36),transparent);animation:barSheen 5.2s ease-in-out infinite}
 
-.t-rank{display:flex;flex-direction:column;gap:4px}
-.t-rank li{display:grid;grid-template-columns:16px 84px 1fr 38px;align-items:center;gap:6px;font-size:12px;padding:2px 4px;border-radius:5px;cursor:pointer;transition:background 150ms}
+.t-rank{display:flex;flex-direction:column;gap:4px;margin:0;padding:0;list-style:none}
+.t-rank li{display:grid;grid-template-columns:16px 84px 1fr 40px;align-items:center;gap:6px;font-size:12px;padding:2.5px 4px;border-radius:5px;cursor:pointer;transition:background 150ms}
+.t-rank.disp-rank li{grid-template-columns:16px 1fr auto}
 .t-rank li:hover,.t-rank li.on{background:var(--red-25)}
-.tr-no{width:16px;height:16px;border-radius:4px;background:var(--surface-3);font-size:12px;display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--text-2)}
+.tr-no{width:16px;height:16px;border-radius:4px;background:var(--surface-3);font-size:11px;display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--text-2)}
 .t-rank li:nth-child(-n+3) .tr-no{background:var(--red);color:#fff}
 .tr-nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
-.tr-bar{height:6px;border-radius:3px;background:color-mix(in srgb,var(--text-3) 20%,var(--surface-2));overflow:hidden}
+.tr-bar{height:6px;border-radius:3px;background:color-mix(in srgb,var(--text-3) 18%,var(--surface-2));overflow:hidden}
 .tr-bar i{position:relative;display:block;height:100%;border-radius:3px;background:#E5BD54;overflow:hidden;transition:width 460ms var(--ease)}
 .tr-bar i.high{background:var(--risk-high)}.tr-bar i.mid{background:var(--risk-mid)}
 .t-rank b{text-align:right;font-size:12px;color:var(--text-2)}
+
+.dr-tags{display:inline-flex;align-items:center;gap:4px}
+.dr-ov{font-style:normal;padding:1px 5px;border-radius:4px;background:rgba(220,38,38,.14);color:var(--risk-high);font-size:11px;font-weight:700}
+.dr-pd{font-style:normal;padding:1px 5px;border-radius:4px;background:var(--surface-3);color:var(--text-2);font-size:11px;font-weight:600}
+
+.disp-quad{display:grid;grid-template-columns:repeat(2,1fr);gap:5px}
+.dq-cell{padding:7px 8px;border-radius:7px;background:var(--surface-2);border:1px solid var(--line);display:flex;align-items:baseline;justify-content:space-between}
+.dq-cell b{font-size:18px;font-weight:800;color:var(--text)}
+.dq-cell span{font-size:11px;color:var(--text-3)}
+.dq-cell.red b{color:var(--risk-high)}
+.dq-cell.warn b{color:var(--risk-mid)}
+.dq-cell.ok b{color:var(--ok)}
 
 .ai-box .save{color:var(--red);font-size:12px}
 .ck-dark .ai-box .save{color:#F2CF8D}
 .ai-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
 .ai-grid div{padding:5px 3px;border-radius:6px;background:var(--surface-2);border:1px solid var(--line);text-align:center}
 .ai-grid strong{display:block;font-size:14px;font-weight:800;color:var(--text)}
-.ai-grid span{font-size:11px;color:var(--text-2)}
+.ai-grid span{font-size:10.5px;color:var(--text-2)}
 
-/* 右侧仪表与趋势 */
-.gauge-row{display:flex;align-items:center;gap:10px}
+/* 右侧闭环仪表 + 8周趋势 + 急办与双签 */
+.gauge-row{display:flex;align-items:center;gap:10px;padding:4px 6px;border-radius:8px;background:var(--surface-2);border:1px solid var(--line)}
 .g-bg{stroke:var(--surface-3)}
 .g-fg{stroke:var(--ok)}
 .g-val{font-size:14px;font-weight:800;fill:var(--text)}
-.g-info strong{display:block;font-size:12.5px}
-.g-info span{display:block;font-size:12px;color:var(--text-2)}
-.g-info small{font-size:12px;color:var(--text-3)}
+.g-info strong{display:block;font-size:12px;color:var(--text)}
+.g-info span{display:block;font-size:11.5px;color:var(--text-2)}
+.g-info small{font-size:11px;color:var(--text-3)}
 
 .tri-stat{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
-.tri-stat a{padding:5px 4px;border-radius:6px;background:var(--surface-2);border:1px solid var(--line);text-align:center;transition:border-color 150ms}
-.tri-stat a:hover{border-color:var(--red-line)}
+.tri-stat a,.tri-stat button{padding:5px 4px;border-radius:7px;background:var(--surface-2);border:1px solid var(--line);text-align:center;cursor:pointer;transition:border-color 150ms,background 150ms}
+.tri-stat a:hover,.tri-stat button:hover{border-color:var(--red-line);background:var(--red-25)}
 .tri-stat b{display:block;font-size:16px;line-height:1.15;font-weight:800}
-.tri-stat span{font-size:12px;color:var(--text-3)}
+.tri-stat span{font-size:11px;color:var(--text-3)}
 .c-mid{color:var(--risk-mid)}.c-red{color:var(--risk-high)}.c-ok{color:var(--ok)}
 
-.spark-wrap{padding:6px 8px;border-radius:6px;background:var(--surface-2);border:1px solid var(--line)}
-.sp-h{display:flex;justify-content:space-between;font-size:12px;color:var(--text-3);margin-bottom:2px}
-.sp-h i{display:inline-block;width:7px;height:2px;vertical-align:middle;margin:0 2px 0 6px}
-.sp-h .s1{background:var(--chart-1)}.sp-h .s2{background:var(--chart-2)}
+.spark-wrap{padding:6px 8px;border-radius:7px;background:var(--surface-2);border:1px solid var(--line)}
+.sp-h{display:flex;justify-content:space-between;font-size:11px;color:var(--text-3);margin-bottom:2px}
+.sp-h i{display:inline-block;width:8px;height:2px;vertical-align:middle;margin:0 2px 0 6px}
+.sp-h .s1{background:var(--chart-1,#C91519)}.sp-h .s2{background:var(--chart-2,#DF792B)}
 .spark{width:100%;height:42px;display:block}
-.sp-area{fill:var(--chart-1);opacity:.12}
-.sp-l1{fill:none;stroke:var(--chart-1);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-.sp-l2{fill:none;stroke:var(--chart-2);stroke-width:1.5;stroke-dasharray:3 3;stroke-linecap:round}
+.sp-area{fill:var(--chart-1,#C91519);opacity:.13}
+.sp-l1{fill:none;stroke:var(--chart-1,#C91519);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.sp-l2{fill:none;stroke:var(--chart-2,#DF792B);stroke-width:1.5;stroke-dasharray:3 3;stroke-linecap:round}
 
 .urg-list{display:flex;flex-direction:column;gap:5px}
-.urg-list a{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;background:var(--surface-2);border:1px solid var(--line);transition:border-color 150ms}
-.urg-list a:hover{border-color:var(--red-line)}
+.dispatch-scroll{max-height:215px;overflow-y:auto;padding-right:2px}
+.ul-row{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:7px;background:var(--surface-2);border:1px solid var(--line);cursor:pointer;transition:border-color 150ms,background 150ms}
+.ul-row:hover{border-color:var(--red-line);background:var(--red-25)}
 .ul-m{flex:1;min-width:0}
-.ul-m strong{display:block;font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ul-m small{display:block;font-size:12px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ul-tag{font-size:12px;font-weight:600;padding:1px 6px;border-radius:4px;flex:none}
-.ul-tag.high{background:var(--risk-high-bg);color:var(--risk-high)}
-.ul-tag.mid{background:var(--risk-mid-bg);color:var(--risk-mid)}
+.ul-m strong{display:block;font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--text)}
+.ul-m small{display:block;font-size:11px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ul-tag{font-size:10.5px;font-weight:700;padding:1px 5px;border-radius:4px;flex:none;white-space:nowrap}
+.ul-tag.high{background:rgba(220,38,38,.14);color:var(--risk-high)}
+.ul-tag.mid{background:rgba(234,88,12,.14);color:var(--risk-mid)}
+.ul-urge{height:22px;padding:0 7px;border-radius:5px;background:rgba(217,119,6,.15);border:1px solid rgba(217,119,6,.36);color:#B45309;font-size:11px;font-weight:700;flex:none;cursor:pointer;transition:all 140ms}
+.ul-urge:hover{background:#D97706;color:#fff}
+.ul-urge.done{background:rgba(35,120,83,.14);border-color:rgba(35,120,83,.32);color:#15803D}
+.ck-dark .ul-urge{color:#FDBA74}
+.ck-dark .ul-urge.done{color:#6EE7B7}
 
 .dual-head{display:flex;align-items:center;justify-content:space-between;gap:6px}
 .dh-tabs{display:inline-flex;gap:4px}
-.dh-tabs button{height:22px;padding:0 8px;border-radius:4px;font-size:12px;font-weight:600;color:var(--text-2);background:var(--surface-3)}
+.dh-tabs button{height:22px;padding:0 8px;border-radius:5px;font-size:11.5px;font-weight:600;color:var(--text-2);background:var(--surface-3);cursor:pointer}
 .dh-tabs button.on{background:var(--red);color:#fff}
-.dual-head a{font-size:12px;color:var(--red)}
+.dual-head a{font-size:11.5px;color:var(--red);font-weight:600}
 .ck-dark .dual-head a{color:#F2CF8D}
 .dual-list{display:flex;flex-direction:column;gap:5px}
-.dl-item{padding:6px 8px;border-radius:6px;background:var(--surface-2);border:1px solid var(--line);transition:border-color 150ms}
-.dl-item:hover{border-color:var(--red-line)}
-.dli-h{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--text-3);margin-bottom:2px}
+.dl-item{padding:6px 8px;border-radius:7px;background:var(--surface-2);border:1px solid var(--line);cursor:pointer;transition:border-color 150ms,background 150ms}
+.dl-item:hover{border-color:var(--red-line);background:var(--red-25)}
+.dli-h{display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--text-3);margin-bottom:2px}
 .dli-h span{display:inline-flex;align-items:center;gap:3px}
 .dli-h b.red{color:var(--risk-high)}.dli-h b.ok{color:var(--ok)}
-.dl-item p{font-size:12px;color:var(--text);line-height:1.45;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.dl-item p{margin:0;font-size:12px;color:var(--text);line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.ck-empty{margin:0;padding:12px 6px;font-size:12px;color:var(--text-3);text-align:center}
 
-/* 底部 14 乡镇体感带 */
-.ck-bottom-strip{position:absolute;left:var(--ck-map-left);right:var(--ck-map-right);bottom:10px;z-index:10;transition:left 320ms var(--ease),right 320ms var(--ease)}
+.issue-rail{padding:0;overflow:hidden;z-index:30;background:var(--surface);display:flex;flex-direction:column}
+.issue-rail>*{flex:1;min-height:0}
 
-@media(min-width:1760px){
-  .ck-left{width:328px}.ck-right{width:344px}
-  .ck-top-overlay,.ck-bottom-strip,.ck-reticle{left:var(--ck-map-left);right:var(--ck-map-right)}
-  .ck-spotlight{right:372px}
-  .cockpit:not(.pure-map) :deep(.amap-wrap.fullbleed .hud-bar),.cockpit:not(.pure-map) :deep(.sandtable.fullbleed .hud-bar){left:var(--ck-map-left);right:var(--ck-map-right)}
-  .ck-rail{gap:9px;padding:11px 14px}
-}
-@media(max-width:1460px){
-  .hide-md{display:none}
-}
-@media(max-width:1360px){
-  .ck-left{width:254px}.ck-right{width:264px}
-  .ck-top-overlay,.ck-bottom-strip,.ck-reticle{left:var(--ck-map-left);right:var(--ck-map-right)}
-  .ck-spotlight{right:288px}
-  .ck-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
-}
-@media(max-width:1600px){.k-head{white-space:nowrap;font-size:11px}.k-head .k-ic{width:14px;height:14px}.ck-kpi{padding:7px 6px}.k-ar{flex:none}}
-.issue-rail{padding:0;overflow:hidden;z-index:30;background:var(--surface);display:flex;flex-direction:column}.issue-rail>*{flex:1;min-height:0}.cockpit .ck-rail.issue-rail{width:var(--issue-rail-w,304px)}
-@media(min-width:1760px){.cockpit .ck-rail.issue-rail{--issue-rail-w:344px}}@media(max-width:1280px){.cockpit .ck-rail.issue-rail{--issue-rail-w:264px}}
-@media(max-width:1000px){.ck-left{display:none}.ck-top-overlay,.ck-bottom-strip,.ck-reticle{left:var(--ck-map-left);right:var(--ck-map-right)}.cockpit:not(.pure-map) :deep(.amap-wrap.fullbleed .hud-bar),.cockpit:not(.pure-map) :deep(.sandtable.fullbleed .hud-bar){left:var(--ck-map-left);right:var(--ck-map-right);flex-wrap:wrap}}
-@media(max-width:700px){.cockpit .ck-rail.issue-rail{display:none}.cockpit.map-selection:not(.pure-map) .ck-rail.issue-rail{display:flex;top:auto;left:10px;right:10px;bottom:10px;width:auto;height:30%}.ck-top-overlay{left:var(--ck-map-left);right:var(--ck-map-right)}.ck-bottom-strip,.ck-reticle{display:none}.cockpit:not(.pure-map) :deep(.amap-wrap.fullbleed .hud-bar),.cockpit:not(.pure-map) :deep(.sandtable.fullbleed .hud-bar){left:var(--ck-map-left);right:var(--ck-map-right);bottom:16px;justify-content:flex-end}.cockpit.map-selection:not(.pure-map) :deep(.amap-wrap.fullbleed .hud-bar),.cockpit.map-selection:not(.pure-map) :deep(.sandtable.fullbleed .hud-bar){bottom:calc(30% + 22px)}.cockpit :deep(.hud-legend){display:none}.cockpit :deep(.amap-crumb.fullbleed){top:190px}.cockpit :deep(.map-arrival.fullbleed){top:226px}}
+/* 简报弹窗 */
+.ck-modal-mask{position:fixed;inset:0;z-index:320;background:rgba(16,12,12,.52);backdrop-filter:blur(4px);display:grid;place-items:center;padding:20px}
+.ck-modal{width:min(700px,100%);max-height:84vh;background:#FFFDF9;color:#261E1D;border:1px solid rgba(184,28,40,.28);border-radius:14px;box-shadow:0 24px 60px rgba(0,0,0,.32);display:flex;flex-direction:column;overflow:hidden}
+.ck-modal-mask.dark .ck-modal{background:#121826;color:#EEF4FB;border-color:rgba(242,207,141,.32)}
+.ck-m-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:14px 18px;border-bottom:1px solid rgba(0,0,0,.08);background:linear-gradient(120deg,rgba(184,28,40,.08),rgba(202,138,4,.06))}
+.ck-modal-mask.dark .ck-m-head{border-color:rgba(255,255,255,.1);background:linear-gradient(120deg,rgba(184,28,40,.18),rgba(242,207,141,.08))}
+.ck-m-head h3{display:flex;align-items:center;gap:7px;margin:0;font-size:16px;color:#B81C28}
+.ck-modal-mask.dark .ck-m-head h3{color:#F2CF8D}
+.ck-m-head small{display:block;font-size:12px;opacity:.72;margin-top:3px}
+.ck-m-close{width:30px;height:30px;border-radius:7px;display:grid;place-items:center;cursor:pointer}
+.ck-m-close:hover{background:rgba(0,0,0,.08)}
+.ck-m-body{padding:16px 18px;overflow-y:auto;display:flex;flex-direction:column;gap:12px;font-size:13px;line-height:1.7}
+.ck-m-summary,.ck-m-advice{padding:11px 13px;border-radius:9px;background:rgba(184,28,40,.05);border:1px solid rgba(184,28,40,.14)}
+.ck-modal-mask.dark .ck-m-summary,.ck-modal-mask.dark .ck-m-advice{background:rgba(255,255,255,.04);border-color:rgba(255,255,255,.1)}
+.ck-m-summary p,.ck-m-sec p{margin:4px 0 0}
+.ck-m-sec h4{margin:0;font-size:13.5px;color:#9E121B}
+.ck-modal-mask.dark .ck-m-sec h4{color:#F2CF8D}
+.ck-m-advice ol{margin:6px 0 0;padding-left:18px}
+.ck-m-foot{display:flex;justify-content:flex-end;gap:8px;padding:12px 18px;border-top:1px solid rgba(0,0,0,.08)}
+.ck-modal-mask.dark .ck-m-foot{border-color:rgba(255,255,255,.1)}
+.ck-m-btn{display:inline-flex;align-items:center;gap:5px;height:34px;padding:0 14px;border-radius:8px;background:rgba(0,0,0,.06);border:1px solid rgba(0,0,0,.12);color:inherit;font-size:12.5px;font-weight:600;cursor:pointer}
+.ck-modal-mask.dark .ck-m-btn{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.16)}
+.ck-m-btn.pri{background:linear-gradient(135deg,#C91519,#96111B);border-color:transparent;color:#FFF8EB}
+
 .cb-text{animation:briefFade 260ms var(--ease)}
 @keyframes plaqueRim{0%,100%{opacity:.42}50%{opacity:1}}
 @keyframes barSheen{0%,55%{transform:translateX(-140%)}100%{transform:translateX(280%)}}
 @keyframes briefFade{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
-@media(prefers-reduced-motion:reduce){.ck-plaque::after,.ci-bar i::after,.tr-bar i::after,.cb-text{animation:none}}
+@keyframes tourFill{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+@keyframes kpiPulse{0%{box-shadow:0 0 0 0 rgba(220,38,38,.55)}75%{box-shadow:0 0 0 6px rgba(220,38,38,0)}100%{box-shadow:0 0 0 0 rgba(220,38,38,0)}}
+@media(prefers-reduced-motion:reduce){.ck-plaque::after,.ci-bar i::after,.tr-bar i::after,.cb-text,.k-pulse{animation:none}}
 </style>

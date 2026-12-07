@@ -28,3 +28,110 @@
 .map-hud .map-settings-row{scrollbar-color:var(--line-2) transparent}
 .map-hud .map-settings-row::-webkit-scrollbar{height:3px}
 .map-hud .map-settings-row::-webkit-scrollbar-thumb{background:var(--line-2);border-radius:3px}
+
+/* 驾驶舱极简收折 HUD：常驻一行轻盈胶囊（图例 + 图层/镜头按钮），释放近 90px 地图视野 */
+:is(.amap-wrap,.sandtable) .hud-bar.map-hud.is-compact-hud,.ck-map-tools-host .hud-bar.map-hud.is-compact-hud{
+  position:relative;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  padding:4px 8px;
+  border-radius:10px;
+  background:color-mix(in srgb,var(--map-hud-bg) 88%,transparent);
+  backdrop-filter:blur(12px);
+  -webkit-backdrop-filter:blur(12px);
+  pointer-events:auto;
+  overflow:visible;
+}
+.hud-bar.map-hud.is-compact-hud>.hud-legend{
+  padding:0;
+  border-bottom:0;
+  gap:8px;
+  flex:1;
+  min-width:0;
+}
+.hud-bar.map-hud.is-compact-hud .hud-compact-bar{
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  flex:none;
+}
+.hud-bar.map-hud.is-compact-hud .hc-pill{
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  height:26px;
+  padding:0 10px;
+  border-radius:6px;
+  background:var(--surface-2);
+  border:1px solid var(--map-hud-border);
+  color:var(--map-hud-ink);
+  font-size:11.5px;
+  font-weight:600;
+  white-space:nowrap;
+  cursor:pointer;
+  transition:all 150ms;
+}
+.hud-bar.map-hud.is-compact-hud .hc-pill:hover,
+.hud-bar.map-hud.is-compact-hud .hc-pill.on{
+  background:var(--red);
+  border-color:var(--red);
+  color:#FFF8EB;
+}
+.hud-bar.map-hud.is-compact-hud .hc-mini-nav{
+  display:inline-flex;
+  align-items:center;
+  gap:2px;
+  padding:2px;
+  border-radius:7px;
+  background:var(--surface-2);
+  border:1px solid var(--map-hud-border);
+}
+.hud-bar.map-hud.is-compact-hud .hc-mini-nav button{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:3px;
+  height:22px;
+  min-width:22px;
+  padding:0 5px;
+  border-radius:5px;
+  color:var(--map-hud-ink);
+  font-size:11px;
+  font-weight:600;
+  cursor:pointer;
+  transition:all 140ms;
+}
+.hud-bar.map-hud.is-compact-hud .hc-mini-nav button:hover,
+.hud-bar.map-hud.is-compact-hud .hc-mini-nav button.on{
+  background:var(--red-25);
+  color:var(--red);
+}
+.ck-dark .hud-bar.map-hud.is-compact-hud .hc-mini-nav button:hover,
+.ck-dark .hud-bar.map-hud.is-compact-hud .hc-mini-nav button.on,
+.is-dark .hud-bar.map-hud.is-compact-hud .hc-mini-nav button:hover,
+.is-dark .hud-bar.map-hud.is-compact-hud .hc-mini-nav button.on{
+  background:rgba(242,207,141,.18);
+  color:#F2CF8D;
+}
+.hud-bar.map-hud.is-compact-hud>.map-settings-panel{
+  position:absolute;
+  right:0;
+  bottom:calc(100% + 8px);
+  width:min(680px,calc(100vw - 48px));
+  padding:10px 12px;
+  border-radius:10px;
+  background:var(--map-hud-bg);
+  border:1px solid var(--map-hud-border);
+  box-shadow:0 14px 36px rgba(20,12,12,.22);
+  backdrop-filter:blur(16px);
+  -webkit-backdrop-filter:blur(16px);
+  z-index:45;
+}
+.ck-dark .hud-bar.map-hud.is-compact-hud>.map-settings-panel,
+.is-dark .hud-bar.map-hud.is-compact-hud>.map-settings-panel{
+  background:rgba(14,20,34,.97);
+  border-color:rgba(242,207,141,.32);
+  box-shadow:0 16px 40px rgba(0,0,0,.55);
+}

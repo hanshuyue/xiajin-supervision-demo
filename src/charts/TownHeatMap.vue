@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import './map-hud.css'
 import { computed, onBeforeUnmount, onMounted, onDeactivated, ref, watch } from 'vue'
-import { Compass, Radio } from 'lucide-vue-next'
+import { Compass, Radio, Layers, RotateCcw, Plus, Minus } from 'lucide-vue-next'
 import AmapXiajin, { type AmapLayerMode } from './AmapXiajin.vue'
 import WeatherCanvas from './WeatherCanvas.vue'
 import SolarWeatherHud from './SolarWeatherHud.vue'
@@ -52,6 +52,12 @@ const props = withDefaults(defineProps<{
   initialMode?: MapViewMode
   forceDark?: boolean
   compact?: boolean
+  compactHud?: boolean
+  showWeather?: boolean
+  defaultHeat?: boolean
+  defaultCleanPoi?: boolean
+  autoArcs?: boolean
+  autoRadar?: boolean
   hudTarget?: string
   weatherTarget?: string
   fullbleed?: boolean
@@ -65,6 +71,12 @@ const props = withDefaults(defineProps<{
   initialMode: '3d',
   forceDark: false,
   compact: false,
+  compactHud: false,
+  showWeather: true,
+  defaultHeat: false,
+  defaultCleanPoi: false,
+  autoArcs: false,
+  autoRadar: false,
   fullbleed: false,
 })
 
@@ -137,7 +149,15 @@ watch(offlineRoot, element => {
   if (element) stopOfflineViewport = observeMapViewport(element, props.fullbleed, viewport => { offlineViewport.value = viewport })
 }, { flush: 'post' })
 
-const layers = ref({ arcs: false, radar: false, infra: true, blocks: true, placeNames: true })
+const layers = ref({ arcs: props.autoArcs, radar: props.autoRadar, infra: true, blocks: true, placeNames: true })
+const hudDrawerOpen = ref(false)
+const offlineModeLabel = computed(() => ({ '3d': '三维沙盘', gov: '政务沙盘', night: '暗夜态势' })[viewMode.value] || '三维沙盘')
+watch(() => props.autoArcs, on => { layers.value.arcs = Boolean(on) })
+watch(() => props.autoRadar, on => { layers.value.radar = Boolean(on) })
+function onDocClickOfflineHud(e: MouseEvent) {
+  if (!hudDrawerOpen.value) return
+  if (!(e.target as HTMLElement)?.closest?.('.hud-bar.is-compact-hud')) hudDrawerOpen.value = false
+}
 function stepZoom(delta: number) { orbiting.value = false; zoom.value = Math.max(.65, Math.min(4, zoom.value + delta * .2)) }
 function panMap(x: number, y: number) { orbiting.value = false; panX.value += x; panY.value += y }
 useMapKeyboard(() => engine.value === 'offline' ? offlineRoot.value : null, panMap)
@@ -225,12 +245,14 @@ watch(() => props.selected, id => {
   weatherLocId.value = id || 'county'
 })
 onMounted(() => {
-  if (engine.value === 'offline') void loadOfflineWeather(weatherLocId.value, false)
+  if (engine.value === 'offline' && props.showWeather) void loadOfflineWeather(weatherLocId.value, false)
+  document.addEventListener('click', onDocClickOfflineHud)
 })
 watch(engine, e => {
-  if (e === 'offline') void loadOfflineWeather(weatherLocId.value, false)
+  if (e === 'offline' && props.showWeather) void loadOfflineWeather(weatherLocId.value, false)
 })
 onBeforeUnmount(() => {
+  document.removeEventListener('click', onDocClickOfflineHud)
   stopOfflineViewport?.()
   if (zoomResetTimer) clearTimeout(zoomResetTimer)
   if (orbitTimer) clearInterval(orbitTimer)
@@ -374,6 +396,12 @@ function selectOfflineRisk(item: RiskItem) {
     :mode="amapMode"
     :force-dark="forceDark"
     :compact="compact"
+    :compact-hud="compactHud"
+    :show-weather="showWeather"
+    :default-heat="defaultHeat"
+    :default-clean-poi="defaultCleanPoi"
+    :auto-arcs="autoArcs"
+    :auto-radar="autoRadar"
     :fullbleed="fullbleed"
     :hud-target="hudTarget"
     :weather-target="weatherTarget"
@@ -407,7 +435,7 @@ function selectOfflineRisk(item: RiskItem) {
     <WeatherCanvas :weather="activeWeather" :is-dark-base="isDark" />
     <div v-if="is3D" class="st-horizon" aria-hidden="true" />
 
-    <Teleport defer :to="weatherTarget || 'body'" :disabled="!weatherTarget">
+    <Teleport v-if="showWeather" defer :to="weatherTarget || 'body'" :disabled="!weatherTarget">
     <SolarWeatherHud
       v-if="legend"
       :forecast="forecast"
@@ -653,7 +681,7 @@ function selectOfflineRisk(item: RiskItem) {
     </div>
 
     <Teleport defer :to="hudTarget || 'body'" :disabled="!hudTarget">
-    <div v-if="legend" class="hud-bar map-hud">
+    <div v-if="legend" class="hud-bar map-hud" :class="{ 'is-compact-hud': compactHud, 'drawer-open': hudDrawerOpen }">
       <div class="hud-legend">
         <div class="hl-head">
           <strong>风险分级</strong>
@@ -665,11 +693,24 @@ function selectOfflineRisk(item: RiskItem) {
           <span><i class="l" />黄 1–2 条</span>
           <span><i class="n" />平稳</span>
         </div>
+      </div>
 
+      <div v-if="compactHud" class="hud-compact-bar">
+        <button type="button" class="hc-pill" :class="{ on: hudDrawerOpen }" :aria-expanded="hudDrawerOpen" @click.stop="hudDrawerOpen = !hudDrawerOpen">
+          <Layers :size="13" /><span>{{ offlineModeLabel }} · 图层</span>
+        </button>
+        <div class="hc-mini-nav" role="group" aria-label="快捷镜头控制">
+          <button type="button" :class="{ on: mouseRotate }" @click.stop="mouseRotate = !mouseRotate">
+            <Compass :size="13" /><span>{{ mouseRotate ? '旋转' : '平移' }}</span>
+          </button>
+          <button type="button" title="还原当前视角" aria-label="还原视角" @click.stop="resetView"><RotateCcw :size="13" /></button>
+          <button type="button" title="放大" @click.stop="stepZoom(1)"><Plus :size="13" /></button>
+          <button type="button" title="缩小" @click.stop="stepZoom(-1)"><Minus :size="13" /></button>
+        </div>
       </div>
 
       <MapCameraControls v-model:mouse-rotate="mouseRotate" :tilt="rotX" :bearing="rotZ" @tilt="v => { orbiting = false; rotX = v }" @bearing="v => { orbiting = false; rotZ = ((v + 180) % 360 + 360) % 360 - 180 }" @zoom="d => zoom = Math.max(.65, Math.min(4, zoom + d * .2))" @pan="panMap" @reset="resetView" />
-      <section class="hud-ctrl map-settings-panel" aria-label="地图工具">
+      <section v-show="!compactHud || hudDrawerOpen" class="hud-ctrl map-settings-panel" aria-label="地图工具">
         <div class="map-settings-row"><strong class="map-settings-title">地图底图</strong>
           <div class="hc-seg primary" role="group" aria-label="底图切换">
             <button v-if="isAmapConfigured && !amapFailed" type="button" @click="engine = 'amap'">高德实景</button>
