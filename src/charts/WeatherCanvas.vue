@@ -21,8 +21,14 @@ let active = true
 function stopAnimation() { if (rafId) window.cancelAnimationFrame(rafId); rafId = 0 }
 function syncAnimation() {
   stopAnimation()
-  if (active && !document.hidden && props.enabled && props.weather !== 'clear') rafId = window.requestAnimationFrame(renderFrame)
-  else { const el = canvasEl.value; el?.getContext('2d')?.clearRect(0, 0, el.width, el.height) }
+  if (active && !document.hidden && props.enabled && props.weather !== 'clear') {
+    lastTs = 0
+    lastDrawTs = 0
+    rafId = window.requestAnimationFrame(renderFrame)
+  } else if (props.weather === 'clear') {
+    const el = canvasEl.value
+    el?.getContext('2d')?.clearRect(0, 0, el.width, el.height)
+  }
 }
 
 interface Particle {
@@ -58,6 +64,7 @@ let w = 0
 let h = 0
 let dpr = 1
 let lastTs = 0
+let lastDrawTs = 0
 let flashAlpha = 0
 let nextFlashIn = 4.5
 
@@ -112,20 +119,24 @@ function resizeCanvas() {
   const rect = el.getBoundingClientRect()
   w = Math.max(1, Math.floor(rect.width))
   h = Math.max(1, Math.floor(rect.height))
-  dpr = Math.min(window.devicePixelRatio || 1, 2)
-  el.width = Math.floor(w * dpr)
-  el.height = Math.floor(h * dpr)
+  // 柔和云雾/雨雪使用 1x DPR 即可保持顺滑，降 75% 全屏 Canvas 填充开销
+  dpr = 1
+  el.width = w
+  el.height = h
 }
 
 function renderFrame(ts: number) {
   if (!active || document.hidden || !props.enabled || props.weather === 'clear') { rafId = 0; return }
   rafId = window.requestAnimationFrame(renderFrame)
+  const minInterval = (props.weather === 'rain' || props.weather === 'heavy-rain' || props.weather === 'snow') ? 33 : 66
+  if (lastDrawTs && ts - lastDrawTs < minInterval) return
+  lastDrawTs = ts
   const el = canvasEl.value
   if (!el || w < 2 || h < 2) return
   const ctx = el.getContext('2d')
   if (!ctx) return
 
-  const dt = lastTs ? Math.min(0.05, (ts - lastTs) / 1000) : 0.016
+  const dt = lastTs ? Math.min(0.08, (ts - lastTs) / 1000) : 0.033
   lastTs = ts
   const sec = ts / 1000
 

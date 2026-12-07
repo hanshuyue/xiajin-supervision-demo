@@ -36,11 +36,11 @@ import { domainColors, type RiskItem } from '@/stores/risk'
 import type { RiskLevel } from '@/types'
 
 /**
- * 高德地图 JS API 2.0 + 原生建筑图层 + 既有 WebGL 沙盘建模。
- * - 街区级使用 AMap.Buildings 与原有高度增强、分色样式；不是实测建筑模型。
- * - 县域宏观级（zoom < 15.2）：由原生 GLCustomLayer 渲染 5,400+ 栋宏观白模建筑群并随放大平滑让位，
- *   全缩放叠加县界 3D 发光围栏幕墙、3D 全息风险光柱、脉冲雷达环与 3D 抛物线流光督办飞线；
- * - 三级空间穿透：全县态势 → 镇街片区 → 村社/点位可疑标位（点击飞转定位并弹出站内穿透处置抽屉）。
+ * 高德地图 JS API 2.0 免费底图 + 内置 3D 楼块（showBuildingBlock） + 轻量化 WebGL 建筑绿植沙盘。
+ * - 街区级采用高德免费版内置瞬时 3D 楼块（随矢量瓦片同步出图，零额外插件加载延迟）。
+ * - 县域宏观级（zoom < 15.7）：由原生 GLCustomLayer 渲染轻量化建筑体块、水系树阵与最外围 GPU 贴地柔光圈，
+ *   拉近后平滑让位给高德内置 3D 楼块，确保缩放与平移始终流畅。
+ * - 三级空间穿透：全县态势 → 镇街片区 → 村社/点位可疑标位（点击定位并弹出站内穿透处置抽屉）。
  */
 export type AmapLayerMode = 'amap-3d' | 'amap-sat' | 'amap-road' | 'amap-night'
 
@@ -171,11 +171,13 @@ let AMapRef: any = null
 let map: any = null
 let satLayer: any = null
 let roadNetLayer: any = null
-let nativeBuildings: any = null
 let buildingGl: AmapBuildingLayerHandle | null = null
 let countyBackdrop: any = null
 let countyBorder: any = null
 let internalBorderLines: any[] = []
+let internalBordersBuilt = false
+let internalBorderDark: boolean | null = null
+let lastFeaturesKey = ''
 let heatPolygons: any[] = []
 let markerOverlays: any[] = []
 let riskPointMarkers: any[] = []
@@ -183,15 +185,17 @@ let focusRing: any = null
 let hqMarker: any = null
 let orbitTimer: number | null = null
 let interactTimer: number | null = null
-let lastNativeStyleKey = ''
+const mapInteracting = ref(false)
 
 function markInteracting() {
+  mapInteracting.value = true
   buildingGl?.setInteracting(true)
   if (interactTimer) clearTimeout(interactTimer)
   interactTimer = window.setTimeout(() => {
     interactTimer = null
+    mapInteracting.value = false
     buildingGl?.setInteracting(false)
-  }, 180)
+  }, 220)
 }
 
 function levelColor(level: RiskLevel | null, dark: boolean) {
@@ -208,78 +212,9 @@ function pinDot(level: RiskLevel | null) {
 
 function resolveMapStyle() {
   if (props.mode === 'amap-night' || props.forceDark) return 'amap://styles/darkblue'
-  if (props.mode === 'amap-road') return 'amap://styles/normal'
-  return 'amap://styles/whitesmoke'
-}
-
-function squareAround(pt: MapPoint, dLng: number, dLat: number): MapPoint[] {
-  const [lng, lat] = pt
-  return [
-    [lng - dLng, lat - dLat],
-    [lng + dLng, lat - dLat],
-    [lng + dLng, lat + dLat],
-    [lng - dLng, lat + dLat],
-  ]
-}
-
-// 为高德原生 1:1 真实 3D 楼块（AMap.Buildings）配置轻量局部高亮（避免用整县大轮廓逐瓦片裁剪拖慢缩放）
-function applyNativeBuildingStyle(force = false) {
-  if (!nativeBuildings) return
-  const dark = isDark.value
-  const f = focusedRisk.value
-  const styleKey = `${dark ? 'd' : 'l'}:${f?.id || ''}:${f?.processStage || ''}`
-  if (!force && styleKey === lastNativeStyleKey) return
-  lastNativeStyleKey = styleKey
-
-  try {
-    nativeBuildings.setOptions?.({
-      wallColor: dark ? 'rgba(28, 44, 68, 0.95)' : 'rgba(224, 214, 198, 0.95)',
-      roofColor: dark ? 'rgba(62, 88, 124, 0.94)' : 'rgba(252, 249, 242, 0.96)',
-    })
-  } catch { /* 兼容低版本 API */ }
-
-  const areas: Array<{ path: MapPoint[]; color1: string; color2: string; visible?: boolean; rejectTexture?: boolean }> = []
-  const edzPath = townPolygonsLngLat.kaifaqu
-  if (edzPath && edzPath.length >= 3) {
-    areas.push({
-      path: edzPath,
-      color1: dark ? 'rgba(56, 126, 120, 0.95)' : 'rgba(166, 206, 198, 0.96)',
-      color2: dark ? 'rgba(24, 66, 68, 0.95)' : 'rgba(218, 232, 228, 0.95)',
-      rejectTexture: true,
-    })
-  }
-  // 县纪委监委主楼区域：克制朱砂屋顶 + 暖石立面
-  areas.push({
-    path: squareAround(XIAJIN_HQ_LNGLAT, 0.0012, 0.0009),
-    color1: 'rgba(192, 54, 58, 0.97)',
-    color2: 'rgba(214, 200, 184, 0.96)',
-    rejectTexture: true,
-  })
-  // 聚焦可疑点周边 ~130m 真实建筑优雅赤金微高亮
-  if (f && focusedLocation.value && !f.locationTarget?.modelBuilding) {
-    const isDone = f.processStage === '已办结'
-    areas.push({
-      path: squareAround(focusedLocation.value, 0.0014, 0.0011),
-      color1: isDone
-        ? 'rgba(72, 168, 132, 0.96)'
-        : f.level === 'high'
-          ? 'rgba(196, 56, 62, 0.96)'
-          : 'rgba(214, 148, 66, 0.96)',
-      color2: isDone
-        ? 'rgba(42, 114, 88, 0.95)'
-        : f.level === 'high'
-          ? 'rgba(214, 194, 166, 0.96)'
-          : 'rgba(222, 204, 178, 0.96)',
-      rejectTexture: true,
-    })
-  }
-
-  try {
-    nativeBuildings.setStyle({
-      hideWithoutStyle: false,
-      areas,
-    })
-  } catch { /* 兼容低版本高德 Buildings API */ }
+  if (props.mode === 'amap-road') return 'amap://styles/whitesmoke'
+  // 采用高德官方标准真实底图：自然绿地、湛蓝水系、清晰彩色路网与完整高对比度路标（避免草色青县道空白白框）
+  return 'amap://styles/normal'
 }
 
 function applyBaseMode() {
@@ -508,7 +443,14 @@ function syncWebglFx() {
 function redrawOverlays() {
   if (!map || !AMapRef) return
   const dark = isDark.value
-  map.setFeatures(layers.value.placeNames ? ['bg', 'road', 'building', 'point'] : ['bg', 'road', 'building'])
+  const feat: string[] = ['bg', 'road']
+  if (layers.value.buildings) feat.push('building')
+  if (layers.value.placeNames) feat.push('point')
+  const featuresKey = feat.join(',')
+  if (featuresKey !== lastFeaturesKey) {
+    map.setFeatures(feat)
+    lastFeaturesKey = featuresKey
+  }
   clearList(placeNameMarkers)
   if (layers.value.placeNames) for (const place of placeLabels.value) {
     if (riskGroups.value.some(g => g.key === place.village) || focusedRisk.value?.village === place.village) continue
@@ -518,58 +460,50 @@ function redrawOverlays() {
   }
   if (placeNameMarkers.length) map.add(placeNameMarkers)
 
-  // 0. 宏观 WebGL 白模 + 全缩放 3D 发光特效 + 高德原生 1:1 实景楼块联动
+  // 0. 宏观 WebGL 建筑体块 + 水系树阵 + 最外围 GPU 贴地光圈
   const highIds = new Set(geoCells.value.filter(c => c.info.level === 'high').map(c => c.id))
   buildingGl?.sync(dark, weatherFog.value, props.selected || '', highIds, layers.value.buildings)
   buildingGl?.setFocusedBuilding(focusedRisk.value?.locationTarget?.modelBuilding || null)
   syncWebglFx()
 
-  if (nativeBuildings) {
-    try {
-      nativeBuildings[layers.value.buildings ? 'show' : 'hide']()
-      applyNativeBuildingStyle()
-    } catch { /* noop */ }
-  }
-
   // A hole follows the complete county boundary; outside geography is softened only.
-  const backdropStyle = { fillColor: dark ? '#090e18' : '#f5f2ee', fillOpacity: dark ? .56 : .48, strokeOpacity: 0 }
+  const backdropStyle = { fillColor: dark ? '#080E1A' : '#EEF2EC', fillOpacity: dark ? .54 : .40, strokeOpacity: 0 }
   if (countyBackdrop) countyBackdrop.setOptions(backdropStyle)
   else {
     countyBackdrop = new AMapRef.Polygon({ path: [[[110, 42], [122, 42], [122, 32], [110, 32]], countyOutlineLngLat], ...backdropStyle, zIndex: 9, bubble: true })
     map.add(countyBackdrop)
   }
 
-  // 1. 夏津县真实外边界（稳重实线描边，完全透明不压底图）
+  // 1. 夏津县精准外轮廓线（广域羽化光圈由 WebGL GPU 零开销绘制，避免高德粗描边多边形在缩放时 CPU 重复剖分）
+  const borderOpts = {
+    strokeColor: dark ? '#67E8F9' : '#B8232A',
+    strokeWeight: 2.3,
+    strokeOpacity: 0.94,
+  }
   if (countyBorder) {
-    countyBorder.setOptions({
-      strokeColor: dark ? '#4FD3F2' : '#B81C28',
-      strokeWeight: 2.3,
-      strokeOpacity: 0.92,
-    })
+    countyBorder.setOptions(borderOpts)
   } else {
     countyBorder = new AMapRef.Polygon({
       path: countyOutlineLngLat,
       fillColor: 'transparent',
       fillOpacity: 0,
-      strokeColor: dark ? '#4FD3F2' : '#B81C28',
-      strokeWeight: 2.3,
-      strokeOpacity: 0.92,
+      ...borderOpts,
+      lineJoin: 'round',
       zIndex: 35,
       bubble: true,
     })
     map.add(countyBorder)
   }
 
-  // 1b. 县内 14 镇街之间真实行政边界（单遍精准虚线描边，零重影）
-  clearList(internalBorderLines)
-  if (layers.value.borders) {
-    const borderColor = dark ? '#F2CF8D' : '#8E2429'
-    const borderOpacity = dark ? 0.56 : 0.58
+  // 1b. 县内 14 镇街之间真实行政边界（持久化缓存，只做显示切换与换色，不重复销毁重建）
+  const borderColor = dark ? '#F2CF8D' : '#8E2429'
+  const borderOpacity = dark ? 0.56 : 0.58
+  if (!internalBordersBuilt) {
     for (const arc of internalBordersLngLat) {
       const pl = new AMapRef.Polyline({
         path: arc,
         strokeColor: borderColor,
-        strokeWeight: 1.35,
+        strokeWeight: 1.3,
         strokeOpacity: borderOpacity,
         strokeStyle: 'dashed',
         strokeDasharray: [5, 4],
@@ -581,7 +515,13 @@ function redrawOverlays() {
       internalBorderLines.push(pl)
     }
     if (internalBorderLines.length) map.add(internalBorderLines)
+    internalBordersBuilt = true
+    internalBorderDark = dark
+  } else if (internalBorderDark !== dark) {
+    for (const pl of internalBorderLines) pl.setOptions?.({ strokeColor: borderColor, strokeOpacity: borderOpacity })
+    internalBorderDark = dark
   }
+  for (const pl of internalBorderLines) pl[layers.value.borders ? 'show' : 'hide']?.()
 
   // 2. 14 镇街真实行政边界交互多边形 + 省级经开区轮廓
   clearList(heatPolygons)
@@ -616,7 +556,7 @@ function redrawOverlays() {
       zIndex: isSel ? 34 : isEdz ? 32 : 20,
     })
     poly.on('mouseover', () => {
-      if (currentZoom.value >= 14.8) return
+      if (mouseDragging.value || mapInteracting.value || currentZoom.value >= 14.8) return
       hoverId.value = c.id
       updateHoverScreenPos(c.center)
       poly.setOptions({
@@ -627,6 +567,7 @@ function redrawOverlays() {
     })
     poly.on('mouseout', () => {
       if (hoverId.value === c.id) hoverId.value = ''
+      if (mouseDragging.value || mapInteracting.value) return
       const selNow = props.selected === c.id
       poly.setOptions({
         fillOpacity: selNow ? (focusedRisk.value ? 0.015 : 0.04) : isEdz ? (layers.value.borders ? 0.025 : 0.004) : (layers.value.heat ? style.opacity : 0.004),
@@ -662,7 +603,7 @@ function redrawOverlays() {
         zIndex: isSel ? 130 : c.kind === '开发区' ? 105 : 90,
         cursor: 'pointer',
       })
-      mk.on('mouseover', () => { hoverId.value = c.id; updateHoverScreenPos(c.pinPos) })
+      mk.on('mouseover', () => { if (mouseDragging.value || mapInteracting.value) return; hoverId.value = c.id; updateHoverScreenPos(c.pinPos) })
       mk.on('mouseout', () => { if (hoverId.value === c.id) hoverId.value = '' })
       mk.on('click', () => { if (!ignoreMouseClick()) emit('select', c.id) })
       markerOverlays.push(mk)
@@ -774,26 +715,14 @@ async function initMap() {
     satLayer = new AMap.TileLayer.Satellite({ visible: props.mode === 'amap-sat', zIndex: 2 })
     roadNetLayer = new AMap.TileLayer.RoadNet({ visible: props.mode === 'amap-sat', zIndex: 3 })
 
-    // 对标高德官方 1:1 真实 3D 建筑层（zoom >= 15.05 接力宏观白模，彻底避免双层重叠渲染卡顿）
-    if (typeof AMap.Buildings === 'function') {
-      nativeBuildings = new AMap.Buildings({
-        zooms: [15.05, 20],
-        zIndex: 25,
-        heightFactor: 1.85,
-        opacity: 0.96,
-        wallColor: isDark.value ? 'rgba(28, 44, 68, 0.95)' : 'rgba(224, 214, 198, 0.95)',
-        roofColor: isDark.value ? 'rgba(62, 88, 124, 0.94)' : 'rgba(252, 249, 242, 0.96)',
-        visible: layers.value.buildings,
-      })
-    }
-
     const initZoom = calcDefaultZoom()
     currentZoom.value = initZoom
     const initCenter: MapPoint = props.fullbleed ? [116.012, 37.002] : [116.012, 36.996]
     const initPitch = cameraTilt.value
 
+    // 关闭高德底图零散延迟弹出的内置灰白楼块，保留底图清晰 2D 建筑轮廓；
+    // 全缩放三维建筑由 GLCustomLayer 连续稳定绘制（零断崖消失、零瓦片等待）
     const baseLayers = [AMap.createDefaultLayer(), satLayer, roadNetLayer]
-    if (nativeBuildings) baseLayers.push(nativeBuildings)
 
     map = new AMap.Map(mapEl.value, {
       viewMode: '3D',
@@ -801,7 +730,7 @@ async function initMap() {
       zoom: initZoom,
       pitch: initPitch,
       rotation: cameraBearing.value,
-      showBuildingBlock: !nativeBuildings,
+      showBuildingBlock: false,
       buildingAnimation: false,
       mapStyle: resolveMapStyle(),
       features: ['bg', 'road', 'building', 'point'],
@@ -809,17 +738,22 @@ async function initMap() {
       layers: baseLayers,
       resizeEnable: true,
       dragEnable: true, zoomEnable: true, rotateEnable: true, pitchEnable: true, keyboardEnable: true,
-      jogEnable: false, animateEnable: false,
+      jogEnable: true, animateEnable: true,
     })
+    lastFeaturesKey = 'bg,road,building,point'
     unbindMouseCamera = bindMapMouseCamera(mapEl.value, map, {
       rotateWithLeft: () => mouseRotate.value,
-      onStart: () => { startManualCamera(); markInteracting(); ignoreMouseClicksUntil = 0 },
+      onStart: () => { startManualCamera(); markInteracting(); hoverId.value = ''; ignoreMouseClicksUntil = 0 },
       onDragging: value => {
-        if (value) markInteracting()
+        if (value) { markInteracting(); hoverId.value = '' }
         if (mouseDragging.value && !value) ignoreMouseClicksUntil = performance.now() + 180
         mouseDragging.value = value
       },
-      onChange: (tilt, bearing) => { cameraTilt.value = tilt; cameraBearing.value = normalizeBearing(bearing) },
+      onChange: (tilt, bearing) => {
+        const nextBearing = normalizeBearing(bearing)
+        if (Math.abs(tilt - cameraTilt.value) > 0.05) cameraTilt.value = tilt
+        if (Math.abs(nextBearing - cameraBearing.value) > 0.05) cameraBearing.value = nextBearing
+      },
     })
 
     // 挂载原生 WebGL 全域三维数字孪生层（宏观白模 + 水系树阵 + 低矮浮雕界边）
@@ -839,10 +773,7 @@ async function initMap() {
       })
     }
     map.on('zoomend', () => {
-      const z = Number(map?.getZoom?.() || calcDefaultZoom())
-      const prevDetailed = showDetailedRiskLabels.value
-      currentZoom.value = z
-      if (prevDetailed !== showDetailedRiskLabels.value) redrawOverlays()
+      currentZoom.value = Number(map?.getZoom?.() || calcDefaultZoom())
     })
 
     redrawOverlays()
@@ -868,7 +799,6 @@ watch(() => props.mode, () => applyBaseMode())
 watch(() => props.forceDark, () => applyBaseMode())
 watch([isDark, weatherFog], () => {
   buildingGl?.setAppearance(isDark.value, weatherFog.value)
-  applyNativeBuildingStyle()
 })
 watch(weatherLocId, id => { void loadWeather(id, false) })
 watch(
@@ -902,15 +832,17 @@ onBeforeUnmount(() => {
   if (interactTimer) clearTimeout(interactTimer)
   if (orbitTimer) clearInterval(orbitTimer)
   if (buildingGl) { buildingGl.destroy(); buildingGl = null }
-  nativeBuildings = null
   if (map) { map.destroy(); map = null }
+  internalBordersBuilt = false
+  internalBorderDark = null
+  lastFeaturesKey = ''
 })
 </script>
 
 <template>
   <div class="amap-wrap" :class="{ 'is-dark': isDark, compact, fullbleed }">
     <div ref="mapEl" class="amap-canvas" :class="{ 'mouse-rotate': mouseRotate, 'mouse-dragging': mouseDragging }" @wheel.passive="startManualCamera(); markInteracting()" />
-    <WeatherCanvas :weather="activeWeather" :is-dark-base="isDark" />
+    <WeatherCanvas :weather="activeWeather" :enabled="!mapInteracting && !mouseDragging" :is-dark-base="isDark" />
     <div v-if="mode === 'amap-3d' || mode === 'amap-night'" class="amap-horizon" aria-hidden="true" />
 
     <!-- 加载过渡提示 -->
@@ -1133,7 +1065,7 @@ onBeforeUnmount(() => {
 :deep(.ap-dot){width:7px;height:7px;border-radius:50%;background:var(--pt);border:1.5px solid #fff;box-shadow:0 1px 4px rgba(24,14,12,.38);display:block;transition:transform 160ms}
 :deep(.amap-town-pin.dark .ap-dot){border-color:rgba(12,18,30,.9);box-shadow:0 0 6px var(--pt)}
 :deep(.amap-town-pin.is-edz .ap-dot){border-radius:2px;transform:rotate(45deg);width:6.5px;height:6.5px}
-:deep(.amap-town-pin.lv-high .ap-pt::after){content:"";position:absolute;inset:-4px;border-radius:50%;border:1.2px solid var(--pt);opacity:.62;animation:pinRipple 2.4s ease-out infinite}
+:deep(.amap-town-pin.lv-high .ap-pt::after){content:"";position:absolute;inset:-3px;border-radius:50%;border:1.1px solid var(--pt);opacity:.55}
 
 :deep(.ap-cnt){position:relative;top:-3px;margin-left:-1px;font-size:9.5px;font-weight:800;line-height:1;font-variant-numeric:tabular-nums;text-shadow:0 0 3px rgba(255,253,249,.98),0 0 5px rgba(255,253,249,.94)}
 :deep(.ap-cnt.high){color:#C91519}:deep(.ap-cnt.mid){color:#C8601A}:deep(.ap-cnt.low){color:#9A6E08}

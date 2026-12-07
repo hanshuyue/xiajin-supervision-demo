@@ -451,6 +451,18 @@ function selectOfflineRisk(item: RiskItem) {
           <filter :id="`${uid}-glow`" x="-30%" y="-30%" width="160%" height="160%">
             <feGaussianBlur stdDeviation="2" result="b" /><feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
           </filter>
+          <filter :id="`${uid}-outer-halo`" x="-25%" y="-25%" width="150%" height="150%">
+            <feGaussianBlur stdDeviation="6.5" result="blur" />
+          </filter>
+          <linearGradient :id="`${uid}-plain-l`" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#F2F6EC" />
+            <stop offset="0.55" stop-color="#F7F5EA" />
+            <stop offset="1" stop-color="#EAF1E4" />
+          </linearGradient>
+          <linearGradient :id="`${uid}-plain-d`" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#162943" />
+            <stop offset="1" stop-color="#101E34" />
+          </linearGradient>
         </defs>
 
         <g v-if="viewMode === 'gov'" class="geo-grid" opacity=".32" pointer-events="none">
@@ -480,7 +492,7 @@ function selectOfflineRisk(item: RiskItem) {
           @click="emit('select', c.id)"
           @keydown.enter="emit('select', c.id)"
         >
-          <path :d="c.d" :fill="selected === c.id || hover === c.id ? grad(c.info.level) : (isDark ? '#14243D' : '#FBF6EC')" class="cell-poly" />
+          <path :d="c.d" :fill="selected === c.id || hover === c.id ? grad(c.info.level) : `url(#${uid}-plain-${isDark ? 'd' : 'l'})`" class="cell-poly" />
         </g>
 
         <g :clip-path="`url(#${uid}-clip)`" pointer-events="none">
@@ -489,8 +501,8 @@ function selectOfflineRisk(item: RiskItem) {
               v-for="z in offlineLandscapeZones"
               :key="z.id"
               :d="z.d"
-              :fill="z.kind === 'water' ? (isDark ? '#1A3A54' : '#B5D3DC') : (isDark ? '#19322E' : '#D5E3CC')"
-              :opacity="z.kind === 'water' ? '.86' : '.76'"
+              :fill="z.kind === 'water' ? (isDark ? '#1A4B70' : '#7BC1DA') : (isDark ? '#1A3932' : '#CBE3BC')"
+              :opacity="z.kind === 'water' ? '.90' : '.82'"
             />
             <path v-for="w in waterways" :key="w.id" :d="w.d" class="water-base" />
             <path v-for="w in waterways" :key="w.id + '-f'" :d="w.d" class="water-flow" />
@@ -499,8 +511,8 @@ function selectOfflineRisk(item: RiskItem) {
           </template>
           <g v-if="layers.blocks && is3D" class="blocks">
             <g v-for="(b, i) in sandtableBlocks" :key="i">
-              <rect :x="b.x" :y="b.y" :width="b.w" :height="b.h" rx="1" :fill="isDark ? (b.edz ? '#1E4C4A' : b.core ? '#2D415E' : '#20314B') : (b.edz ? '#A4C8BF' : b.core ? '#C9C1B3' : '#DCD4C7')" opacity=".84" />
-              <rect :x="b.x" :y="b.y - b.elev * 0.52" :width="b.w" :height="b.h" rx="1" :fill="isDark ? (b.edz ? '#387A74' : b.core ? '#4D6B8A' : '#3B5070') : (b.edz ? '#B7D5CE' : b.core ? '#849BAC' : '#FAF7F0')" :stroke="isDark ? 'rgba(180,210,242,.32)' : 'rgba(148,132,110,.28)'" stroke-width=".5" />
+              <rect :x="b.x" :y="b.y" :width="b.w" :height="b.h" rx="1" :fill="isDark ? (b.edz ? '#1E5450' : b.core ? '#2E4768' : '#213450') : (b.edz ? '#8AC1B8' : b.core ? '#C3BDB1' : '#DAD0C0')" opacity=".86" />
+              <rect :x="b.x" :y="b.y - b.elev * 0.52" :width="b.w" :height="b.h" rx="1" :fill="isDark ? (b.edz ? '#38827B' : b.core ? '#4F7498' : '#3C5476') : (b.edz ? '#8DC8BE' : b.core ? '#6E91AA' : (i % 3 === 0 ? '#F3E6D3' : '#FAF7EF'))" :stroke="isDark ? 'rgba(180,210,242,.34)' : 'rgba(142,126,104,.30)'" stroke-width=".5" />
             </g>
             <circle
               v-for="(t, ti) in offlineTrees"
@@ -508,8 +520,8 @@ function selectOfflineRisk(item: RiskItem) {
               :cx="t.x.toFixed(1)"
               :cy="t.y.toFixed(1)"
               :r="t.r.toFixed(1)"
-              :fill="t.tone === 'ginkgo' ? (isDark ? '#A89458' : '#CBB672') : t.tone === 'pine' ? (isDark ? '#2E5444' : '#5F8467') : (isDark ? '#3F6A54' : '#85A77F')"
-              opacity=".88"
+              :fill="t.tone === 'ginkgo' ? (isDark ? '#BCA556' : '#DAB95C') : t.tone === 'pine' ? (isDark ? '#2D6048' : '#4E8558') : (isDark ? '#427A58' : '#7CB06E')"
+              opacity=".90"
             />
           </g>
         </g>
@@ -536,8 +548,13 @@ function selectOfflineRisk(item: RiskItem) {
           <path :d="c.d" class="edz-poly" />
         </g>
 
-        <path :d="outlinePath" fill="none" :stroke="isDark ? '#4FD3F2' : 'var(--map-edge)'" stroke-width="2.3" stroke-linejoin="round" opacity=".82" pointer-events="none" />
-        <path :d="outlinePath" fill="none" :stroke="isDark ? 'rgba(242,207,141,.5)' : 'rgba(255,244,218,.75)'" stroke-width=".9" stroke-linejoin="round" pointer-events="none" />
+        <!-- 夏津县最外围柔和光圈（外层羽化光环 + 中层暖金/青光边 + 精准县界） -->
+        <g pointer-events="none">
+          <path :d="outlinePath" fill="none" :stroke="isDark ? '#38BDF8' : '#E2AD48'" stroke-width="11" stroke-linejoin="round" :opacity="isDark ? '.38' : '.30'" :filter="`url(#${uid}-outer-halo)`" />
+          <path :d="outlinePath" fill="none" :stroke="isDark ? '#7DD3FC' : '#D98B32'" stroke-width="4.5" stroke-linejoin="round" :opacity="isDark ? '.34' : '.24'" />
+          <path :d="outlinePath" fill="none" :stroke="isDark ? '#67E8F9' : 'var(--map-edge)'" stroke-width="2.4" stroke-linejoin="round" opacity=".92" />
+          <path :d="outlinePath" fill="none" :stroke="isDark ? 'rgba(247,217,152,.78)' : 'rgba(255,244,218,.88)'" stroke-width=".95" stroke-linejoin="round" />
+        </g>
 
         <g v-if="layers.radar" pointer-events="none">
           <g v-for="c in cells.filter(x => x.info.level === 'high')" :key="'rad-' + c.id">
@@ -723,10 +740,10 @@ function selectOfflineRisk(item: RiskItem) {
 .sandtable.is-dark .edz-poly{fill:rgba(52,211,153,.10);stroke:rgba(52,211,153,.78)}
 .sandtable.is-dark .edz-cell.hov .edz-poly,.sandtable.is-dark .edz-cell.sel .edz-poly{fill:rgba(52,211,153,.24);stroke:#6EE7B7}
 
-.water-base{fill:none;stroke:var(--map-water);stroke-width:4.2;stroke-linecap:round;opacity:.42}
-.water-flow{fill:none;stroke:#E0F4FF;stroke-width:1.2;stroke-linecap:round;stroke-dasharray:6 10;opacity:.75;animation:flowDash 6.5s linear infinite}
-.road-base{fill:none;stroke:var(--map-road);stroke-width:1.8;stroke-linecap:round;opacity:.48}
-.road-flow{fill:none;stroke:rgba(255,244,216,.85);stroke-width:.9;stroke-dasharray:4 12;opacity:.65;animation:flowDash 5.2s linear infinite}
+.water-base{fill:none;stroke:#6CB6D6;stroke-width:4.4;stroke-linecap:round;opacity:.62}
+.water-flow{fill:none;stroke:#EAF8FF;stroke-width:1.2;stroke-linecap:round;stroke-dasharray:6 10;opacity:.82;animation:flowDash 6.5s linear infinite}
+.road-base{fill:none;stroke:#DFB464;stroke-width:2.1;stroke-linecap:round;opacity:.68}
+.road-flow{fill:none;stroke:#FFF9EA;stroke-width:.95;stroke-linecap:round;stroke-dasharray:4 12;opacity:.80;animation:flowDash 5.2s linear infinite}
 .sandtable.is-dark .water-base{stroke:#2563EB;opacity:.38}
 .sandtable.is-dark .water-flow{stroke:#67E8F9;opacity:.65}
 .sandtable.is-dark .road-base{stroke:#476591;opacity:.45}

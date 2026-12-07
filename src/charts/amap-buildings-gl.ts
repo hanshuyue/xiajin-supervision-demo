@@ -1,14 +1,10 @@
 /**
- * 高德 JS API 2.0 免费原生 WebGL 全域三维数字孪生引擎（基于 AMap.GLCustomLayer）。
- * - 零第三方 3D 库依赖、零高德付费接口调用、严格不叠加太阳动态光照；
- * - 双层级无缝融合架构：
- *   1) 宏观俯瞰（zoom < 15.2，高德未下发建筑矢量瓦片区间）：绘制全县 5,400+ 栋宏观白模建筑群，
- *      随缩放至街区级（zoom 14.8 → 15.5）自动平滑淡出，把街区/小区舞台 100% 交给高德原生 1:1 真实 3D 建筑
- *      （AMap.Buildings），彻底杜绝假楼压真楼、假湖压小区问题；
- *   2) 全缩放指挥视觉特效（始终在线，可按图层开关独立控制）：
- *      - 夏津县界 3D 立体发光围栏幕墙（Glow Border Wall，882 km² 版图浮雕质感）；
- *      - 3D 垂直全息风险光柱 + 地面扩散脉冲波纹环（支持全县镇街及具体村社/楼宇聚焦锁定）；
- *      - 3D 空间抛物线动态流光督办飞线（从县纪委监委主楼跃出，流星光束实时流向各高危片区/疑点）。
+ * 高德 JS API 2.0 免费原生 WebGL 全域三维沙盘引擎（基于 AMap.GLCustomLayer）。
+ * - 零第三方 3D 库依赖、零高德付费接口调用；
+ * - 全缩放连续稳定渲染（zoom 8..20 无断崖淡出、无空档崩坏）：
+ *   1) 全程绘制轻量化多色建筑体块、水系公园与三色微缩树阵，高度倍率随缩放平滑过渡至 1:1 实景比例；
+ *   2) 严格执行完整 WebGL 状态快照/复原与深度缓冲隔离，彻底避免污染高德底图道路标牌、文字与矢量图层；
+ *   3) 全缩放叠加夏津县界低矮浮雕边 + 最外围 720m 贴地柔和羽化光圈（fxType = 4）及可选波纹/飞线。
  */
 import { towns } from '@/mock/geo'
 import { countyOutlineLngLat, XIAJIN_CENTER, XIAJIN_HQ_LNGLAT, type MapPoint } from '@/mock/xiajin-map'
@@ -27,7 +23,7 @@ export interface ArcTargetInput {
   level: 'high' | 'mid' | 'focus'
 }
 
-// ── Shader 1：宏观三维楼宇白模 + 景观水系 + 三色树阵（町态移入顶点着色器，零逐像素循环） ──
+// ── Shader 1：宏观三维楼宇白模 + 景观水系 + 三色树阵（全量预计算移入顶点着色器，片元零 sin/cos/sqrt 循环） ──
 const BLD_VERT_SRC = `
   precision highp float;
   attribute vec3 aPos;
@@ -43,6 +39,7 @@ const BLD_VERT_SRC = `
   varying float vWorldZ;
   varying vec2 vWorldXY;
   varying float vTownState;
+  varying float vBldTint;
 
   float getTownState(int idx) {
     for (int i = 0; i < 15; i++) {
@@ -59,6 +56,7 @@ const BLD_VERT_SRC = `
     vWorldZ = aPos.z;
     vWorldXY = aPos.xy;
     vTownState = tIdx >= 0 ? getTownState(tIdx) : 0.0;
+    vBldTint = fract(sin(dot(floor(aPos.xy * 0.012), vec2(12.9898, 78.233))) * 43758.5453);
     gl_Position = uMVP * vec4(aPos.x, aPos.y, z, 1.0);
   }
 `
@@ -70,6 +68,7 @@ const BLD_FRAG_SRC = `
   varying float vWorldZ;
   varying vec2 vWorldXY;
   varying float vTownState;
+  varying float vBldTint;
 
   uniform float uDark;
   uniform float uFogAmount;
@@ -81,7 +80,7 @@ const BLD_FRAG_SRC = `
     float hRatio = vMeta.x;
     int kind = int(vMeta.y + 0.5);
     bool isDark = uDark > 0.5;
-    vec3 norm = normalize(vNorm);
+    vec3 norm = vNorm;
 
     float tState = vTownState;
     bool isRoof = norm.z > 0.65;
@@ -92,87 +91,86 @@ const BLD_FRAG_SRC = `
       vec3 lCol;
       float sunLight = clamp(0.56 + 0.28 * norm.x - 0.18 * norm.y + 0.34 * norm.z, 0.25, 1.0);
       if (kind == 5) {
-        float patchVar = 0.5 + 0.5 * sin(vWorldXY.x * 0.008) * cos(vWorldXY.y * 0.008);
         vec3 gA = isDark ? vec3(0.11, 0.22, 0.20) : vec3(0.79, 0.87, 0.74);
         vec3 gB = isDark ? vec3(0.15, 0.28, 0.24) : vec3(0.85, 0.91, 0.80);
-        lCol = mix(gA, gB, patchVar) * mix(0.84, 1.0, norm.z);
+        lCol = mix(gA, gB, vBldTint) * mix(0.84, 1.0, norm.z);
       } else if (kind == 6) {
-        // 惠津湖青瓷水系（纯空间纹理微光，零空闲帧重绘开销）
-        float wave = 0.5 + 0.5 * sin(vWorldXY.x * 0.015) * cos(vWorldXY.y * 0.015);
-        vec3 wBase = isDark ? vec3(0.10, 0.23, 0.35) : vec3(0.65, 0.80, 0.85);
-        vec3 wHi = isDark ? vec3(0.22, 0.44, 0.58) : vec3(0.84, 0.93, 0.95);
-        lCol = mix(wBase, wHi, smoothstep(0.60, 1.0, wave) * (isDark ? 0.36 : 0.40));
+        float wave = abs(fract(vWorldXY.x * 0.004 + vWorldXY.y * 0.003) - 0.5) * 2.0;
+        vec3 wBase = isDark ? vec3(0.10, 0.28, 0.44) : vec3(0.42, 0.72, 0.84);
+        vec3 wHi = isDark ? vec3(0.24, 0.52, 0.70) : vec3(0.72, 0.90, 0.96);
+        lCol = mix(wBase, wHi, smoothstep(0.65, 1.0, wave) * (isDark ? 0.36 : 0.40));
       } else if (kind == 7) {
-        vec3 sh = isDark ? vec3(0.11, 0.23, 0.19) : vec3(0.29, 0.45, 0.33);
-        vec3 hi = isDark ? vec3(0.24, 0.44, 0.35) : vec3(0.49, 0.66, 0.51);
+        vec3 sh = isDark ? vec3(0.11, 0.26, 0.20) : vec3(0.24, 0.48, 0.31);
+        vec3 hi = isDark ? vec3(0.26, 0.50, 0.37) : vec3(0.46, 0.70, 0.48);
         lCol = mix(sh, hi, sunLight);
       } else if (kind == 8) {
-        vec3 sh = isDark ? vec3(0.16, 0.30, 0.24) : vec3(0.42, 0.56, 0.40);
-        vec3 hi = isDark ? vec3(0.32, 0.52, 0.40) : vec3(0.64, 0.77, 0.59);
+        vec3 sh = isDark ? vec3(0.17, 0.35, 0.24) : vec3(0.39, 0.61, 0.36);
+        vec3 hi = isDark ? vec3(0.36, 0.60, 0.42) : vec3(0.66, 0.82, 0.54);
         lCol = mix(sh, hi, sunLight);
       } else {
-        vec3 sh = isDark ? vec3(0.40, 0.34, 0.19) : vec3(0.65, 0.56, 0.33);
-        vec3 hi = isDark ? vec3(0.68, 0.59, 0.34) : vec3(0.86, 0.78, 0.52);
+        vec3 sh = isDark ? vec3(0.46, 0.38, 0.18) : vec3(0.72, 0.58, 0.28);
+        vec3 hi = isDark ? vec3(0.76, 0.65, 0.34) : vec3(0.92, 0.81, 0.46);
         lCol = mix(sh, hi, sunLight);
       }
       if (uFogAmount > 0.01) {
         vec3 fogColor = isDark ? vec3(0.12, 0.18, 0.28) : vec3(0.88, 0.91, 0.93);
         lCol = mix(lCol, fogColor, uFogAmount * 0.32);
       }
-      gl_FragColor = vec4(lCol, uOpacity * (kind == 6 ? 0.90 : 0.96));
+      gl_FragColor = vec4(lCol, uOpacity);
       return;
     }
 
     float sideTone = 0.52 + 0.25 * norm.x - 0.18 * norm.y;
     float ao = mix(0.78, 1.0, clamp(hRatio, 0.0, 1.0));
+    float bldTint = vBldTint;
 
     vec3 roofCol;
     vec3 wallA;
     vec3 wallB;
 
     if (isDark) {
-      // 墨蓝夜景：沉稳黛蓝住宅 + 暖灰商办 + 青瓷经开 + 朱砂县纪委 + 黛青公建
-      roofCol = vec3(0.24, 0.34, 0.48);
-      wallA = vec3(0.17, 0.25, 0.38);
-      wallB = vec3(0.10, 0.16, 0.26);
+      // 墨蓝夜景：分色蓝灰住宅 + 暖金商办 + 青瓷经开 + 朱砂县纪委 + 黛青公建
+      roofCol = mix(vec3(0.22, 0.34, 0.50), vec3(0.28, 0.38, 0.54), bldTint);
+      wallA = vec3(0.17, 0.26, 0.40);
+      wallB = vec3(0.10, 0.16, 0.27);
       if (kind == 1) {
-        roofCol = vec3(0.32, 0.40, 0.52);
-        wallA = vec3(0.22, 0.29, 0.40);
-        wallB = vec3(0.13, 0.19, 0.28);
+        roofCol = vec3(0.36, 0.44, 0.58);
+        wallA = vec3(0.24, 0.33, 0.46);
+        wallB = vec3(0.14, 0.20, 0.31);
       } else if (kind == 2) {
-        roofCol = vec3(0.22, 0.46, 0.44);
-        wallA = vec3(0.15, 0.33, 0.34);
-        wallB = vec3(0.09, 0.21, 0.23);
+        roofCol = vec3(0.22, 0.52, 0.50);
+        wallA = vec3(0.15, 0.36, 0.38);
+        wallB = vec3(0.09, 0.22, 0.25);
       } else if (kind == 3) {
-        roofCol = vec3(0.78, 0.25, 0.27);
-        wallA = vec3(0.38, 0.32, 0.30);
-        wallB = vec3(0.23, 0.19, 0.20);
+        roofCol = vec3(0.82, 0.26, 0.28);
+        wallA = vec3(0.42, 0.34, 0.31);
+        wallB = vec3(0.25, 0.20, 0.20);
       } else if (kind == 4) {
-        roofCol = vec3(0.30, 0.42, 0.54);
-        wallA = vec3(0.20, 0.29, 0.40);
-        wallB = vec3(0.12, 0.19, 0.28);
+        roofCol = vec3(0.32, 0.47, 0.62);
+        wallA = vec3(0.21, 0.31, 0.44);
+        wallB = vec3(0.12, 0.19, 0.30);
       }
     } else {
-      // 宣瓷日景：象牙住宅 + 暖米石材商办 + 青瓷经开厂房 + 朱砂鎏金县纪委 + 黛青屋顶公建
-      roofCol = vec3(0.99, 0.98, 0.94);
-      wallA = vec3(0.93, 0.89, 0.84);
-      wallB = vec3(0.81, 0.77, 0.71);
+      // 真实自然日景：暖象牙/浅陶沙多色住宅 + 暖香槟玻璃幕墙商办 + 浅海蓝经开厂房 + 朱砂鎏金县纪委 + 黛青屋顶公建
+      roofCol = mix(vec3(0.98, 0.96, 0.90), vec3(0.93, 0.86, 0.77), bldTint * 0.75);
+      wallA = mix(vec3(0.95, 0.92, 0.87), vec3(0.91, 0.86, 0.79), bldTint * 0.6);
+      wallB = mix(vec3(0.82, 0.78, 0.72), vec3(0.77, 0.72, 0.65), bldTint * 0.6);
       if (kind == 1) {
-        roofCol = vec3(0.96, 0.92, 0.84);
-        wallA = vec3(0.90, 0.84, 0.75);
-        wallB = vec3(0.76, 0.70, 0.62);
+        roofCol = vec3(0.94, 0.88, 0.77);
+        wallA = vec3(0.84, 0.89, 0.92);
+        wallB = vec3(0.68, 0.75, 0.80);
       } else if (kind == 2) {
-        roofCol = vec3(0.60, 0.77, 0.73);
-        wallA = vec3(0.91, 0.95, 0.94);
-        wallB = vec3(0.76, 0.84, 0.82);
+        roofCol = vec3(0.50, 0.74, 0.72);
+        wallA = vec3(0.90, 0.95, 0.94);
+        wallB = vec3(0.74, 0.83, 0.82);
       } else if (kind == 3) {
-        roofCol = vec3(0.74, 0.21, 0.23);
-        wallA = vec3(0.90, 0.86, 0.80);
-        wallB = vec3(0.75, 0.71, 0.65);
+        roofCol = vec3(0.78, 0.22, 0.24);
+        wallA = vec3(0.93, 0.88, 0.80);
+        wallB = vec3(0.78, 0.72, 0.64);
       } else if (kind == 4) {
-        roofCol = vec3(0.50, 0.61, 0.68);
-        wallA = vec3(0.94, 0.91, 0.86);
-        wallB = vec3(0.81, 0.78, 0.73);
+        roofCol = vec3(0.45, 0.60, 0.71);
+        wallA = vec3(0.95, 0.92, 0.86);
+        wallB = vec3(0.81, 0.78, 0.72);
       }
     }
 
@@ -183,22 +181,18 @@ const BLD_FRAG_SRC = `
       col = mix(wallA, roofCol, clamp(0.52 + 0.32 * norm.x + 0.24 * norm.z, 0.0, 1.0));
     } else {
       col = mix(wallB, wallA, clamp(sideTone, 0.0, 1.0)) * ao;
-      if (vWorldZ > 12.0 && hRatio > 0.06 && hRatio < 0.92) {
-        float fl = fract(vWorldZ * 0.21);
-        float groove = smoothstep(0.0, 0.16, fl) * (1.0 - smoothstep(0.82, 1.0, fl));
-        col *= mix(isDark ? 0.90 : 0.955, 1.0, groove);
+      // 顶层女儿墙与县纪委鎏金檐口
+      if (hRatio > 0.90) {
+        float rim = smoothstep(0.90, 1.0, hRatio);
+        vec3 rimCol = kind == 3 ? vec3(0.90, 0.78, 0.50) : roofCol;
+        col = mix(col, rimCol, rim * (kind == 3 ? 0.78 : (isDark ? 0.46 : 0.36)));
       }
-      if (hRatio > 0.88) {
-        float rim = smoothstep(0.88, 1.0, hRatio);
-        vec3 rimCol = kind == 3 ? vec3(0.89, 0.77, 0.49) : roofCol;
-        col = mix(col, rimCol, rim * (kind == 3 ? 0.72 : (isDark ? 0.46 : 0.34)));
-      }
-      if (isDark && vWorldZ > 15.0) {
-        float floorBand = step(0.58, fract(vWorldZ * 0.21));
-        float winMask = step(0.46, fract((vWorldXY.x + vWorldXY.y) * 0.048));
-        float lit = floorBand * winMask * smoothstep(0.12, 0.28, hRatio) * (1.0 - smoothstep(0.88, 0.98, hRatio));
-        vec3 winColor = kind == 2 ? vec3(0.42, 0.84, 0.78) : vec3(0.96, 0.83, 0.56);
-        col += winColor * lit * 0.22;
+      // 夜景细腻暖金窗光（无逐层细格建模，轻量流畅）
+      if (isDark && vWorldZ > 14.0 && hRatio > 0.14 && hRatio < 0.88) {
+        float litBand = step(0.62, fract(vWorldZ * 0.18));
+        float litDot = step(0.56, fract((vWorldXY.x + vWorldXY.y) * 0.045));
+        vec3 winCol = kind == 2 ? vec3(0.42, 0.84, 0.78) : vec3(0.96, 0.83, 0.56);
+        col += winCol * litBand * litDot * 0.20;
       }
     }
 
@@ -214,12 +208,15 @@ const BLD_FRAG_SRC = `
     }
 
     if (uFocusedBuilding > 0.5) {
-      vec3 fCol = isRoof ? vec3(0.76, 0.20, 0.23) : mix(col, vec3(0.92, 0.80, 0.54), hRatio > 0.84 ? 0.72 : 0.24);
-      col = mix(col, fCol, isRoof ? 0.88 : 0.72);
+      vec3 fCol = isRoof ? vec3(0.76, 0.20, 0.23) : mix(col, vec3(0.92, 0.80, 0.54), hRatio > 0.86 ? 0.72 : 0.20);
+      col = mix(col, fCol, isRoof ? 0.86 : 0.64);
     }
-    float alpha = uOpacity;
-    if (uHasSelection > 0.5 && tState < 1.5) alpha *= 0.76;
-    gl_FragColor = vec4(col, alpha);
+    // 选中特定镇街时，其余镇街仅柔和降饱和度，保持 100% 不透明以杜绝深度穿帮并走 GPU 高速不透明通路
+    if (uHasSelection > 0.5 && tState < 1.5 && uFocusedBuilding < 0.5) {
+      vec3 muted = isDark ? vec3(0.11, 0.16, 0.24) : vec3(0.84, 0.85, 0.83);
+      col = mix(col, muted, 0.28);
+    }
+    gl_FragColor = vec4(col, uOpacity);
   }
 `
 
@@ -280,6 +277,13 @@ const FX_FRAG_SRC = `
       float outerFade = (1.0 - t) * smoothstep(0.08, 0.24, t);
       float edge = smoothstep(0.86, 0.96, t) * (1.0 - smoothstep(0.96, 1.0, t));
       alpha = alpha * (ring * outerFade * 1.4 + edge * 0.55);
+    } else if (fxType == 4) {
+      // 县域最外围贴地柔和光圈（t=0 紧贴县界亮边 → t=1 向外柔和羽化消散，纯 GPU 绘制零缩放重绘耗时）
+      float innerRim = smoothstep(0.18, 0.0, t);
+      float softHalo = pow(1.0 - clamp(t, 0.0, 1.0), 1.85);
+      float outerRing = smoothstep(0.56, 0.64, t) * (1.0 - smoothstep(0.64, 0.74, t));
+      col = mix(col, vec3(1.0, 0.94, 0.76), innerRim * 0.58);
+      alpha = alpha * (softHalo * 0.92 + innerRim * 0.55 + outerRing * 0.32);
     } else {
       // 3D 空间抛物线流光督办飞线（t 为 0 起点 -> 1 终点）
       float head = fract(uTime * 0.42 + phase);
@@ -423,7 +427,12 @@ export function createAmapBuildingLayer(
   }
 
   const scene = getXiajinScene()
-  const { buildings, zones, trees } = scene
+  const { buildings: allBuildings, zones, trees: allTrees } = scene
+  // 保留 100% 地标/公建/经开/中高楼，仅对极密集低矮村居适度抽稀，保证村镇放大依然饱满且流畅 60fps
+  const buildings = allBuildings.filter((b, idx) =>
+    b.kind !== 0 || b.height >= 26 || idx % 2 === 0,
+  )
+  const trees = allTrees.filter((_, idx) => idx % 2 === 0)
   const townIdxMap = new Map<string, number>(towns.map((t, i) => [t.id, i]))
 
   const flatLngLats: [number, number][] = []
@@ -437,9 +446,10 @@ export function createAmapBuildingLayer(
     ? (customCoords.lngLatsToCoords(trees.map(t => t.center)) || [])
     : []
 
-  // ── 构建宏观建筑 + 公园水系 + 立体微缩树阵静态 VBO（9 float / 顶点） ──
+  // ── 构建宏观建筑 + 公园水系 + 立体微缩树阵静态 VBO（9 float / 顶点，末尾预留单栋聚焦槽位防止抽稀漏画） ──
   const FLOATS_PER_VERT = 9
-  const bldData = new Float32Array(computeSceneVerts(buildings, zones, trees) * FLOATS_PER_VERT)
+  const FOCUSED_SLOT_VERTS = 90
+  const bldData = new Float32Array((computeSceneVerts(buildings, zones, trees) + FOCUSED_SLOT_VERTS) * FLOATS_PER_VERT)
   let ptr = 0
 
   const pushBldVert = (
@@ -530,15 +540,11 @@ export function createAmapBuildingLayer(
 
   const buildingRanges = new Map<BuildingFootprint, { first: number; count: number }>()
   let focusedBuildingRange: { first: number; count: number } | undefined
-  let focusedContextRanges: { first: number; count: number }[] = []
   let lastFocusedBuilding: BuildingFootprint | null = null
+  let focusedSlotDirty = false
 
-  const emitBuilding = (i: number) => {
+  const emitBuildingGeom = (b: BuildingFootprint, pts: [number, number][]) => {
     const first = ptr / FLOATS_PER_VERT
-    const b = buildings[i]!
-    const pts: [number, number][] = [
-      worldPts[i * 4]!, worldPts[i * 4 + 1]!, worldPts[i * 4 + 2]!, worldPts[i * 4 + 3]!,
-    ]
     const z0 = b.baseHeight ?? 0
     const z1 = b.height
     const kind = b.kind
@@ -553,16 +559,19 @@ export function createAmapBuildingLayer(
     } else if (b.roofStyle === 'ridge') {
       pushGableRidge(pts, z1, Math.min(6.5, Math.max(3.2, (z1 - z0) * 0.28)), kind, tIdx)
     }
-    buildingRanges.set(b, { first, count: ptr / FLOATS_PER_VERT - first })
+    return { first, count: ptr / FLOATS_PER_VERT - first }
   }
 
-  // LOD 分桶 1（核心优先）：地标/公建/经开/高楼 + 公园水系 + 主树阵（缩放拖拽时流畅 60fps 渲染）
-  const detailIndices: number[] = []
-  for (let i = 0; i < buildings.length; i++) {
+  const emitBuilding = (i: number) => {
     const b = buildings[i]!
-    if (b.kind !== 0 || b.height >= 26) emitBuilding(i)
-    else detailIndices.push(i)
+    const pts: [number, number][] = [
+      worldPts[i * 4]!, worldPts[i * 4 + 1]!, worldPts[i * 4 + 2]!, worldPts[i * 4 + 3]!,
+    ]
+    buildingRanges.set(b, emitBuildingGeom(b, pts))
   }
+
+  // 全量静态构建（已做精简抽稀，缩放/拉伸全程一次性 60fps 绘制，彻底消除松手后迟滞补加载感）
+  for (let i = 0; i < buildings.length; i++) emitBuilding(i)
 
   // 追加公园绿地台基与青瓷水系（惠津湖等）
   for (const z of zones) {
@@ -623,11 +632,8 @@ export function createAmapBuildingLayer(
       pushBldVert(cx, cy, zTop, 0, 0, 1, 1.0, tKind, -1)
     }
   }
-  const coreEndVerts = ptr / FLOATS_PER_VERT
-
-  // LOD 分桶 2（静置补全）：外围低层村居排屋（缩放/拖拽停止后立即全量呈现）
-  for (const idx of detailIndices) emitBuilding(idx)
   const totalBldVerts = ptr / FLOATS_PER_VERT
+  const focusedSlotFloatStart = ptr
 
   // ── 预转换夏津县界外轮廓与县纪委主楼世界坐标（供 3D 光幕围栏与 3D 流光飞线复用） ──
   const borderWorldPts: [number, number][] = customCoords.lngLatsToCoords(countyOutlineLngLat) || []
@@ -652,17 +658,50 @@ export function createAmapBuildingLayer(
       verts.push(x, y, z, r, g, b, a, t, fxType, phase)
     }
 
-    // 1. 夏津县界低矮金属浮雕界边（fxType = 0，克制实体沙盘包边质感）
+    // 1. 夏津县界低矮金属浮雕界边（fxType = 0）+ 最外围贴地柔和光圈（fxType = 4）
     if (fxOpts.wall && borderWorldPts.length > 2) {
-      const wallH = 54
+      const wallH = 62
       const [wr, wg, wb, wa] = dark
-        ? [0.42, 0.78, 0.88, 0.34] // 深色大屏：淡青鎏金细浮雕边
-        : [0.74, 0.22, 0.25, 0.24] // 宣瓷浅色：朱砂鎏金极低饱和细边
+        ? [0.36, 0.82, 0.94, 0.40] // 深色大屏：青金流光浮雕边
+        : [0.80, 0.30, 0.24, 0.28] // 真实日景：朱砂鎏金浮雕边
+      const [hr, hg, hb, ha] = dark
+        ? [0.30, 0.82, 0.98, 0.62] // 深色最外围清透青金光圈
+        : [0.90, 0.64, 0.22, 0.54] // 日景最外围温润鎏金光圈
+
+      // 计算县界外法线（先用有向面积确定多边形绕向，确保光圈始终严格朝夏津县外围扩散）
       const n = borderWorldPts.length
+      let signedArea = 0
       for (let i = 0; i < n; i++) {
         const a = borderWorldPts[i]!
         const b = borderWorldPts[(i + 1) % n]!
+        signedArea += a[0] * b[1] - b[0] * a[1]
+      }
+      const outSign = signedArea >= 0 ? 1 : -1
+      const haloW = 720
+      const outPts: [number, number][] = new Array(n)
+      for (let i = 0; i < n; i++) {
+        const prev = borderWorldPts[(i - 1 + n) % n]!
+        const curr = borderWorldPts[i]!
+        const next = borderWorldPts[(i + 1) % n]!
+        let d1x = curr[0] - prev[0]; let d1y = curr[1] - prev[1]
+        const l1 = Math.hypot(d1x, d1y) || 1; d1x /= l1; d1y /= l1
+        let d2x = next[0] - curr[0]; let d2y = next[1] - curr[1]
+        const l2 = Math.hypot(d2x, d2y) || 1; d2x /= l2; d2y /= l2
+        let nx = (d1y + d2y) * outSign
+        let ny = -(d1x + d2x) * outSign
+        const nl = Math.hypot(nx, ny) || 1
+        nx /= nl; ny /= nl
+        outPts[i] = [curr[0] + nx * haloW, curr[1] + ny * haloW]
+      }
+
+      for (let i = 0; i < n; i++) {
+        const i2 = (i + 1) % n
+        const a = borderWorldPts[i]!
+        const b = borderWorldPts[i2]!
+        const ao = outPts[i]!
+        const bo = outPts[i2]!
         const ph = i / n
+        // 低矮浮雕边墙
         pushFx(a[0], a[1], 0, wr, wg, wb, wa, 0, 0, ph)
         pushFx(b[0], b[1], 0, wr, wg, wb, wa, 0, 0, ph)
         pushFx(b[0], b[1], wallH, wr, wg, wb, wa, 1, 0, ph)
@@ -670,6 +709,15 @@ export function createAmapBuildingLayer(
         pushFx(a[0], a[1], 0, wr, wg, wb, wa, 0, 0, ph)
         pushFx(b[0], b[1], wallH, wr, wg, wb, wa, 1, 0, ph)
         pushFx(a[0], a[1], wallH, wr, wg, wb, wa, 1, 0, ph)
+
+        // 最外围向外羽化的贴地光圈带
+        pushFx(a[0], a[1], 3, hr, hg, hb, ha, 0, 4, ph)
+        pushFx(b[0], b[1], 3, hr, hg, hb, ha, 0, 4, ph)
+        pushFx(bo[0], bo[1], 3, hr, hg, hb, ha, 1, 4, ph)
+
+        pushFx(a[0], a[1], 3, hr, hg, hb, ha, 0, 4, ph)
+        pushFx(bo[0], bo[1], 3, hr, hg, hb, ha, 1, 4, ph)
+        pushFx(ao[0], ao[1], 3, hr, hg, hb, ha, 1, 4, ph)
       }
     }
 
@@ -874,10 +922,11 @@ export function createAmapBuildingLayer(
             : null
         const prevBuf = gl.getParameter(gl.ARRAY_BUFFER_BINDING)
 
-        // 宏观建筑 VAO/VBO
+        // 宏观建筑 VAO/VBO（包含末尾预留的单栋聚焦槽位）
         bldVbo = gl.createBuffer()
         gl.bindBuffer(gl.ARRAY_BUFFER, bldVbo)
-        gl.bufferData(gl.ARRAY_BUFFER, bldData.subarray(0, ptr), gl.STATIC_DRAW)
+        gl.bufferData(gl.ARRAY_BUFFER, bldData, gl.STATIC_DRAW)
+        focusedSlotDirty = false
 
         const bStride = FLOATS_PER_VERT * 4
         bldVao = isWebGL2 ? gl.createVertexArray() : vaoExt ? vaoExt.createVertexArrayOES() : null
@@ -914,48 +963,64 @@ export function createAmapBuildingLayer(
     },
     render: (glArg?: any) => {
       const gl = glArg || glRef
-      if (!gl || !bldProg || !bldVbo) return
+      if (!gl || gl.isContextLost?.() || !bldProg || !bldVbo) return
+
+      const mvp = customCoords.getMVPMatrix?.() || buildMvpFromCamera(customCoords.getCameraParams?.(), gl)
+      if (!mvp || !Number.isFinite(mvp[0])) return
+
+      const zoom = Number(map.getZoom?.() || 11)
+      const pitch = Number(map.getPitch?.() || 0)
+
+      // 全缩放持续稳定渲染（zoom 8..20），不再在 15.1→15.7 断崖消失，杜绝放大后乡镇建筑突然崩掉/空白
+      const drawMacroBuildings = visible && totalBldVerts > 0
+      const drawFocusedBuilding = visible && Boolean(focusedBuildingRange)
+      const drawFx = Boolean(fxProg && fxVbo && fxVertCount > 0)
+      if (!drawMacroBuildings && !drawFx && !drawFocusedBuilding) return
+
+      // 完整快照共享 WebGL 上下文状态（Chromium 本地代理缓存读取，零 GPU 阻塞），确保高德底图道路标牌/文字/瓦片零污染
+      const isWebGL2 = typeof gl.bindVertexArray === 'function'
+      const prevProg = gl.getParameter(gl.CURRENT_PROGRAM)
+      const prevVao = isWebGL2
+        ? gl.getParameter(gl.VERTEX_ARRAY_BINDING)
+        : vaoExt
+          ? gl.getParameter(vaoExt.VERTEX_ARRAY_BINDING_OES)
+          : null
+      const prevBuf = gl.getParameter(gl.ARRAY_BUFFER_BINDING)
+      const prevDepth = gl.isEnabled(gl.DEPTH_TEST)
+      const prevBlend = gl.isEnabled(gl.BLEND)
+      const prevCull = gl.isEnabled(gl.CULL_FACE)
+      const prevStencil = gl.isEnabled(gl.STENCIL_TEST)
+      const prevScissor = gl.isEnabled(gl.SCISSOR_TEST)
+      const prevPolyOffset = gl.isEnabled(gl.POLYGON_OFFSET_FILL)
+      const prevDepthMask = gl.getParameter(gl.DEPTH_WRITEMASK)
+      const prevDepthFunc = gl.getParameter(gl.DEPTH_FUNC)
+      const prevClearDepth = gl.getParameter(gl.DEPTH_CLEAR_VALUE)
+      const prevBlendSrcRgb = gl.getParameter(gl.BLEND_SRC_RGB)
+      const prevBlendDstRgb = gl.getParameter(gl.BLEND_DST_RGB)
+      const prevBlendSrcAlpha = gl.getParameter(gl.BLEND_SRC_ALPHA)
+      const prevBlendDstAlpha = gl.getParameter(gl.BLEND_DST_ALPHA)
+      const prevBlendEqRgb = gl.getParameter(gl.BLEND_EQUATION_RGB)
+      const prevBlendEqAlpha = gl.getParameter(gl.BLEND_EQUATION_ALPHA)
+      const prevColorMask = gl.getParameter(gl.COLOR_WRITEMASK)
+
       try {
-        const mvp = customCoords.getMVPMatrix?.() || buildMvpFromCamera(customCoords.getCameraParams?.(), gl)
-        if (!mvp) return
-
-        const zoom = Number(map.getZoom?.() || 11)
-        const pitch = Number(map.getPitch?.() || 0)
-
-        // ── 关键：缩放至街区级（zoom 14.5 → 15.1）提前平滑淡出宏观白模，与高德原生 1:1 建筑零重叠 ──
-        const macroFade = zoom <= 14.5 ? 1.0 : zoom >= 15.1 ? 0.0 : 1.0 - (zoom - 14.5) / 0.60
-        const drawMacroBuildings = visible && macroFade > 0.02
-        const drawFocusedBuilding = visible && focusedBuildingRange && zoom >= 14.5
-        const drawFx = fxProg && fxVbo && fxVertCount > 0
-        if (!drawMacroBuildings && !drawFx && !drawFocusedBuilding) return
-
-        const isWebGL2 = typeof gl.bindVertexArray === 'function'
-        const prevProg = gl.getParameter(gl.CURRENT_PROGRAM)
-        const prevVao = isWebGL2
-          ? gl.getParameter(gl.VERTEX_ARRAY_BINDING)
-          : vaoExt
-            ? gl.getParameter(vaoExt.VERTEX_ARRAY_BINDING_OES)
-            : null
-        const prevBuf = gl.getParameter(gl.ARRAY_BUFFER_BINDING)
-        const prevDepth = gl.isEnabled(gl.DEPTH_TEST)
-        const prevBlend = gl.isEnabled(gl.BLEND)
-        const prevCull = gl.isEnabled(gl.CULL_FACE)
-        const prevDepthMask = gl.getParameter(gl.DEPTH_WRITEMASK)
-        const prevDepthFunc = gl.getParameter(gl.DEPTH_FUNC)
-        const prevBlendSrcRgb = gl.getParameter(gl.BLEND_SRC_RGB)
-        const prevBlendDstRgb = gl.getParameter(gl.BLEND_DST_RGB)
-        const prevBlendSrcAlpha = gl.getParameter(gl.BLEND_SRC_ALPHA)
-        const prevBlendDstAlpha = gl.getParameter(gl.BLEND_DST_ALPHA)
-
+        // 屏蔽高德前置孔洞多边形/瓦片裁剪遗留的模板与裁剪状态，确保建筑绝不被异常裁切
+        gl.colorMask(true, true, true, true)
+        gl.disable(gl.STENCIL_TEST)
+        gl.disable(gl.SCISSOR_TEST)
+        gl.disable(gl.CULL_FACE)
         gl.enable(gl.DEPTH_TEST)
         gl.depthFunc(gl.LEQUAL)
-        gl.enable(gl.BLEND)
-        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
-        gl.disable(gl.CULL_FACE)
+        gl.depthMask(true)
+        gl.clearDepth(1.0)
+        // 清理本层独立深度缓冲，彻底避免与高德底图地面平面产生缩放 Z 冲突或被底图吞没
+        gl.clear(gl.DEPTH_BUFFER_BIT)
 
-        // ── Pass 1：宏观建筑白模（zoom < 15.55） ──
+        // ── Pass 1：全缩放建筑体块 + 公园水系 + 三色树阵（100% 不透明高速通路，零混合穿帮） ──
         if (drawMacroBuildings || drawFocusedBuilding) {
-          const baseScale = Math.max(1.3, Math.min(15.0, 13.0 * Math.pow(2, (11.0 - zoom) * 0.74)))
+          gl.disable(gl.BLEND)
+          // 高度倍率从宏观 14x 连续平滑收敛至近景 1:1 真实建筑比例（zoom >= 15.8 时严格 1.0，零跳变）
+          const baseScale = Math.max(1.0, Math.min(14.0, 12.0 * Math.pow(2, (11.0 - zoom) * 0.75)))
           const heightScale = pitch < 4 ? 0.25 : baseScale
 
           gl.useProgram(bldProg)
@@ -976,39 +1041,42 @@ export function createAmapBuildingLayer(
           gl.uniform1f(uHeightScale, heightScale)
           gl.uniform1f(uDarkLoc, isDark ? 1 : 0)
           gl.uniform1f(uFogAmountLoc, fogAmount)
-          gl.uniform1f(uOpacityLoc, 0.96 * macroFade)
+          gl.uniform1f(uOpacityLoc, 1.0)
           gl.uniform1fv(uTownStateLoc, townStates)
           gl.uniform1f(uHasSelLoc, hasSelection)
           gl.uniform1f(uFocusedBuildingLoc, 0)
 
-          gl.depthMask(true)
           if (drawMacroBuildings) {
-            // 缩放/拖拽交互中或极远全景仅绘制核心楼宇 + 水系 + 树阵，停止交互后立即补齐全部村居细节
-            const drawCount = (interacting || zoom < 10.4) ? coreEndVerts : totalBldVerts
-            gl.drawArrays(gl.TRIANGLES, 0, drawCount)
+            gl.drawArrays(gl.TRIANGLES, 0, totalBldVerts)
           }
-          // 近景保留选中楼栋的完整屋顶及立面，不随宏观白模淡出。
+          // 高亮聚焦目标楼栋（启用多边形深度偏移防 Z-fighting）
           if (drawFocusedBuilding && focusedBuildingRange) {
-            gl.uniform1f(uHeightScale, 1)
-            if (!drawMacroBuildings) {
-              gl.uniform1f(uOpacityLoc, .9)
-              for (const range of focusedContextRanges) gl.drawArrays(gl.TRIANGLES, range.first, range.count)
+            if (focusedSlotDirty) {
+              gl.bindBuffer(gl.ARRAY_BUFFER, bldVbo)
+              gl.bufferSubData(gl.ARRAY_BUFFER, focusedSlotFloatStart * 4, bldData.subarray(focusedSlotFloatStart))
+              focusedSlotDirty = false
             }
-            gl.uniform1f(uOpacityLoc, 1)
-            gl.uniform1f(uFocusedBuildingLoc, 1)
+            gl.enable(gl.POLYGON_OFFSET_FILL)
+            gl.polygonOffset(-2, -2)
+            gl.uniform1f(uHeightScale, heightScale)
+            gl.uniform1f(uOpacityLoc, 1.0)
+            gl.uniform1f(uFocusedBuildingLoc, 1.0)
             gl.drawArrays(gl.TRIANGLES, focusedBuildingRange.first, focusedBuildingRange.count)
+            gl.disable(gl.POLYGON_OFFSET_FILL)
           }
         }
 
-        // ── Pass 2：3D 发光县界光幕、3D 垂直风险光柱、脉冲波纹环与 3D 动态流光飞线 ──
+        // ── Pass 2：最外围县界光圈、预警波纹与督办细弧（半透明层启用标准混合） ──
         if (drawFx && fxProg && fxVbo) {
+          gl.enable(gl.BLEND)
+          gl.blendEquation(gl.FUNC_ADD)
+          gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
           if (fxDirty) {
             gl.bindBuffer(gl.ARRAY_BUFFER, fxVbo)
             gl.bufferData(gl.ARRAY_BUFFER, fxData, gl.DYNAMIC_DRAW)
             fxDirty = false
           }
 
-          // 3D 特效高度随缩放自适应，既保证县域全景气势磅礴，近景街区也不挡视线
           const fxZScale = pitch < 4 ? 0.12 : Math.max(0.35, Math.min(3.4, 2.5 * Math.pow(2, (11.2 - zoom) * 0.42)))
           const elapsed = (performance.now() - startTime) * 0.001
 
@@ -1034,17 +1102,32 @@ export function createAmapBuildingLayer(
           gl.depthMask(false)
           gl.drawArrays(gl.TRIANGLES, 0, fxVertCount)
         }
+      } catch {
+        /* 忽略单帧渲染异常，并在 finally 中严格复原状态 */
+      } finally {
+        // 清理本层写入的深度，避免高德后续绘制的界线、地名与道路编号牌被三维楼宇深度误剔除
+        gl.depthMask(true)
+        gl.clearDepth(1.0)
+        gl.clear(gl.DEPTH_BUFFER_BIT)
+        gl.clearDepth(prevClearDepth)
 
         if (bldVao || fxVao) bindVao(prevVao)
         gl.bindBuffer(gl.ARRAY_BUFFER, prevBuf)
         gl.useProgram(prevProg)
         gl.depthMask(prevDepthMask)
         gl.depthFunc(prevDepthFunc)
+        gl.blendEquationSeparate(prevBlendEqRgb, prevBlendEqAlpha)
         gl.blendFuncSeparate(prevBlendSrcRgb, prevBlendDstRgb, prevBlendSrcAlpha, prevBlendDstAlpha)
-        if (!prevDepth) gl.disable(gl.DEPTH_TEST)
-        if (!prevBlend) gl.disable(gl.BLEND)
-        if (prevCull) gl.enable(gl.CULL_FACE)
-      } catch { /* 忽略单帧渲染异常 */ }
+        if (prevColorMask && prevColorMask.length === 4) {
+          gl.colorMask(prevColorMask[0], prevColorMask[1], prevColorMask[2], prevColorMask[3])
+        }
+        if (prevDepth) gl.enable(gl.DEPTH_TEST); else gl.disable(gl.DEPTH_TEST)
+        if (prevBlend) gl.enable(gl.BLEND); else gl.disable(gl.BLEND)
+        if (prevCull) gl.enable(gl.CULL_FACE); else gl.disable(gl.CULL_FACE)
+        if (prevStencil) gl.enable(gl.STENCIL_TEST); else gl.disable(gl.STENCIL_TEST)
+        if (prevScissor) gl.enable(gl.SCISSOR_TEST); else gl.disable(gl.SCISSOR_TEST)
+        if (prevPolyOffset) gl.enable(gl.POLYGON_OFFSET_FILL); else gl.disable(gl.POLYGON_OFFSET_FILL)
+      }
     },
   })
 
@@ -1064,8 +1147,16 @@ export function createAmapBuildingLayer(
     setFocusedBuilding(building: BuildingFootprint | null) {
       if (building === lastFocusedBuilding) return
       lastFocusedBuilding = building
-      focusedBuildingRange = building ? buildingRanges.get(building) : undefined
-      focusedContextRanges = building ? buildings.filter(b => b !== building && b.townId === building.townId && Math.hypot((b.center[0] - building.center[0]) * .8, b.center[1] - building.center[1]) * 111320 < 600).map(b => buildingRanges.get(b)!).filter(Boolean) : []
+      let range = building ? buildingRanges.get(building) : undefined
+      if (building && !range) {
+        const pts: [number, number][] = customCoords.lngLatsToCoords(building.corners) || []
+        if (pts.length === 4) {
+          ptr = focusedSlotFloatStart
+          range = emitBuildingGeom(building, pts)
+          focusedSlotDirty = true
+        }
+      }
+      focusedBuildingRange = range
       refresh()
     },
     setAppearance(dark: boolean, fog = 0) {
@@ -1080,7 +1171,9 @@ export function createAmapBuildingLayer(
       refresh()
     },
     setFxOptions(opts: { wall?: boolean; pillars?: boolean; arcs?: boolean }) {
-      fxOpts = { ...fxOpts, ...opts }
+      const next = { ...fxOpts, ...opts }
+      if (next.wall === fxOpts.wall && next.pillars === fxOpts.pillars && next.arcs === fxOpts.arcs) return
+      fxOpts = next
       rebuildFxGeometry(isDark)
       syncAnimLoop()
       refresh()
