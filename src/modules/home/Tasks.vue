@@ -2,7 +2,8 @@
 import { showCode } from '@/app/code'
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { ArrowUpRight, CheckCheck, ClipboardList, Scale, BadgeCheck, ShieldCheck, MapPin } from 'lucide-vue-next'
+import { ArrowUpRight, CheckCheck, ClipboardList, Scale, BadgeCheck, ShieldCheck, MapPin, BellRing, FilePenLine, Download, Upload, Send } from 'lucide-vue-next'
+import { csvSafeCell, downloadText } from '@/app/download'
 import { UiCard, UiTabs, UiTag, RiskBadge, UiButton, UiDrawer, UiEmpty, UiTimeline } from '@/design/ui'
 import { useSystemStore } from '@/stores/system'
 import { useRiskStore } from '@/stores/risk'
@@ -41,8 +42,12 @@ const filter = useQueryTab('view', '处理中'), result = ref('')
 const conclusion = ref<TaskConclusion | ''>('')
 const evidenceOptions = ['原始合同/凭证', '银行流水明细', '谈话核实笔录', '现场踏勘照片', '村务公示记录']
 const pickedAttachments = ref<string[]>([])
+const customFileNames = ref<string[]>([])
+const selectedIds = ref<string[]>([])
+const batchAssignee = ref('')
+const replyDrafts = ref<Record<string, string>>({})
 const query = ref(''), assignee = ref(''), from = ref(''), to = ref('')
-const assignees = computed(() => [...new Set(system.tasks.map(t => t.assignee))])
+const assignees = computed(() => [...new Set([...system.tasks.map(t => t.assignee), '监督检查室', '第一纪检监察室', '信访室', '巡察办'])])
 const drafts = persisted<Record<string, string>>('task-result-drafts', () => ({}))
 function resetFilters() { query.value = ''; assignee.value = ''; from.value = ''; to.value = ''; filter.value = '全部' }
 function saveDraft() { if (!task.value) return; drafts.value[task.value.id] = result.value; toast('核查结果草稿已保存') }
@@ -51,12 +56,69 @@ function toggleAtt(name: string) {
     ? pickedAttachments.value.filter(x => x !== name)
     : [...pickedAttachments.value, name]
 }
+function onUploadEvidence(e: Event) {
+  const files = Array.from((e.target as HTMLInputElement).files || [])
+  for (const f of files) {
+    const label = `附件：${f.name}`
+    if (!customFileNames.value.includes(label)) customFileNames.value.push(label)
+    if (!pickedAttachments.value.includes(label)) pickedAttachments.value.push(label)
+  }
+  ;(e.target as HTMLInputElement).value = ''
+  if (files.length) toast(`已登记 ${files.length} 份佐证材料（本地演示校验）`, 'ok')
+}
+function toggleSelect(id: string) {
+  selectedIds.value = selectedIds.value.includes(id) ? selectedIds.value.filter(x => x !== id) : [...selectedIds.value, id]
+}
+const allSelected = computed(() => rows.value.length > 0 && rows.value.every(r => selectedIds.value.includes(r.id)))
+function toggleSelectAll() {
+  selectedIds.value = allSelected.value ? [] : rows.value.map(r => r.id)
+}
+function batchUrge() {
+  const list = system.tasks.filter(t => selectedIds.value.includes(t.id) && t.status === '处理中')
+  if (!list.length) { toast('请先勾选处理中的核查任务', 'info'); return }
+  for (const t of list) {
+    const overdueDays = t.deadline < today() ? Math.max(1, Math.round((Date.parse(today()) - Date.parse(t.deadline)) / 86400000)) : 0
+    system.urgeTarget(t.id, { module: t.module, targetLabel: t.title, assignee: t.assignee, overdueDays })
+  }
+  toast(`已批量催办 ${list.length} 项核查任务并同步驾驶舱`, 'ok')
+  selectedIds.value = []
+}
+function batchReassign() {
+  if (!batchAssignee.value || !selectedIds.value.length) return
+  let count = 0
+  for (const t of system.tasks) {
+    if (selectedIds.value.includes(t.id) && t.status === '处理中') { t.assignee = batchAssignee.value; count++ }
+  }
+  if (count) {
+    system.log('home', '修改', `批量分办(${count}项)`, `批量调整承办部门至「${batchAssignee.value}」`)
+    toast(`已将 ${count} 项任务批量分办至「${batchAssignee.value}」`, 'ok')
+  }
+  selectedIds.value = []
+  batchAssignee.value = ''
+}
+function exportTasksCsv() {
+  const list = selectedIds.value.length ? rows.value.filter(r => selectedIds.value.includes(r.id)) : rows.value
+  const header = ['任务编号', '任务名称', '来源', '级别', '承办部门', '期限', '状态', '催办次数'].map(csvSafeCell).join(',')
+  const body = list.map(t => [t.id, t.title, t.sourceLabel, t.level, t.assignee, t.deadline, t.status, system.urgeOf(t.id, t.sourceId)?.count || 0].map(csvSafeCell).join(',')).join('\n')
+  downloadText(`核查任务台账_${today()}.csv`, `\uFEFF${header}\n${body}`, 'text/csv;charset=utf-8')
+  system.log('home', '导出', '核查任务台账', `导出 ${list.length} 项任务表格`)
+  toast(`已导出 ${list.length} 项核查任务台账（CSV）`, 'ok')
+}
+function sendDirectiveReply(targetId: string, directiveId: string) {
+  const text = (replyDrafts.value[directiveId] || '').trim()
+  if (!text) return
+  system.replyDirective(targetId, directiveId, text)
+  replyDrafts.value[directiveId] = ''
+  toast('已回传办理进展至驾驶舱并留痕', 'ok')
+}
 const rows = computed(() => system.tasks.filter(t =>
   (filter.value === '全部' || (filter.value === '超期' ? t.status === '处理中' && t.deadline < today() : filter.value === '今日到期' ? t.status === '处理中' && t.deadline === today() : t.status === filter.value)) &&
   (!query.value.trim() || `${t.id} ${t.title} ${t.sourceLabel}`.toLowerCase().includes(query.value.trim().toLowerCase())) &&
   (!assignee.value || t.assignee === assignee.value) && (!from.value || t.deadline >= from.value) && (!to.value || t.deadline <= to.value)
 ).sort((a, b) => Number(a.status === '已完成') - Number(b.status === '已完成') || a.deadline.localeCompare(b.deadline)))
 const task = computed(() => system.tasks.find(t => t.id === openId.value))
+const taskUrge = computed(() => task.value ? system.urgeOf(task.value.id, task.value.sourceId) : undefined)
+const taskDirectives = computed(() => task.value ? system.directivesFor(task.value.id, task.value.sourceId) : [])
 const linkedRisk = computed(() => task.value ? risk.items.find(r => r.id === task.value!.sourceId) : undefined)
 const open = computed({ get: () => Boolean(task.value), set: v => { if (!v) openId.value = null } })
 watch(openId, id => {
@@ -87,7 +149,22 @@ const sourcePath = (t: { module: string; feature: string; sourceId: string }) =>
   <div class="page">
     <UiCard flush>
       <template #title><UiTabs v-model="filter" size="sm" :items="[{ value: '处理中', label: '处理中', count: system.tasks.filter(t => t.status === '处理中').length }, { value: '今日到期', label: '今日到期', count: system.tasks.filter(t => t.status === '处理中' && t.deadline === today()).length }, { value: '超期', label: '超期', count: system.overdue.length }, { value: '已完成', label: '已完成' }, { value: '全部', label: '全部' }]" /></template>
-      <template #extra><span class="muted note">任务均由工作人员人工确认疑点后生成，系统不自动立案</span></template>
+      <template #extra>
+        <div class="extra-bar">
+          <UiButton size="sm" :icon="Download" @click="exportTasksCsv">{{ selectedIds.length ? `导出勾选(${selectedIds.length})` : '导出台账表格' }}</UiButton>
+          <span class="muted note">人工确认疑点后生成，系统不自动立案</span>
+        </div>
+      </template>
+      <div v-if="selectedIds.length" class="batch-bar" role="region" aria-label="批量办理工具栏">
+        <strong>已勾选 {{ selectedIds.length }} 项</strong>
+        <UiButton size="sm" variant="secondary" :icon="BellRing" @click="batchUrge">批量催办</UiButton>
+        <select v-model="batchAssignee" class="select sm-sel" aria-label="批量调整承办部门">
+          <option value="">选择批量分办部门…</option>
+          <option v-for="a in assignees" :key="a" :value="a">{{ a }}</option>
+        </select>
+        <UiButton size="sm" variant="primary" :disabled="!batchAssignee" @click="batchReassign">确认分办</UiButton>
+        <UiButton size="sm" variant="ghost" @click="selectedIds = []">取消勾选</UiButton>
+      </div>
       <div class="record-filters" aria-label="任务筛选">
         <label>搜索任务<input v-model="query" class="input" type="search" placeholder="编号、事项、来源" /></label>
         <label>承办人员<select v-model="assignee" class="select"><option value="">全部承办</option><option v-for="a in assignees" :key="a">{{ a }}</option></select></label>
@@ -97,9 +174,10 @@ const sourcePath = (t: { module: string; feature: string; sourceId: string }) =>
       </div>
       <UiEmpty v-if="!rows.length" :icon="ClipboardList" title="暂无匹配任务" text="可调整状态、关键词、承办或期限筛选。"><UiButton size="sm" @click="resetFilters">查看全部任务</UiButton></UiEmpty>
       <div v-else class="tbl-wrap"><table class="tbl">
-        <thead><tr><th>任务编号</th><th>任务</th><th>来源</th><th>关注级别</th><th>承办</th><th>期限</th><th>办理状态 / 时限</th><th>操作</th></tr></thead>
+        <thead><tr><th style="width:34px"><input type="checkbox" :checked="allSelected" aria-label="全选当前任务" @change="toggleSelectAll" /></th><th>任务编号</th><th>任务</th><th>来源</th><th>关注级别</th><th>承办</th><th>期限</th><th>办理状态 / 时限</th><th>操作</th></tr></thead>
         <tbody><tr v-for="t in rows" :key="t.id" :class="{ active: openId === t.id }" style="cursor:pointer" @click="openId = t.id">
-          <td class="num link">{{ t.id }}</td><td><strong>{{ t.title }}</strong><div class="muted sub">{{ t.createdAt }} 创建</div></td>
+          <td @click.stop><input type="checkbox" :checked="selectedIds.includes(t.id)" :aria-label="`勾选任务 ${t.id}`" @change="toggleSelect(t.id)" /></td>
+          <td class="num link">{{ t.id }}</td><td><strong>{{ t.title }}</strong><div class="muted sub">{{ t.createdAt }} 创建<span v-if="system.urgeOf(t.id, t.sourceId)" class="urge-pill">已催{{ system.urgeOf(t.id, t.sourceId)!.count }}次</span><span v-if="system.directivesFor(t.id, t.sourceId).length" class="dir-pill">有批示</span></div></td>
           <td>{{ moduleOf(t.module)?.short }}<div class="muted sub">{{ t.sourceLabel }}</div></td>
           <td><RiskBadge :level="t.level" /></td><td>{{ t.assignee }}</td>
           <td class="num" :class="{ over: t.status === '处理中' && t.deadline < today() }">{{ t.deadline }}</td>
@@ -110,6 +188,26 @@ const sourcePath = (t: { module: string; feature: string; sourceId: string }) =>
     <UiDrawer v-model="open" :title="task?.title" :subtitle="task ? `${task.id} · ${moduleOf(task.module)?.title} / ${featureOf(task.module, task.feature)?.title || task.sourceLabel}` : ''">
       <template v-if="task">
         <div class="tags"><RiskBadge :level="task.level" /><UiTag :tone="task.status === '已完成' ? 'green' : 'blue'">{{ task.status }}</UiTag><UiTag v-if="task.conclusion" :tone="task.conclusion === '失实' ? 'green' : 'red'">结论：{{ task.conclusion }}</UiTag><UiTag v-if="task.escalatedTo" tone="gold">已流转：{{ task.escalatedTo }}</UiTag><UiTag v-if="task.status === '处理中'" :tone="task.deadline < today() ? 'red' : 'gray'">{{ taskTimeState(task, today()) }}</UiTag><UiTag tone="gray">承办：{{ task.assignee }}</UiTag><UiTag :tone="task.deadline < today() && task.status === '处理中' ? 'red' : 'gray'">期限 {{ task.deadline }}</UiTag></div>
+
+        <!-- 双向闭环：来自驾驶舱的催办提醒与领导批示（承办人可原地回传进展） -->
+        <div v-if="taskUrge || taskDirectives.length" class="cockpit-sync-box">
+          <div v-if="taskUrge" class="sync-urge">
+            <BellRing :size="14" />
+            <div>
+              <strong>驾驶舱督办催办（累计 {{ taskUrge.count }} 次）</strong>
+              <small>最近催办：{{ taskUrge.lastAt }}（{{ taskUrge.lastBy }}）{{ taskUrge.escalated ? ` · ${taskUrge.escalated}` : '' }}</small>
+            </div>
+          </div>
+          <div v-for="d in taskDirectives" :key="d.id" class="sync-dir">
+            <div class="sd-h"><span><FilePenLine :size="13" />领导批示 · {{ d.user }}</span><small class="num">{{ d.time }}</small></div>
+            <p class="sd-txt">{{ d.text }}</p>
+            <div v-if="d.reply" class="sd-replied">已回传进展（{{ d.replyBy }} {{ d.replyAt }}）：{{ d.reply }}</div>
+            <div v-else class="sd-reply-row">
+              <input v-model="replyDrafts[d.id]" class="input" placeholder="填报核查进展或延期说明，回传至驾驶舱…" />
+              <UiButton size="sm" variant="secondary" :icon="Send" :disabled="!(replyDrafts[d.id] || '').trim()" @click="sendDirectiveReply(d.targetId, d.id)">回传</UiButton>
+            </div>
+          </div>
+        </div>
         <div class="source-row">
           <RouterLink :to="sourcePath(task)" class="source"><div><small>业务依据</small><strong>{{ task.sourceLabel }}</strong><span class="num">{{ showCode(task.sourceId) }}</span></div><ArrowUpRight :size="18" /></RouterLink>
           <RouterLink v-if="linkedRisk?.town" :to="`/supervision/riskmap?town=${encodeURIComponent(townName(linkedRisk.town))}&focus=${encodeURIComponent(linkedRisk.id)}`" class="map-jump"><MapPin :size="15" /><span>回看地图定位</span></RouterLink>
@@ -123,9 +221,12 @@ const sourcePath = (t: { module: string; feature: string; sourceId: string }) =>
             </div>
           </div>
           <div class="att-row">
-            <span class="label">归档佐证材料</span>
+            <div class="att-head">
+              <span class="label">归档佐证材料</span>
+              <label class="upload-pill"><Upload :size="12" /><span>上传本地佐证附件</span><input type="file" multiple hidden @change="onUploadEvidence" /></label>
+            </div>
             <div class="att-pills">
-              <button v-for="a in evidenceOptions" :key="a" type="button" :class="{ on: pickedAttachments.includes(a) }" @click="toggleAtt(a)">{{ a }}</button>
+              <button v-for="a in [...evidenceOptions, ...customFileNames]" :key="a" type="button" :class="{ on: pickedAttachments.includes(a) }" @click="toggleAtt(a)">{{ a }}</button>
             </div>
           </div>
           <label class="label" for="task-result">核查情况与定性建议（由承办人员填写）</label>
@@ -175,4 +276,24 @@ const sourcePath = (t: { module: string; feature: string; sourceId: string }) =>
 .escalate-box{margin-top:14px;padding:12px 14px;border-radius:var(--r-md);background:var(--surface-2);border:1px solid var(--line);display:flex;flex-direction:column;gap:6px}
 .escalate-box h5{margin:0;font-size:13.5px;font-weight:700}
 .esc-btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
+.extra-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.batch-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 14px;background:var(--red-25);border-bottom:1px solid var(--red-line);font-size:12.5px}
+.sm-sel{height:30px;padding:0 8px;font-size:12.5px}
+.urge-pill,.dir-pill{display:inline-block;margin-left:6px;padding:0 5px;border-radius:4px;font-size:11px;font-weight:600}
+.urge-pill{background:rgba(217,119,6,.15);color:#B45309}
+.dir-pill{background:var(--red-25);color:var(--red)}
+.cockpit-sync-box{display:flex;flex-direction:column;gap:8px;margin-bottom:14px;padding:10px 12px;border-radius:var(--r-md);background:var(--cream);border:1px solid var(--gold-line)}
+.sync-urge{display:flex;align-items:flex-start;gap:8px;color:#B45309}
+.sync-urge strong{display:block;font-size:13px}
+.sync-urge small{display:block;font-size:11.5px;opacity:.88}
+.sync-dir{padding:8px 10px;border-radius:8px;background:var(--surface);border:1px solid var(--line);display:flex;flex-direction:column;gap:5px}
+.sd-h{display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:700;color:var(--red)}
+.sd-h span{display:inline-flex;align-items:center;gap:4px}
+.sd-h small{font-weight:500;color:var(--text-3)}
+.sd-txt{margin:0;font-size:13px;line-height:1.55}
+.sd-replied{font-size:12px;color:var(--ok);padding-top:4px;border-top:1px dashed var(--line)}
+.sd-reply-row{display:flex;gap:6px;margin-top:2px}
+.att-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.upload-pill{display:inline-flex;align-items:center;gap:4px;padding:2px 9px;border-radius:6px;background:var(--surface-2);border:1px dashed var(--red-line);color:var(--red);font-size:12px;font-weight:600;cursor:pointer}
+.upload-pill:hover{background:var(--red-25)}
 </style>

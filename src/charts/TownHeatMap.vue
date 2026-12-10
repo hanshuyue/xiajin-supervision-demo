@@ -58,6 +58,7 @@ const props = withDefaults(defineProps<{
   defaultCleanPoi?: boolean
   autoArcs?: boolean
   autoRadar?: boolean
+  cameraScope?: 'hq' | 'county'
   hudTarget?: string
   weatherTarget?: string
   fullbleed?: boolean
@@ -77,6 +78,7 @@ const props = withDefaults(defineProps<{
   defaultCleanPoi: false,
   autoArcs: false,
   autoRadar: false,
+  cameraScope: 'county',
   fullbleed: false,
 })
 
@@ -85,6 +87,7 @@ const emit = defineEmits<{
   'focus-risk': [riskId: string]
   'select-village': [village: string]
   'update:mode': [mode: MapViewMode]
+  'update:cameraScope': [scope: 'hq' | 'county']
 }>()
 
 // 双引擎状态：有高德 Key 且未失败时默认启用真实高德地图
@@ -253,6 +256,7 @@ watch(engine, e => {
 })
 onBeforeUnmount(() => {
   document.removeEventListener('click', onDocClickOfflineHud)
+  if (boxRaf) window.cancelAnimationFrame(boxRaf)
   stopOfflineViewport?.()
   if (zoomResetTimer) clearTimeout(zoomResetTimer)
   if (orbitTimer) clearInterval(orbitTimer)
@@ -339,19 +343,50 @@ const offlineCameraTarget = computed(() => {
   const point = item ? riskLocation(item) : offlineGroups.value.find(g => g.key === props.selectedVillage)?.position || offlinePlaceLabels.value.find(p => p.village === props.selectedVillage)?.lngLat
   return point ? { point, building: item?.locationTarget?.kind === 'building' } : null
 })
-const offlineViewBox = computed(() => {
+const targetOfflineBox = computed<[number, number, number, number]>(() => {
   if (!offlineCameraTarget.value) {
     if (props.selected && townPolygonsSvg[props.selected]?.length) {
       const bounds = geographicBounds(townPolygonsSvg[props.selected]!)
       const gutter = Math.max(bounds.northEast[0] - bounds.southWest[0], bounds.northEast[1] - bounds.southWest[1]) * .06
-      return `${bounds.southWest[0] - gutter} ${bounds.southWest[1] - gutter} ${bounds.northEast[0] - bounds.southWest[0] + 2 * gutter} ${bounds.northEast[1] - bounds.southWest[1] + 2 * gutter}`
+      return [bounds.southWest[0] - gutter, bounds.southWest[1] - gutter, bounds.northEast[0] - bounds.southWest[0] + 2 * gutter, bounds.northEast[1] - bounds.southWest[1] + 2 * gutter]
     }
-    return `0 0 ${MAP_W} ${MAP_H}`
+    if (props.cameraScope === 'hq') {
+      const w = 138, h = w * MAP_H / MAP_W
+      return [hqPoint[0] - w / 2, hqPoint[1] - h / 2, w, h]
+    }
+    return [0, 0, MAP_W, MAP_H]
   }
   const [x, y] = lngLatToSvg(offlineCameraTarget.value.point)
   const w = offlineCameraTarget.value.building ? 4.8 : 24, h = w * MAP_H / MAP_W
-  return `${x - w / 2} ${y - h / 2} ${w} ${h}`
+  return [x - w / 2, y - h / 2, w, h]
 })
+const animBox = ref<[number, number, number, number]>([...targetOfflineBox.value])
+let boxRaf = 0
+watch(targetOfflineBox, next => {
+  if (boxRaf) { window.cancelAnimationFrame(boxRaf); boxRaf = 0 }
+  const reduced = typeof window === 'undefined' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || typeof window.requestAnimationFrame !== 'function'
+  const laidOut = Boolean(offlineRoot.value && offlineRoot.value.getBoundingClientRect().width > 0)
+  if (reduced || !laidOut) {
+    animBox.value = [...next]
+    return
+  }
+  const from = [...animBox.value] as [number, number, number, number]
+  const start = performance.now(), duration = 640
+  const tick = (now: number) => {
+    const raw = Math.min(1, (now - start) / duration)
+    const t = raw < 0.5 ? 4 * raw * raw * raw : 1 - Math.pow(-2 * raw + 2, 3) / 2
+    animBox.value = [
+      from[0] + (next[0] - from[0]) * t,
+      from[1] + (next[1] - from[1]) * t,
+      from[2] + (next[2] - from[2]) * t,
+      from[3] + (next[3] - from[3]) * t,
+    ]
+    if (raw < 1) boxRaf = window.requestAnimationFrame(tick)
+    else boxRaf = 0
+  }
+  boxRaf = window.requestAnimationFrame(tick)
+})
+const offlineViewBox = computed(() => animBox.value.map(v => Number(v.toFixed(3))).join(' '))
 const offlineMarkerScale = computed(() => offlineCameraTarget.value ? (offlineCameraTarget.value.building ? .01 : .05) : 1)
 const offlineBuildingPath = computed(() => {
   const model = offlineFocusedRisk.value?.locationTarget?.modelBuilding
@@ -402,6 +437,7 @@ function selectOfflineRisk(item: RiskItem) {
     :default-clean-poi="defaultCleanPoi"
     :auto-arcs="autoArcs"
     :auto-radar="autoRadar"
+    :camera-scope="cameraScope"
     :fullbleed="fullbleed"
     :hud-target="hudTarget"
     :weather-target="weatherTarget"
@@ -412,6 +448,7 @@ function selectOfflineRisk(item: RiskItem) {
     @select="id => emit('select', id)"
     @focus-risk="id => emit('focus-risk', id)"
     @update:mode="onAmapModeChange"
+    @update:camera-scope="s => emit('update:cameraScope', s)"
     @fallback="onAmapFallback"
   />
 
@@ -681,7 +718,7 @@ function selectOfflineRisk(item: RiskItem) {
     </div>
 
     <Teleport defer :to="hudTarget || 'body'" :disabled="!hudTarget">
-    <div v-if="legend" class="hud-bar map-hud" :class="{ 'is-compact-hud': compactHud, 'drawer-open': hudDrawerOpen }">
+    <div v-if="legend" class="hud-bar map-hud" :class="{ 'is-compact-hud': compactHud, 'drawer-open': hudDrawerOpen, 'is-dark': isDark }">
       <div class="hud-legend">
         <div class="hl-head">
           <strong>风险分级</strong>
@@ -760,7 +797,7 @@ function selectOfflineRisk(item: RiskItem) {
 .st-scale{position:absolute;right:12px;top:10px;z-index:5;display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:6px;background:var(--map-hud-bg);border:1px solid var(--map-hud-border);color:var(--map-hud-ink);font-size:11px;font-weight:600}
 .st-scale .sep{width:1px;height:10px;background:var(--line-2)}
 
-.st-stage{position:relative;z-index:1;width:100%;padding:18px 14px 96px;transition:transform 280ms var(--ease),filter 260ms var(--ease);transform-origin:center 52%;will-change:transform}
+.st-stage{position:relative;z-index:1;width:100%;padding:18px 14px 96px;transition:transform 620ms cubic-bezier(.22,1,.36,1),filter 300ms var(--ease);transform-origin:center 52%;will-change:transform}
 .sandtable.dragging .st-stage,.sandtable.zooming .st-stage{transition:none}
 .sandtable.fullbleed .st-stage{padding:146px 318px 134px 302px}
 .sandtable.fullbleed .hud-bar{left:312px;right:328px;bottom:74px}

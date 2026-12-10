@@ -174,8 +174,10 @@ function resetDemo() {
 </template>
 
 <style scoped>
-.dg-root{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:280;pointer-events:none;transition:left 260ms var(--ease)}
-.dg-root.offset-right{left:calc(50% - 216px)}
+.dg-root{position:fixed;right:18px;bottom:18px;z-index:280;pointer-events:none;transition:right 260ms var(--ease),left 260ms var(--ease)}
+.dg-root.offset-right{right:444px}
+.dg-root.open{left:50%;right:auto;bottom:16px;transform:translateX(-50%)}
+.dg-root.open.offset-right{left:calc(50% - 216px)}
 .dg-root.is-cockpit{left:auto;right:18px;bottom:76px;transform:none}
 .dg-root.is-cockpit.open{left:50%;right:auto;bottom:74px;transform:translateX(-50%)}
 
@@ -183,7 +185,7 @@ function resetDemo() {
 .dg-fab:hover{transform:translateY(-2px);filter:brightness(1.06)}
 .dg-dot{width:6px;height:6px;border-radius:50%;background:#F7D998;box-shadow:0 0 8px #F7D998}
 
-.dg-bar{pointer-events:auto;width:min(980px,calc(100vw - 32px));padding:8px 12px;border-radius:11px;background:rgba(255,253,249,.97);border:1px solid rgba(184,28,40,.34);color:#261E1D;box-shadow:0 14px 36px rgba(24,14,12,.22);backdrop-filter:blur(14px);display:flex;flex-direction:column;gap:5px}
+.dg-bar{pointer-events:auto;width:min(880px,calc(100vw - 36px));padding:8px 12px;border-radius:11px;background:rgba(255,253,249,.97);border:1px solid rgba(184,28,40,.34);color:#261E1D;box-shadow:0 14px 36px rgba(24,14,12,.22);backdrop-filter:blur(14px);display:flex;flex-direction:column;gap:5px}
 .dg-root.dark .dg-bar{background:rgba(12,18,32,.96);border-color:rgba(242,207,141,.38);color:#EBF2FB;box-shadow:0 16px 40px rgba(0,0,0,.52)}
 
 .dg-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}

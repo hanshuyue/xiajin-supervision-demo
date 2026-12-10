@@ -234,6 +234,9 @@ const greet = hour < 11 ? '上午好' : hour < 14 ? '中午好' : hour < 18 ? '�
             :selected="activeTown"
             :town-meta="townMeta"
             compact
+            compact-hud
+            :show-weather="false"
+            default-heat
             :min-height="360"
             @select="pickTownOnMap"
           />

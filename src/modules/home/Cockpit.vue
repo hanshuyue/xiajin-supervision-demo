@@ -15,9 +15,9 @@ import { downloadText, printHtml, reportDocument } from '@/app/download'
 import {
   ArrowRight, Play, Pause, Moon, Sun, Maximize2, Minimize2, Palette,
   Inbox, Siren, ShieldAlert, AlarmClock, CheckCircle2,
-  Bot, Radio, Building2, ChevronRight, ChevronLeft, Sparkles, Compass,
+  Radio, Building2, ChevronRight, ChevronLeft, Sparkles, Compass,
   PanelLeftClose, PanelLeftOpen, X, SlidersHorizontal, BellRing, FileText,
-  Printer, Download, UserCheck, ChevronDown, ListFilter, Check,
+  Printer, Download, UserCheck, ChevronDown, ListFilter, Check, Copy, Coins, Users, Scale,
 } from 'lucide-vue-next'
 import BrandMark from '@/app/BrandMark.vue'
 import DemoGuideBar from '@/app/DemoGuideBar.vue'
@@ -73,12 +73,17 @@ watch(focusedItem, item => {
 const selectedDomain = ref('')
 const deptScope = ref(false)
 const showTownList = ref(false)
+// 默认一打开聚焦县纪委中心地图；点击“全域监督总览 / 全县总览”时丝滑飞转展开全县版图
+const mapScopeMode = ref<'hq' | 'county'>(selectedTown.value || focusedRiskId.value ? 'county' : 'hq')
 const chapter = ref(0)
 const touring = ref(false)
 const tourTick = ref(0)
 const pureMap = ref(false)
 watch([selectedTown, focusedRiskId, deptScope], ([town, focus, dept]) => {
-  if (town || focus || dept) pureMap.value = false
+  if (town || focus || dept) {
+    pureMap.value = false
+    mapScopeMode.value = 'county'
+  }
   if (town) { deptScope.value = false; showTownList.value = false }
 })
 
@@ -93,7 +98,6 @@ watch(dossierRequest, v => { if (v) aiOpen.value = true })
 // 日常调度态筛选：时间范围 + 优先队列
 const dispatchRange = ref<'7d' | '30d' | 'quarter' | 'year'>('30d')
 const dispatchFilter = ref<'all' | 'high' | 'overdue' | 'dept'>('all')
-const urgedIds = ref<Record<string, boolean>>({})
 
 const topOverlayRef = ref<HTMLElement | null>(null)
 const stageRef = ref<HTMLElement | null>(null)
@@ -133,10 +137,25 @@ function setCockpitMode(m: 'brief' | 'dispatch') {
   if (m === 'dispatch') {
     touring.value = false
     showTownList.value = false
+    mapScopeMode.value = 'county'
   } else {
     dispatchFilter.value = 'all'
     if (deptScope.value) deptScope.value = false
   }
+}
+
+function selectChapter(idx: number) {
+  chapter.value = idx
+  touring.value = false
+  // 点击“全域监督总览”或任一全县章节时，平滑拉远展示全县地图
+  mapScopeMode.value = 'county'
+}
+
+function onTownStripSelect(id: string) {
+  deptScope.value = false
+  showTownList.value = false
+  selectTown(id)
+  mapScopeMode.value = 'county'
 }
 
 function stepChapter(delta: number) {
@@ -234,6 +253,7 @@ watch(touring, on => {
 watch(chapter, idx => {
   selectedDomain.value = ''
   deptScope.value = false
+  mapScopeMode.value = 'county'
   if (idx === 1 && !selectedTown.value && topTowns.value[0]) {
     selectTown(topTowns.value[0].id)
   } else if (idx !== 1 && !touring.value && !focusedRiskId.value) {
@@ -381,10 +401,17 @@ const chapterBrief = computed(() => {
   return mapText[chapter.value] || mapText[0]
 })
 
-// ── 左侧栏数据 ──────────────────────────────────────────────────────
+const totalRiskAmount = computed(() => scopedItems.value.reduce((sum, item) => sum + (item.amount || 0), 0))
+const repeatedSubjects = computed(() => clues.graph.repeated.slice(0, 2))
+
+// ── 左侧栏数据（同步遵循县直/镇街口径，消除图例与中心数打架） ────────
 const domainBaseItems = computed(() => {
   const doms = cockpitMode.value === 'brief' ? (chapters[chapter.value]?.domains || []) : []
-  return risk.active.filter(i => (!doms.length || doms.includes(i.domain)) && (!selectedTown.value || i.town === selectedTown.value))
+  return risk.active.filter(i =>
+    (!doms.length || doms.includes(i.domain)) &&
+    (!deptScope.value || !i.town) &&
+    (!selectedTown.value || i.town === selectedTown.value),
+  )
 })
 const domainList = computed(() => {
   const total = Math.max(1, domainBaseItems.value.length)
@@ -529,6 +556,43 @@ const overdueQueue = computed<DispatchItem[]>(() => {
 })
 
 const urgentBriefList = computed<DispatchItem[]>(() => {
+  // 按角色视角智能优先排序急办事项
+  const r = system.role
+  if (r === 'shenli') {
+    const caseItems: DispatchItem[] = cs.cases.map(c => ({
+      id: c.id,
+      kind: 'task',
+      title: `${c.id} · ${c.title}`,
+      sub: `审理阶段：${c.stage} · 被审查人 ${c.accused}`,
+      tag: c.stage,
+      overdue: false,
+      assignee: '案件审理室',
+      to: `/cases/evidence?case=${encodeURIComponent(c.id)}`,
+      module: 'cases',
+    }))
+    return [...caseItems, ...overdueQueue.value].slice(0, 3)
+  }
+  if (r === 'xuncha') {
+    const inspItems: DispatchItem[] = insp.issues.slice(0, 3).map(x => {
+      const isOver = x.deadline < today()
+      return {
+        id: x.id,
+        kind: 'task',
+        title: x.title,
+        sub: `巡察整改 · ${x.owner} · 限 ${x.deadline.slice(5)}`,
+        tag: isOver ? '整改超期' : '整改跟踪',
+        overdue: isOver,
+        assignee: x.owner,
+        to: `/inspection/rectify?id=${encodeURIComponent(x.id)}`,
+        module: 'inspection',
+      }
+    })
+    if (inspItems.length) return inspItems
+  }
+  if (r === 'xinfang') {
+    const clueOnly = overdueQueue.value.filter(x => x.kind === 'clue')
+    if (clueOnly.length) return clueOnly.slice(0, 3)
+  }
   if (overdueQueue.value.length >= 3) return overdueQueue.value.slice(0, 3)
   const extra: DispatchItem[] = doingTasks.value
     .filter(t => !system.overdue.some(o => o.id === t.id))
@@ -560,14 +624,14 @@ const linkagePreview = computed(() => clues.list
   .slice(0, 2))
 
 const opinionPreview = computed(() => opinion.pendingTopics.length ? opinion.pendingTopics.slice(0, 2) : opinion.activeTopics.slice(0, 2))
-const urgedCount = computed(() => Object.values(urgedIds.value).filter(Boolean).length)
-const activeThemeMeta = computed(() => themes.find(t => t.key === theme.value) || themes[0]!)
+const urgedCount = computed(() => Object.keys(system.urges).length)
 
-// ── 原地闭环动作：催办、批量催办、直飞点位、智能研判、态势简报 ────────
+// ── 原地闭环动作：持久化催办、批量催办、直飞点位、智能研判、态势简报 ────
 function urgeItem(item: DispatchItem) {
-  urgedIds.value[item.id] = true
-  system.log(item.module, '流转', item.id, `驾驶舱原地催办：督促「${item.assignee}」加快办理「${item.title}」`)
-  toast(`已向「${item.assignee}」发送催办提醒并审计留痕`, 'ok')
+  const daysMatch = item.tag.match(/(\d+)/)
+  const overdueDays = item.overdue ? (daysMatch ? Number(daysMatch[1]) : 4) : 0
+  const rec = system.urgeTarget(item.id, { module: item.module, targetLabel: item.title, assignee: item.assignee, overdueDays })
+  toast(`已第 ${rec.count} 次催办「${item.assignee}」${rec.escalated ? `（${rec.escalated}）` : ''}，已同步至办理单`, 'ok')
 }
 
 function urgeAllOverdue() {
@@ -575,9 +639,11 @@ function urgeAllOverdue() {
     toast('当前暂无超期督办项', 'info')
     return
   }
-  for (const item of overdueQueue.value) urgedIds.value[item.id] = true
-  system.log('clues', '流转', `超期督办批量提醒（${overdueQueue.value.length}项）`, `驾驶舱日常调度一键催办全县 ${overdueQueue.value.length} 项超期任务与线索`)
-  toast(`已一键向 ${overdueQueue.value.length} 项超期承办单位发送督办提醒`, 'ok')
+  for (const item of overdueQueue.value) {
+    const daysMatch = item.tag.match(/(\d+)/)
+    system.urgeTarget(item.id, { module: item.module, targetLabel: item.title, assignee: item.assignee, overdueDays: daysMatch ? Number(daysMatch[1]) : 4 })
+  }
+  toast(`已一键催办 ${overdueQueue.value.length} 项超期任务与线索并持久化同步`, 'ok')
 }
 
 function flyToRiskFromQueue(item: RiskItem) {
@@ -657,14 +723,36 @@ const cockpitReport = computed(() => {
 function openBriefing() {
   toolsOpen.value = false
   briefingOpen.value = true
-  system.log('supervision', '生成', '监督态势简报', `驾驶舱生成「${cockpitReport.value.title}」`)
+  const r = cockpitReport.value
+  sup.addReport(r.title, selectedDomain.value ? '领域' : '乡镇')
+  system.log('supervision', '生成', '监督态势简报', `驾驶舱生成「${r.title}」并同步月报记录`)
 }
 
 function exportBriefingHtml() {
   const r = cockpitReport.value
   downloadText(`${r.title}.html`, reportDocument(r.title, renderReportHtml(r)), 'text/html;charset=utf-8')
   system.log('supervision', '导出', r.title, '驾驶舱导出态势简报网页版')
-  toast('本期监督态势简报已导出', 'ok')
+  toast('本期监督态势简报（HTML）已导出', 'ok')
+}
+
+function exportBriefingDoc() {
+  const r = cockpitReport.value
+  const wordHtml = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"><head><meta charset="utf-8"><title>${r.title}</title><style>body{font-family:"FangSong","Songti SC",serif;font-size:15pt;line-height:1.8;color:#111}h1{text-align:center;color:#B81C28;font-size:20pt}h2{font-size:16pt;margin-top:16pt}table{border-collapse:collapse;width:100%;font-size:11pt}th,td{border:1px solid #666;padding:5px 8px}</style></head><body>${renderReportHtml(r)}</body></html>`
+  downloadText(`${r.title}.doc`, `\uFEFF${wordHtml}`, 'application/msword;charset=utf-8')
+  system.log('supervision', '导出', r.title, '驾驶舱导出态势简报 Word 公文初稿')
+  toast('已导出可编辑 Word 公文初稿（.doc）', 'ok')
+}
+
+async function copyBriefingSpeech() {
+  const r = cockpitReport.value
+  const speech = `【夏津县纪检监察监督态势口播简报｜${businessDateLabel()}】\n各位领导：截至基准日，${r.summary}\n当前核查闭环办结率达 ${closureRate.value}%（已办结 ${doneTasks.value.length} 项、在办 ${doingTasks.value.length} 项），超期督办 ${overdueTotal.value} 项，重点预警集中在 ${topTowns.value.slice(0, 2).map(t => `${t.name}(${t.count}条)`).join('、')}。\n下一步建议：${r.advice[0] || ''}`
+  try {
+    await navigator.clipboard.writeText(speech)
+    toast('已复制 60 秒领导汇报口播讲稿到剪贴板', 'ok')
+  } catch {
+    downloadText(`汇报口播讲稿_${today()}.txt`, speech)
+    toast('已生成汇报口播讲稿文本文件', 'ok')
+  }
 }
 
 function printBriefing() {
@@ -787,6 +875,7 @@ const showingRightDrill = computed(() => Boolean(selectedTown.value || deptScope
           default-clean-poi
           :auto-arcs="autoMapFx"
           :auto-radar="autoMapFx"
+          v-model:camera-scope="mapScopeMode"
           :show-detail="false"
           :selected-village="selectedVillage"
           @select-village="selectVillage"
@@ -807,12 +896,13 @@ const showingRightDrill = computed(() => Boolean(selectedTown.value || deptScope
               <ChevronRight :size="11" class="k-ar" />
             </div>
             <strong class="num">{{ displayKpiValues[0] }}<small>条</small></strong>
-            <div class="k-sub-split">
-              <span>镇街 {{ townScopedCount }}</span>
+            <div v-if="!selectedTown && !deptScope" class="k-sub-split">
+              <span class="num">镇街 {{ townScopedCount }}</span>
               <button type="button" class="k-dept-btn" :class="{ on: deptScope }" title="点击原地查看县直单位疑点明细" @click.stop="openDeptScope">
                 县直 {{ deptScopedCount }} ›
               </button>
             </div>
+            <span v-else class="k-sub num">{{ deptScope ? '县直单位口径' : `${townName(selectedTown)}口径` }} · 涉 {{ (totalRiskAmount / 10000).toFixed(1) }}万</span>
           </div>
 
           <!-- KPI 2: 红色高危预警（视觉聚焦 + 红橙黄完整口径） -->
@@ -866,8 +956,8 @@ const showingRightDrill = computed(() => Boolean(selectedTown.value || deptScope
             v-for="(ch, idx) in chapters"
             :key="ch.key"
             type="button"
-            :class="{ on: chapter === idx }"
-            @click="chapter = idx; touring = false"
+            :class="{ on: chapter === idx && (idx !== 0 || mapScopeMode === 'county') }"
+            @click="selectChapter(idx)"
           >
             <span>{{ ch.title }}</span>
             <i v-if="touring && chapter === idx" :key="tourTick" class="ch-prog" aria-hidden="true" />
@@ -877,15 +967,15 @@ const showingRightDrill = computed(() => Boolean(selectedTown.value || deptScope
         <!-- 日常调度态：时间维度 + 优先队列筛选 + 一键催办指挥条 -->
         <div v-else class="ck-dispatch-bar" aria-label="日常调度筛选指挥条">
           <div class="db-group">
-            <span class="db-lbl"><ListFilter :size="12" />时段</span>
-            <button v-for="r in ([['7d', '近7天'], ['30d', '本月'], ['quarter', '本季'], ['year', '全年']] as const)" :key="r[0]" type="button" :class="{ on: dispatchRange === r[0] }" @click="dispatchRange = r[0]">{{ r[1] }}</button>
+            <span class="db-lbl"><ListFilter :size="11" />时段</span>
+            <button v-for="r in ([['7d', '7天'], ['30d', '本月'], ['quarter', '本季'], ['year', '全年']] as const)" :key="r[0]" type="button" :class="{ on: dispatchRange === r[0] }" @click="dispatchRange = r[0]">{{ r[1] }}</button>
           </div>
           <div class="db-group">
             <span class="db-lbl">聚焦</span>
-            <button v-for="f in ([['all', '全部待办'], ['high', '仅红警'], ['overdue', '超期红牌'], ['dept', '县直部门']] as const)" :key="f[0]" type="button" :class="{ on: dispatchFilter === f[0] }" @click="dispatchFilter = f[0]">{{ f[1] }}</button>
+            <button v-for="f in ([['all', '全部'], ['high', '红警'], ['overdue', '超期'], ['dept', '县直']] as const)" :key="f[0]" type="button" :class="{ on: dispatchFilter === f[0] }" @click="dispatchFilter = f[0]">{{ f[1] }}</button>
           </div>
           <button type="button" class="db-urge-all" @click="urgeAllOverdue">
-            <BellRing :size="12" />一键催办超期 ({{ overdueTotal }})
+            <BellRing :size="11" />催办超期({{ overdueTotal }})
           </button>
         </div>
 
@@ -901,8 +991,8 @@ const showingRightDrill = computed(() => Boolean(selectedTown.value || deptScope
           </div>
           <p :key="chapterBrief" class="cb-text" :title="`${businessDateLabel()} · ${chapterBrief}`">{{ chapterBrief }}</p>
           <button v-if="selectedDomain" type="button" class="cb-chip" @click="selectedDomain = ''">{{ selectedDomain }} <X :size="11" /></button>
-          <button v-if="deptScope" type="button" class="cb-clear" @click="deptScope = false">返回全县</button>
-          <button v-else-if="selectedTown" type="button" class="cb-clear" @click="selectTown('')">返回全县</button>
+          <button v-if="deptScope" type="button" class="cb-clear" @click="deptScope = false; mapScopeMode = 'county'">返回全县</button>
+          <button v-else-if="selectedTown" type="button" class="cb-clear" @click="selectTown(''); mapScopeMode = 'county'">返回全县</button>
           <button type="button" class="cb-report" title="基于当前口径生成可打印/导出的监督态势简报" @click="openBriefing">
             <FileText :size="11" />态势简报
           </button>
@@ -981,12 +1071,18 @@ const showingRightDrill = computed(() => Boolean(selectedTown.value || deptScope
           </div>
 
           <div class="r-block ai-box">
-            <div class="rb-title"><span><Bot :size="12" />智能引擎累计减负</span><b class="num save">约 {{ aiWork.hours }} 小时</b></div>
+            <div class="rb-title"><span><Coins :size="12" />涉案金额与智能减负</span><b class="num save">涉 {{ (totalRiskAmount / 10000).toFixed(1) }} 万 · 省 {{ aiWork.hours }}h</b></div>
             <div class="ai-grid">
               <div><strong class="num">{{ aiWork.parsed }}</strong><span>线索解析</span></div>
               <div><strong class="num">{{ aiWork.findings }}</strong><span>疑点识别</span></div>
               <div><strong class="num">{{ aiWork.read }}</strong><span>台账阅卷</span></div>
               <div><strong class="num">{{ aiWork.generated }}</strong><span>初稿摘要</span></div>
+            </div>
+            <div v-if="repeatedSubjects.length" class="key-people">
+              <span class="kp-lbl"><Users :size="11" />高频叠加对象：</span>
+              <button v-for="p in repeatedSubjects" :key="p.id" type="button" class="kp-chip" :title="`关联 ${p.weight} 条线索 · 点击一键发起智能全景研判`" @click="openAiWithSubject(p.label)">
+                {{ p.label }}<em class="num">{{ p.weight }}</em>
+              </button>
             </div>
           </div>
         </template>
@@ -1118,7 +1214,10 @@ const showingRightDrill = computed(() => Boolean(selectedTown.value || deptScope
 
           <div class="r-block">
             <div class="rb-title">
-              <span>超期督办与急办提醒</span>
+              <span>
+                <Scale v-if="system.role === 'shenli'" :size="12" />
+                {{ system.role === 'shenli' ? '审理案卷与督办重点' : system.role === 'xuncha' ? '巡察整改跟踪重点' : '超期督办与急办提醒' }}
+              </span>
               <button type="button" class="rb-act" @click="openOverdueDispatch">全部调度 ›</button>
             </div>
             <div class="urg-list">
@@ -1128,13 +1227,15 @@ const showingRightDrill = computed(() => Boolean(selectedTown.value || deptScope
                   <small>{{ u.sub }}</small>
                 </div>
                 <button
+                  v-if="u.module !== 'cases'"
                   type="button"
                   class="ul-urge"
-                  :class="{ done: urgedIds[u.id] }"
+                  :class="{ done: Boolean(system.urgeOf(u.id)) }"
                   @click.stop="urgeItem(u)"
                 >
-                  {{ urgedIds[u.id] ? '已催办' : '催办' }}
+                  {{ system.urgeOf(u.id) ? `已催${system.urgeOf(u.id)!.count}` : '催办' }}
                 </button>
+                <span v-else class="ul-tag mid">{{ u.tag }}</span>
               </div>
             </div>
           </div>
@@ -1189,8 +1290,8 @@ const showingRightDrill = computed(() => Boolean(selectedTown.value || deptScope
                   <small>{{ u.sub }}</small>
                 </div>
                 <span class="ul-tag high">{{ u.tag }}</span>
-                <button type="button" class="ul-urge" :class="{ done: urgedIds[u.id] }" @click.stop="urgeItem(u)">
-                  {{ urgedIds[u.id] ? '已催' : '催办' }}
+                <button type="button" class="ul-urge" :class="{ done: Boolean(system.urgeOf(u.id)) }" @click.stop="urgeItem(u)">
+                  {{ system.urgeOf(u.id) ? `已催${system.urgeOf(u.id)!.count}` : '催办' }}
                 </button>
               </div>
               <p v-if="!overdueQueue.length" class="ck-empty">当前筛选范围内暂无超期项</p>
@@ -1240,7 +1341,7 @@ const showingRightDrill = computed(() => Boolean(selectedTown.value || deptScope
             :selected="selectedTown"
             :total-override="chapterItems.length"
             :dark="darkScreen"
-            @select="selectTown"
+            @select="onTownStripSelect"
           />
         </section>
       </section>
@@ -1281,8 +1382,10 @@ const showingRightDrill = computed(() => Boolean(selectedTown.value || deptScope
           </div>
           <footer class="ck-m-foot">
             <button type="button" class="ck-m-btn" @click="briefingOpen = false">关闭</button>
+            <button type="button" class="ck-m-btn" @click="copyBriefingSpeech"><Copy :size="13" />复制口播讲稿</button>
+            <button type="button" class="ck-m-btn" @click="exportBriefingDoc"><FileText :size="13" />导出 Word (.doc)</button>
             <button type="button" class="ck-m-btn" @click="exportBriefingHtml"><Download :size="13" />导出网页版</button>
-            <button type="button" class="ck-m-btn pri" @click="printBriefing"><Printer :size="13" />打印 / 另存电子文档</button>
+            <button type="button" class="ck-m-btn pri" @click="printBriefing"><Printer :size="13" />打印 / PDF</button>
           </footer>
         </section>
       </div>
@@ -1372,7 +1475,8 @@ const showingRightDrill = computed(() => Boolean(selectedTown.value || deptScope
 .ck-top-overlay>*{pointer-events:auto}
 
 .ck-kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px}
-.ck-kpi{position:relative;overflow:hidden;padding:8px 10px 7px;border-radius:9px;background:color-mix(in srgb,var(--kpi-tone) 5%,var(--ck-panel-solid));border:1px solid var(--ck-border);box-shadow:0 4px 14px rgba(20,14,12,.08);display:flex;flex-direction:column;gap:2px;cursor:pointer;transition:transform 180ms,border-color 180ms,box-shadow 180ms;backdrop-filter:blur(10px)}
+.ck-kpi{position:relative;overflow:hidden;padding:7px 9px 6px;border-radius:9px;background:color-mix(in srgb,var(--kpi-tone) 5%,var(--ck-panel-solid));border:1px solid var(--ck-border);box-shadow:inset 0 1px 0 rgba(255,255,255,.62),0 4px 14px rgba(20,14,12,.08);display:flex;flex-direction:column;gap:2px;cursor:pointer;transition:transform 180ms,border-color 180ms,box-shadow 180ms;backdrop-filter:blur(10px);font-variant-numeric:tabular-nums}
+.ck-dark .ck-kpi{box-shadow:inset 0 1px 0 rgba(255,255,255,.07),0 6px 18px rgba(0,0,0,.32)}
 .ck-kpi::before{content:"";position:absolute;left:0;right:0;top:0;height:3px;background:var(--kpi-tone)}
 .ck-kpi:hover{transform:translateY(-2px);border-color:var(--kpi-tone);box-shadow:0 8px 20px rgba(20,14,12,.14)}
 .ck-kpi.is-alert-red{background:linear-gradient(155deg,rgba(220,38,38,.11),color-mix(in srgb,var(--ck-panel-solid) 94%,transparent));border-color:rgba(220,38,38,.34)}
@@ -1409,14 +1513,15 @@ const showingRightDrill = computed(() => Boolean(selectedTown.value || deptScope
 .ck-chapters button.on{background:linear-gradient(135deg,var(--ck-plaque-start),var(--ck-plaque-end));color:#FFF8EB;border-color:var(--ck-plaque-rim);box-shadow:0 4px 12px rgba(140,16,24,.26)}
 .ch-prog{position:absolute;left:0;bottom:0;height:2.5px;width:100%;background:#F7D998;transform-origin:left center;animation:tourFill 6s linear forwards}
 
-/* 日常调度筛选条 */
-.ck-dispatch-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 8px;height:30px;border-radius:7px;background:var(--ck-panel);border:1px solid var(--ck-border);box-shadow:0 2px 8px rgba(0,0,0,.07);backdrop-filter:blur(10px)}
-.db-group{display:inline-flex;align-items:center;gap:3px}
-.db-lbl{display:inline-flex;align-items:center;gap:3px;font-size:11px;font-weight:700;color:var(--text-3);margin-right:2px}
-.db-group button{height:22px;padding:0 7px;border-radius:5px;font-size:11.5px;font-weight:600;color:var(--text-2);background:var(--surface-2);cursor:pointer;transition:all 140ms}
+/* 日常调度筛选条（紧凑单行防折字） */
+.ck-dispatch-bar{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:3px 7px;height:30px;border-radius:7px;background:var(--ck-panel);border:1px solid var(--ck-border);box-shadow:0 2px 8px rgba(0,0,0,.07);backdrop-filter:blur(10px);overflow-x:auto;scrollbar-width:none}
+.ck-dispatch-bar::-webkit-scrollbar{display:none}
+.db-group{display:inline-flex;align-items:center;gap:2.5px;flex:none}
+.db-lbl{display:inline-flex;align-items:center;gap:2px;font-size:10.5px;font-weight:700;color:var(--text-3);margin-right:1px;white-space:nowrap}
+.db-group button{height:22px;padding:0 6px;border-radius:5px;font-size:11px;font-weight:600;color:var(--text-2);background:var(--surface-2);cursor:pointer;transition:all 140ms;white-space:nowrap;flex:none}
 .db-group button:hover{color:var(--text)}
 .db-group button.on{background:var(--red);color:#fff}
-.db-urge-all{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 9px;border-radius:5px;background:linear-gradient(135deg,#D97706,#B45309);color:#fff;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap}
+.db-urge-all{display:inline-flex;align-items:center;gap:3px;height:22px;padding:0 8px;border-radius:5px;background:linear-gradient(135deg,#D97706,#B45309);color:#fff;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap;flex:none}
 .db-urge-all:hover{filter:brightness(1.08)}
 
 /* 专题研判条 */
@@ -1521,6 +1626,13 @@ const showingRightDrill = computed(() => Boolean(selectedTown.value || deptScope
 .ai-grid div{padding:5px 3px;border-radius:6px;background:var(--surface-2);border:1px solid var(--line);text-align:center}
 .ai-grid strong{display:block;font-size:14px;font-weight:800;color:var(--text)}
 .ai-grid span{font-size:10.5px;color:var(--text-2)}
+.key-people{display:flex;align-items:center;flex-wrap:wrap;gap:4px;margin-top:3px;padding-top:4px;border-top:1px dashed var(--line)}
+.kp-lbl{display:inline-flex;align-items:center;gap:3px;font-size:10.5px;color:var(--text-3);font-weight:600}
+.kp-chip{display:inline-flex;align-items:center;gap:3px;height:20px;padding:0 6px;border-radius:999px;background:var(--red-25);border:1px solid var(--red-line);color:var(--red);font-size:10.5px;font-weight:700;cursor:pointer;transition:all 140ms}
+.kp-chip:hover{background:var(--red);color:#fff}
+.kp-chip em{font-style:normal;opacity:.85}
+.ck-dark .kp-chip{background:rgba(242,207,141,.14);border-color:rgba(242,207,141,.34);color:#F2CF8D}
+.ck-dark .kp-chip:hover{background:#F2CF8D;color:#121826}
 
 /* 右侧闭环仪表 + 8周趋势 + 急办与双签 */
 .gauge-row{display:flex;align-items:center;gap:10px;padding:4px 6px;border-radius:8px;background:var(--surface-2);border:1px solid var(--line)}

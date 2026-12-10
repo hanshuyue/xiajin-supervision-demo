@@ -203,7 +203,7 @@ async function submit() {
 </template>
 
 <style scoped>
-.login{position:relative;overflow:hidden;min-height:100vh;min-height:100svh;display:grid;grid-template-columns:minmax(0,1.25fr) minmax(440px,1fr);background:var(--brand-grad);color:var(--on-brand);color-scheme:light}
+.login{position:relative;overflow:hidden;width:100%;min-height:100vh;min-height:100dvh;display:grid;grid-template-columns:minmax(0,1.25fr) minmax(440px,1fr);background:var(--brand-grad);color:var(--on-brand);color-scheme:light}
 .login::before{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(circle at 22% 16%,rgba(255,220,162,.20),transparent 46%),radial-gradient(circle at 72% 108%,rgba(0,0,0,.32),transparent 58%);z-index:0}
 .login::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:.32;background-image:radial-gradient(rgba(255,255,255,.22) 1px,transparent 1.2px);background-size:22px 22px;-webkit-mask-image:linear-gradient(100deg,#000 0%,transparent 60%);mask-image:linear-gradient(100deg,#000 0%,transparent 60%);z-index:0}
 .lg-frame{position:fixed;inset:18px;z-index:0;border-radius:14px;border:1px solid rgba(255,226,174,.24);pointer-events:none}
@@ -246,7 +246,7 @@ async function submit() {
 .intro-foot{margin-top:auto;padding-top:28px;font-size:12px;opacity:.88;letter-spacing:.04em}
 
 .panel{position:relative;z-index:1;display:grid;place-items:center;padding:40px 56px 40px 24px}
-.card{width:min(100%,440px);padding:34px 38px 26px;border-radius:18px;background:rgba(255,253,250,.98);color:#262321;border:1px solid rgba(255,232,190,.4);box-shadow:0 30px 80px rgba(40,0,0,.35),0 2px 0 rgba(255,255,255,.7) inset;animation:rise .5s var(--ease) both;transition:transform .5s var(--ease),box-shadow .5s var(--ease),opacity .4s}
+.card{position:relative;z-index:2;width:min(100%,440px);padding:34px 38px 26px;border-radius:18px;background:#FFFDFB;color:#262321;border:1px solid rgba(255,232,190,.48);box-shadow:0 30px 80px rgba(40,0,0,.35),0 2px 0 rgba(255,255,255,.7) inset;animation:rise .5s var(--ease) both;transition:transform .5s var(--ease),box-shadow .5s var(--ease),opacity .4s}
 .card-top{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px}
 .card-badge{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;color:var(--red-600);background:var(--red-50);padding:3px 10px;border-radius:12px}
 .lg-themes{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border-radius:999px;background:#F3EFE9;border:1px solid #E5DDD2}

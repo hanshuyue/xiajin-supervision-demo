@@ -33,11 +33,18 @@ export function useDossierAgent() {
     if (!s || busy()) return
     stopped = false
     const useLlm = assistant.engine === 'deepseek' && assistant.configured && assistant.status !== 'offline'
-    const node = clues.graph.nodes.find(n => n.label === s || n.label.startsWith(s))
-    const relations = node ? clues.graph.edges.filter(e => e.source === node.id || e.target === node.id).map(e => {
-      const other = clues.graph.nodes.find(n => n.id === (e.source === node.id ? e.target : e.source))
-      return other && other.type !== 'clue' ? `${other.label}（${e.label}）` : ''
-    }).filter(Boolean) : []
+    const matchedClues = clues.list.filter(c => !c.state.invalid && !c.state.mergedInto && (c.content.includes(s) || c.village.includes(s) || c.parsed.fields.accused.value.includes(s)))
+    const seedTerms = [...new Set([s, ...matchedClues.map(c => c.parsed.fields.accused.value.replace(/（.*$/, '').trim()), ...matchedClues.map(c => c.village)].filter(Boolean))]
+    const matchedNodes = clues.graph.nodes.filter(n => seedTerms.some(term => n.label === term || n.label.includes(term)))
+    const relSet = new Set<string>()
+    for (const node of matchedNodes) {
+      for (const e of clues.graph.edges) {
+        if (e.source !== node.id && e.target !== node.id) continue
+        const other = clues.graph.nodes.find(n => n.id === (e.source === node.id ? e.target : e.source))
+        if (other && other.type !== 'clue' && other.label !== s) relSet.add(`${other.label}（${e.label}）`)
+      }
+    }
+    const relations = [...relSet]
     const bankHits = bankflow.allAlertTransactions.map(({ batch, tx }) => ({
       id: tx.id,
       batchName: batch.name,

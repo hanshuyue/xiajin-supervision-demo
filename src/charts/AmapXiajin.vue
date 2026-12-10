@@ -66,6 +66,7 @@ const props = withDefaults(defineProps<{
   defaultCleanPoi?: boolean
   autoArcs?: boolean
   autoRadar?: boolean
+  cameraScope?: 'hq' | 'county'
   hudTarget?: string
   weatherTarget?: string
   fullbleed?: boolean
@@ -83,6 +84,7 @@ const props = withDefaults(defineProps<{
   defaultCleanPoi: false,
   autoArcs: false,
   autoRadar: false,
+  cameraScope: 'county',
   fullbleed: false,
   legend: true,
 })
@@ -92,12 +94,17 @@ const emit = defineEmits<{
   'focus-risk': [riskId: string]
   'select-village': [village: string]
   'update:mode': [mode: AmapLayerMode | 'offline']
+  'update:cameraScope': [scope: 'hq' | 'county']
   fallback: []
 }>()
 
 const mapEl = ref<HTMLDivElement | null>(null)
 const ready = ref(false)
 const orbiting = ref(false)
+const basemapSwitching = ref(false)
+let basemapTimer: number | null = null
+let cameraAnimRaf = 0
+let hasPositionedOnce = false
 const mouseRotate = defineModel<boolean>('mouseRotate', { default: false })
 const mouseDragging = ref(false)
 let ignoreMouseClicksUntil = 0
@@ -120,11 +127,15 @@ const layers = ref({
   borders: true,
   heat: props.defaultHeat,
   arcs: props.autoArcs,
-  radar: props.autoRadar,
+  radar: props.autoRadar || props.fullbleed,
+  rivers: true,
+  pulseRoads: props.fullbleed,
+  hqRadar: true,
   pins: true,
   riskPoints: true,
   placeNames: showPlaceNames.value,
 })
+const telemetryCenter = ref<MapPoint>([...XIAJIN_HQ_LNGLAT])
 const hudDrawerOpen = ref(false)
 const modeLabel = computed(() => ({ 'amap-3d': '三维实景', 'amap-sat': '卫星影像', 'amap-road': '电子路网', 'amap-night': '暗夜态势' })[props.mode] || '三维实景')
 function onDocClickHud(e: MouseEvent) {
@@ -238,15 +249,51 @@ function resolveMapStyle() {
   return 'amap://styles/normal'
 }
 
+function cancelCameraAnim() {
+  if (cameraAnimRaf) {
+    window.cancelAnimationFrame(cameraAnimRaf)
+    cameraAnimRaf = 0
+  }
+}
+
+function readMapCenterPoint(): MapPoint | null {
+  if (!map || typeof map.getCenter !== 'function') return null
+  const c = map.getCenter()
+  if (!c) return null
+  if (Array.isArray(c) && c.length >= 2) return [Number(c[0]), Number(c[1])]
+  if (typeof c.getLng === 'function' && typeof c.getLat === 'function') return [Number(c.getLng()), Number(c.getLat())]
+  if (typeof c.lng === 'number' && typeof c.lat === 'number') return [c.lng, c.lat]
+  return null
+}
+
+function toLngLatPair(center: any): MapPoint | null {
+  if (!center) return null
+  if (Array.isArray(center) && center.length >= 2) return [Number(center[0]), Number(center[1])]
+  if (typeof center.getLng === 'function' && typeof center.getLat === 'function') return [Number(center.getLng()), Number(center.getLat())]
+  if (typeof center.lng === 'number' && typeof center.lat === 'number') return [center.lng, center.lat]
+  return null
+}
+
 function applyBaseMode() {
   if (!map || !AMapRef) return
+  basemapSwitching.value = true
+  if (basemapTimer) clearTimeout(basemapTimer)
+  basemapTimer = window.setTimeout(() => { basemapSwitching.value = false; basemapTimer = null }, 320)
+
   const isSat = props.mode === 'amap-sat'
   if (satLayer) satLayer[isSat ? 'show' : 'hide']()
   if (roadNetLayer) roadNetLayer[isSat ? 'show' : 'hide']()
   if (!isSat) map.setMapStyle(resolveMapStyle())
 
-  // Changing a basemap changes its layers only; the current location and heading stay put.
+  // 切换 2D 电子路网 / 3D 实景时平滑过渡俯仰角，避免生硬弹跳
   orbiting.value = false
+  const curCenter = readMapCenterPoint()
+  if (hasPositionedOnce && curCenter) {
+    const desiredTilt = props.mode === 'amap-road' ? 0 : (cameraTilt.value < 15 ? DEFAULT_MAP_TILT : cameraTilt.value)
+    if (Math.abs(desiredTilt - Number(map.getPitch() || 0)) > 1) {
+      moveCamera(Number(map.getZoom() || currentZoom.value), curCenter, { bearing: Number(map.getRotation() || 0), tilt: desiredTilt }, true, 560)
+    }
+  }
   redrawOverlays()
 }
 
@@ -254,35 +301,114 @@ function calcDefaultZoom() {
   return 10
 }
 
-function moveCamera(zoom: number, center: any, pose = { bearing: Number(map?.getRotation() || 0), tilt: Number(map?.getPitch() || 0) }) {
+function moveCamera(
+  zoom: number,
+  center: any,
+  pose = { bearing: Number(map?.getRotation() || 0), tilt: Number(map?.getPitch() || 0) },
+  smooth = false,
+  duration = 840,
+) {
   if (!map) return
-  // Apply one pose synchronously. Separate SDK animations can finish in a different order.
-  applyMapCameraPose(map, zoom, center, pose)
-  cameraBearing.value = normalizeBearing(pose.bearing); cameraTilt.value = pose.tilt
-  currentZoom.value = zoom
+  cancelCameraAnim()
+  const reduced = typeof window === 'undefined' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  const fromCenter = readMapCenterPoint()
+  const toCenter = toLngLatPair(center)
+
+  // 首次定位、无实时中心（单测 mock）或开启减少动态效果时走同步直达；其余所有切换走丝滑 cubic-ease-in-out 飞行
+  if (!smooth || !hasPositionedOnce || reduced || !fromCenter || !toCenter || typeof window.requestAnimationFrame !== 'function') {
+    applyMapCameraPose(map, zoom, center, pose)
+    cameraBearing.value = normalizeBearing(pose.bearing); cameraTilt.value = pose.tilt
+    currentZoom.value = zoom
+    if (toCenter) telemetryCenter.value = [toCenter[0], toCenter[1]]
+    hasPositionedOnce = true
+    return
+  }
+
+  const fromZoom = Number(map.getZoom?.() ?? currentZoom.value)
+  const fromPitch = Number(map.getPitch?.() ?? cameraTilt.value)
+  const fromBearing = normalizeBearing(Number(map.getRotation?.() ?? cameraBearing.value))
+  const toBearing = normalizeBearing(pose.bearing)
+  let deltaBearing = toBearing - fromBearing
+  if (deltaBearing > 180) deltaBearing -= 360
+  if (deltaBearing < -180) deltaBearing += 360
+
+  const start = performance.now()
+  markInteracting()
+  const step = (now: number) => {
+    if (disposing || !map) { cameraAnimRaf = 0; return }
+    const raw = Math.min(1, (now - start) / duration)
+    // 三次平滑缓入缓出（丝滑起飞 + 温柔落位，零弹跳）
+    const t = raw < 0.5 ? 4 * raw * raw * raw : 1 - Math.pow(-2 * raw + 2, 3) / 2
+    const curLng = fromCenter[0] + (toCenter[0] - fromCenter[0]) * t
+    const curLat = fromCenter[1] + (toCenter[1] - fromCenter[1]) * t
+    const curZ = fromZoom + (zoom - fromZoom) * t
+    const curP = fromPitch + (pose.tilt - fromPitch) * t
+    const curB = normalizeBearing(fromBearing + deltaBearing * t)
+    applyMapCameraPose(map, curZ, [curLng, curLat], { bearing: curB, tilt: curP })
+    cameraBearing.value = curB
+    cameraTilt.value = curP
+    currentZoom.value = curZ
+    telemetryCenter.value = [curLng, curLat]
+    if (raw < 1) {
+      cameraAnimRaf = window.requestAnimationFrame(step)
+    } else {
+      cameraAnimRaf = 0
+      hasPositionedOnce = true
+      redrawOverlays()
+    }
+  }
+  cameraAnimRaf = window.requestAnimationFrame(step)
 }
 
-function fitGeography(points: MapPoint[], maxZoom = 14) {
+function fitGeography(points: MapPoint[], maxZoom = 14, targetPose?: { bearing: number; tilt: number }, smooth = true) {
   if (!map || !AMapRef || !mapEl.value || !points.length) return
   const bounds = geographicBounds(points)
   const viewport = readMapViewport(mapEl.value.parentElement!, props.fullbleed)
-  const pose = { bearing: Number(map.getRotation() || 0), tilt: Number(map.getPitch() || 0) }
+  const pose = targetPose || { bearing: Number(map.getRotation() || 0), tilt: Number(map.getPitch() || 0) }
+  const fromCenter = readMapCenterPoint()
+  const fromZoom = Number(map.getZoom?.() ?? currentZoom.value)
+  const fromPitch = Number(map.getPitch?.() ?? cameraTilt.value)
+  const fromBearing = Number(map.getRotation?.() ?? cameraBearing.value)
+
   const [zoom, center] = map.getFitZoomAndCenterByBounds(new AMapRef.Bounds(bounds.southWest, bounds.northEast), viewportMargins(viewport), maxZoom)
-  moveCamera(zoom, center, pose)
-  if (map.lngLatToContainer && map.panBy && map.setZoom) {
+  if (smooth && hasPositionedOnce && fromCenter && map.lngLatToContainer && map.panBy && map.setZoom) {
+    // 先同步测算精准落点（考虑 3D 倾角投影），再恢复起点进行丝滑飞行，落点既精准又不弹跳
+    applyMapCameraPose(map, zoom, center, pose)
     fitProjectedMap(map, points, viewport, maxZoom)
-    currentZoom.value = Number(map.getZoom())
+    const exactZoom = Number(map.getZoom())
+    const exactCenter = readMapCenterPoint() || center
+    applyMapCameraPose(map, fromZoom, fromCenter, { bearing: fromBearing, tilt: fromPitch })
+    moveCamera(exactZoom, exactCenter, pose, true, 880)
+    return
+  }
+  moveCamera(zoom, center, pose, smooth && hasPositionedOnce, 880)
+  if (!smooth || !hasPositionedOnce) {
+    if (map.lngLatToContainer && map.panBy && map.setZoom) {
+      fitProjectedMap(map, points, viewport, maxZoom)
+      currentZoom.value = Number(map.getZoom())
+    }
   }
 }
 
-function fitCounty(tilt = DEFAULT_MAP_TILT) {
+function fitHq(smooth = true) {
   if (!map) return
   viewIntent = 'scope'
   orbiting.value = false
-  map.setPitch(tilt, true)
-  map.setRotation(0, true)
-  cameraTilt.value = tilt; cameraBearing.value = 0
-  fitGeography(countyOutlineLngLat, 13)
+  const targetTilt = props.mode === 'amap-road' ? 0 : 56
+  moveCamera(15.1, XIAJIN_HQ_LNGLAT, { bearing: -10, tilt: targetTilt }, smooth, 900)
+}
+
+function fitCounty(tilt = DEFAULT_MAP_TILT, smooth = true) {
+  if (!map) return
+  viewIntent = 'scope'
+  orbiting.value = false
+  const targetTilt = props.mode === 'amap-road' ? 0 : tilt
+  if (!smooth || !hasPositionedOnce) {
+    map.setPitch(targetTilt, true)
+    map.setRotation(0, true)
+    cameraTilt.value = targetTilt; cameraBearing.value = 0
+  }
+  fitGeography(countyOutlineLngLat, 13, { bearing: 0, tilt: targetTilt }, smooth)
 }
 
 
@@ -291,7 +417,8 @@ function flyToTown(id: string) {
   orbiting.value = false
   if (!id) {
     clearFocusedRisk()
-    fitCounty()
+    if (props.cameraScope === 'hq') fitHq(true)
+    else fitCounty(DEFAULT_MAP_TILT, true)
     return
   }
   // 切换至另一镇街时若当前聚焦可疑点不属该镇则自动收起
@@ -302,7 +429,7 @@ function flyToTown(id: string) {
   if (!cell) return
   viewIntent = 'scope'
   // Frame the administrative boundary rather than centering on invented village offsets.
-  fitGeography(cell.path.length ? cell.path : [cell.center], 14.3)
+  fitGeography(cell.path.length ? cell.path : [cell.center], 14.3, undefined, true)
 }
 
 function flyToRisk(item: RiskItem) {
@@ -316,7 +443,7 @@ function flyToRisk(item: RiskItem) {
   orbiting.value = false
   viewIntent = 'scope'
   const targetZoom = item.locationTarget?.kind === 'building' ? 17.4 : item.locationAccuracy === 'verified' ? 16.5 : 15.2
-  moveCamera(targetZoom, position)
+  moveCamera(targetZoom, position, { bearing: Number(map.getRotation() || 0), tilt: Number(map.getPitch() || 0) }, true, 820)
   redrawOverlays()
 }
 
@@ -326,7 +453,7 @@ function flyToVillage(name: string) {
   if (!map || !position) return
   orbiting.value = false
   viewIntent = 'scope'
-  moveCamera(15.2, position)
+  moveCamera(15.2, position, { bearing: Number(map.getRotation() || 0), tilt: Number(map.getPitch() || 0) }, true, 760)
 }
 
 function clearFocusedRisk() {
@@ -340,8 +467,18 @@ function clearFocusedRisk() {
 function backToCounty() {
   clearFocusedRisk()
   emit('select', '')
+  emit('update:cameraScope', 'county')
   lastScopeKey = 'county'
-  fitCounty()
+  fitCounty(DEFAULT_MAP_TILT, true)
+}
+
+function switchScope(next: 'hq' | 'county') {
+  clearFocusedRisk()
+  if (props.selected) emit('select', '')
+  emit('update:cameraScope', next)
+  lastScopeKey = next
+  if (next === 'hq') fitHq(true)
+  else fitCounty(DEFAULT_MAP_TILT, true)
 }
 
 function backToTown() {
@@ -352,22 +489,23 @@ function backToTown() {
   if (tid) flyToTown(tid)
 }
 
-function syncScopeCamera(force = false) {
+function syncScopeCamera(force = false, smooth = true) {
   if (!map) return
   focusedRiskIdLocal.value = props.focusedRiskId || ''
   const item = focusedRisk.value
-  const key = item ? `risk:${item.id}` : props.selectedVillage ? `village:${props.selected}:${props.selectedVillage}` : props.selected ? `town:${props.selected}` : 'county'
+  const key = item ? `risk:${item.id}` : props.selectedVillage ? `village:${props.selected}:${props.selectedVillage}` : props.selected ? `town:${props.selected}` : props.cameraScope
   weatherLocId.value = props.selected || 'county'
   if (!force && key === lastScopeKey) return
   lastScopeKey = key
   if (item) flyToRisk(item)
   else if (props.selectedVillage) flyToVillage(props.selectedVillage)
   else if (props.selected) flyToTown(props.selected)
-  else fitCounty()
+  else if (props.cameraScope === 'hq') fitHq(smooth)
+  else fitCounty(DEFAULT_MAP_TILT, smooth)
   redrawOverlays()
 }
 
-function startManualCamera() { orbiting.value = false; viewIntent = 'manual' }
+function startManualCamera() { cancelCameraAnim(); orbiting.value = false; viewIntent = 'manual' }
 
 function normalizeBearing(value: number) { return ((value + 180) % 360 + 360) % 360 - 180 }
 function setTilt(value: number) { startManualCamera(); cameraTilt.value = value; map?.setPitch(value, true) }
@@ -457,6 +595,9 @@ function syncWebglFx() {
     wall: layers.value.borders,
     pillars: layers.value.radar,
     arcs: layers.value.arcs,
+    rivers: layers.value.rivers,
+    pulseRoads: layers.value.pulseRoads,
+    hqRadar: layers.value.hqRadar,
   })
   buildingGl.setDynamicFx(beacons, arcs)
 }
@@ -642,10 +783,17 @@ function redrawOverlays() {
       const label = isSel ? c.name : c.short
       const badge = c.info.count > 0 ? `<sup class="ap-cnt ${lv}">${c.info.count}</sup>` : ''
       const content = `<div class="amap-town-pin ${kindCls} ${isSel ? 'sel' : ''} ${dark ? 'dark' : ''} lv-${lv}"><span class="ap-pt" style="--pt:${dotClr}"><i class="ap-dot"></i></span><span class="ap-nm">${label}</span>${badge}</div>`
+      // 中心城区避让：银城/南城微偏，避免与县纪委印章注记重叠
+      const pinOffset = c.short === '银城'
+        ? new AMapRef.Pixel(22, 8)
+        : c.short === '北城'
+          ? new AMapRef.Pixel(0, -10)
+          : new AMapRef.Pixel(0, 0)
       const mk = new AMapRef.Marker({
         position: c.pinPos,
         content,
         anchor: 'center',
+        offset: pinOffset,
         zIndex: isSel ? 130 : c.kind === '开发区' ? 105 : 90,
         cursor: 'pointer',
       })
@@ -733,8 +881,8 @@ function redrawOverlays() {
     }
   }
 
-  // 6. 县纪委监委监督中心小印点
-  const hqHtml = `<div class="amap-hq-pin ${dark ? 'dark' : ''}" title="夏津县纪委监委监督中心"><span class="ah-seal">纪</span><span class="ah-txt">县纪委</span></div>`
+  // 6. 县纪委监委监督中心小印点（点击丝滑飞回县纪委视角）
+  const hqHtml = `<div class="amap-hq-pin ${dark ? 'dark' : ''} ${props.cameraScope === 'hq' && !props.selected ? 'active' : ''}" title="点击聚焦夏津县纪委监委监督中心"><span class="ah-seal">纪</span><span class="ah-txt">县纪委</span></div>`
   if (hqMarker) {
     hqMarker.setContent(hqHtml)
   } else {
@@ -742,9 +890,13 @@ function redrawOverlays() {
       position: XIAJIN_HQ_LNGLAT,
       content: hqHtml,
       anchor: 'center',
-      offset: new AMapRef.Pixel(-10, -4),
+      offset: new AMapRef.Pixel(-14, -4),
       zIndex: 145,
-      bubble: true,
+      cursor: 'pointer',
+    })
+    hqMarker.on('click', () => {
+      if (ignoreMouseClick()) return
+      switchScope('hq')
     })
     map.add(hqMarker)
   }
@@ -816,6 +968,8 @@ async function initMap() {
         const nextBearing = normalizeBearing(Number(map.getRotation() || 0))
         if (Math.abs(nextTilt - cameraTilt.value) > 0.05) cameraTilt.value = nextTilt
         if (Math.abs(nextBearing - cameraBearing.value) > 0.05) cameraBearing.value = nextBearing
+        const c = readMapCenterPoint()
+        if (c) telemetryCenter.value = c
       })
     }
     map.on('zoomend', () => {
@@ -828,13 +982,13 @@ async function initMap() {
     map.on('complete', () => {
       ready.value = true
       redrawOverlays()
-      if (viewIntent === 'scope') syncScopeCamera(true)
+      if (viewIntent === 'scope' && !cameraAnimRaf) syncScopeCamera(true, false)
     })
 
-    syncScopeCamera(true)
+    syncScopeCamera(true, false)
     stopViewportObserver = observeMapViewport(mapEl.value.parentElement!, props.fullbleed, () => {
       map?.resize?.()
-      if (viewIntent === 'scope') syncScopeCamera(true)
+      if (viewIntent === 'scope' && !cameraAnimRaf) syncScopeCamera(true, false)
     })
   } catch {
     emit('fallback')
@@ -852,7 +1006,7 @@ watch(
   () => redrawOverlays(),
   { deep: true },
 )
-watch([() => props.selected, () => props.selectedVillage, () => props.focusedRiskId], () => syncScopeCamera(), { flush: 'post' })
+watch([() => props.selected, () => props.selectedVillage, () => props.focusedRiskId, () => props.cameraScope], () => syncScopeCamera(false, true), { flush: 'post' })
 
 watch(orbiting, on => {
   if (orbitTimer) { clearInterval(orbitTimer); orbitTimer = null }
@@ -874,6 +1028,8 @@ onActivated(() => { buildingGl?.resume(); map?.resize?.(); if (viewIntent === 's
 onDeactivated(() => { orbiting.value = false; buildingGl?.pause() })
 onBeforeUnmount(() => {
   disposing = true
+  cancelCameraAnim()
+  if (basemapTimer) clearTimeout(basemapTimer)
   document.removeEventListener('click', onDocClickHud)
   stopViewportObserver?.()
   unbindMouseCamera?.()
@@ -892,7 +1048,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="amap-wrap" :class="{ 'is-dark': isDark, compact, fullbleed }">
-    <div ref="mapEl" class="amap-canvas" :class="{ 'mouse-rotate': mouseRotate, 'mouse-dragging': mouseDragging }" @wheel.passive="startManualCamera(); markInteracting()" />
+    <div ref="mapEl" class="amap-canvas" :class="{ 'mouse-rotate': mouseRotate, 'mouse-dragging': mouseDragging, 'mode-fading': basemapSwitching }" @wheel.passive="startManualCamera(); markInteracting()" />
     <WeatherCanvas :weather="activeWeather" :enabled="!mapInteracting && !mouseDragging" :is-dark-base="isDark" />
     <div v-if="mode === 'amap-3d' || mode === 'amap-night'" class="amap-horizon" aria-hidden="true" />
 
@@ -974,9 +1130,40 @@ onBeforeUnmount(() => {
       @dispatched="() => redrawOverlays()"
     />
 
+    <!-- 视角快切胶囊（驾驶舱全幅未选镇街时：县纪委 ⇄ 全县全域 丝滑飞转） -->
+    <div v-if="ready && fullbleed && !selected && !focusedRisk" class="amap-scope-switch" :class="{ dark: isDark }" role="group" aria-label="视角范围快切">
+      <button type="button" :class="{ on: cameraScope === 'hq' }" @click="switchScope('hq')">县纪委中心</button>
+      <button type="button" :class="{ on: cameraScope === 'county' }" @click="switchScope('county')">全县全域</button>
+    </div>
+
+    <!-- 原创设计①：鄃城清风·四角纤巧鎏金指挥景框 -->
+    <div v-if="ready && fullbleed" class="dt-reticle" :class="{ dark: isDark }" aria-hidden="true">
+      <i class="tl" /><i class="tr" /><i class="bl" /><i class="br" />
+    </div>
+
+    <!-- 原创设计②：实时动态方位罗盘仪（随地图旋转联动，点击丝滑归北） + 实时数字孪生姿态微码 -->
+    <div v-if="ready && fullbleed" class="dt-compass-dock" :class="{ dark: isDark }">
+      <button type="button" class="dt-compass" :title="`方位角 ${Math.round(cameraBearing)}° · 点击丝滑归北`" aria-label="地图方位罗盘，点击归北" @click="setBearing(0)">
+        <svg viewBox="0 0 44 44" width="42" height="42" aria-hidden="true">
+          <circle cx="22" cy="22" r="19" class="dc-ring" />
+          <circle cx="22" cy="22" r="14.5" class="dc-inner" />
+          <text x="22" y="9.5" text-anchor="middle" class="dc-n">N</text>
+          <g :transform="`rotate(${(-cameraBearing).toFixed(1)} 22 22)`" class="dc-needle">
+            <polygon points="22,11 24.8,22 22,20.5 19.2,22" class="dc-north" />
+            <polygon points="22,33 24.8,22 22,23.5 19.2,22" class="dc-south" />
+            <circle cx="22" cy="22" r="2.1" class="dc-pivot" />
+          </g>
+        </svg>
+      </button>
+      <div class="dt-telemetry num" aria-hidden="true">
+        <span>{{ telemetryCenter[0].toFixed(4) }}°E · {{ telemetryCenter[1].toFixed(4) }}°N</span>
+        <small>倾角 {{ Math.round(cameraTilt) }}° · {{ currentZoom.toFixed(1) }}x</small>
+      </div>
+    </div>
+
     <!-- 底部悬浮 HUD：左图例/图层 + 右镜头/底图模式切换 -->
     <Teleport defer :to="hudTarget || 'body'" :disabled="!hudTarget">
-    <div v-if="legend" class="hud-bar map-hud" :class="{ 'is-compact-hud': compactHud, 'drawer-open': hudDrawerOpen }">
+    <div v-if="legend" class="hud-bar map-hud" :class="{ 'is-compact-hud': compactHud, 'drawer-open': hudDrawerOpen, 'is-dark': isDark }">
       <div class="hud-legend">
         <div class="hl-head">
           <strong>风险分级</strong>
@@ -1017,6 +1204,8 @@ onBeforeUnmount(() => {
         </div>
         <div v-if="!compact" class="map-settings-row"><span class="map-settings-label">图层显示</span>
         <div class="hl-layers">
+          <button type="button" :class="{ on: layers.rivers }" :aria-pressed="layers.rivers" @click="layers.rivers = !layers.rivers"><i class="d-riv" />动态水系</button>
+          <button type="button" :class="{ on: layers.pulseRoads }" :aria-pressed="layers.pulseRoads" @click="layers.pulseRoads = !layers.pulseRoads"><i class="d-dat" />数据光脉</button>
           <button type="button" :class="{ on: layers.buildings }" :aria-pressed="layers.buildings" @click="layers.buildings = !layers.buildings"><i class="d-bld" />建筑绿植</button>
           <button type="button" :class="{ on: layers.borders }" :aria-pressed="layers.borders" @click="layers.borders = !layers.borders"><i class="d-bdr" />浮雕界线</button>
           <button type="button" :class="{ on: layers.riskPoints }" :aria-pressed="layers.riskPoints" @click="layers.riskPoints = !layers.riskPoints"><i class="d-pt" />疑点标位</button>
@@ -1040,7 +1229,14 @@ onBeforeUnmount(() => {
 .amap-wrap{position:relative;width:100%;height:100%;min-height:420px;overflow:hidden;border-radius:var(--r-md);border:1px solid var(--line);background:var(--map-stage-bg)}
 .amap-wrap.fullbleed{border:0;border-radius:0;min-height:100%}
 .amap-wrap.compact{min-height:320px}
-.amap-canvas{position:absolute;inset:0;width:100%;height:100%;z-index:1;isolation:isolate}
+.amap-canvas{position:absolute;inset:0;width:100%;height:100%;z-index:1;isolation:isolate;transition:opacity 280ms ease}
+.amap-canvas.mode-fading{opacity:.76}
+.amap-scope-switch{position:absolute;left:var(--ck-map-left,20px);top:var(--ck-map-top,156px);z-index:16;display:inline-flex;align-items:center;padding:2px;gap:2px;border-radius:999px;background:rgba(255,253,249,.92);border:1px solid rgba(184,28,40,.24);box-shadow:0 4px 14px rgba(24,14,12,.14);backdrop-filter:blur(10px)}
+.amap-scope-switch.dark{background:rgba(14,20,34,.92);border-color:rgba(242,207,141,.32)}
+.amap-scope-switch button{height:24px;padding:0 10px;border-radius:999px;font-size:11.5px;font-weight:700;color:var(--text-2);cursor:pointer;transition:all 180ms;white-space:nowrap}
+.amap-scope-switch.dark button{color:#CBD5E1}
+.amap-scope-switch button.on{background:linear-gradient(135deg,#C91519,#96111B);color:#FFF8EB;box-shadow:0 2px 8px rgba(158,20,32,.32)}
+.amap-scope-switch.dark button.on{background:linear-gradient(135deg,#C91519,#8E1019);color:#FFF8EB;box-shadow:0 0 0 1px rgba(242,207,141,.5)}
 .amap-wrap :deep(.amap-place-label){display:flex;align-items:center;gap:5px;padding:4px 7px;border:1px solid #d8b1ab;border-radius:5px;background:#fffdf9eF;box-shadow:0 2px 5px #55181818;color:#6b3430;font:600 12px var(--font);white-space:nowrap}.amap-wrap :deep(.amap-place-label small){font-size:9px;font-weight:400;color:#95635f}
 .map-arrival{position:absolute;left:50%;top:48px;transform:translateX(-50%);z-index:16;display:flex;align-items:center;gap:8px;padding:8px 10px;background:var(--map-hud-bg);border:1px solid var(--map-hud-border);border-radius:8px;box-shadow:0 3px 12px #57161616;color:var(--red);max-width:90%;font-size:12px}.map-arrival.fullbleed{top:190px}.map-arrival span{display:flex;flex-direction:column;gap:3px}.map-arrival small{font-size:11px;color:var(--text-2)}.map-arrival button{white-space:nowrap;padding:4px 6px;border:1px solid var(--red-line);border-radius:5px}
 .amap-canvas.mouse-rotate :deep(canvas){cursor:grab!important}.amap-canvas.mouse-dragging :deep(canvas){cursor:grabbing!important}
@@ -1101,7 +1297,36 @@ onBeforeUnmount(() => {
 .amap-wrap.is-dark .hl-layers button{background:rgba(255,255,255,.06);color:#94A3B8}
 .amap-wrap.is-dark .hl-layers button.on{background:rgba(242,207,141,.18);border-color:rgba(242,207,141,.45);color:#F8FAFC}
 .hl-layers i{width:6px;height:6px;border-radius:50%}
-.d-bld{background:#0F766E}.d-bdr{background:#9E2429}.d-heat{background:#EF4444}.d-arc{background:#D97706}.d-rad{background:#F97316}.d-pt{background:#E11D48}
+.d-bld{background:#0F766E}.d-bdr{background:#9E2429}.d-heat{background:#EF4444}.d-arc{background:#D97706}.d-rad{background:#F97316}.d-pt{background:#E11D48}.d-riv{background:#0EA5E9}.d-dat{background:#EAB308}
+
+/* 原创数字孪生景框 + 实时方位罗盘与姿态微码 */
+.dt-reticle{position:absolute;left:var(--ck-map-left,20px);right:var(--ck-map-right,20px);top:var(--ck-map-top,156px);bottom:var(--ck-attribution-bottom,106px);z-index:5;pointer-events:none}
+.dt-reticle i{position:absolute;width:16px;height:16px;border-style:solid;border-width:0;border-color:rgba(184,28,40,.34)}
+.dt-reticle.dark i{border-color:rgba(242,207,141,.46)}
+.dt-reticle .tl{left:0;top:0;border-top-width:1.8px;border-left-width:1.8px;border-radius:3px 0 0 0}
+.dt-reticle .tr{right:0;top:0;border-top-width:1.8px;border-right-width:1.8px;border-radius:0 3px 0 0}
+.dt-reticle .bl{left:0;bottom:0;border-bottom-width:1.8px;border-left-width:1.8px;border-radius:0 0 0 3px}
+.dt-reticle .br{right:0;bottom:0;border-bottom-width:1.8px;border-right-width:1.8px;border-radius:0 0 3px 0}
+
+.dt-compass-dock{position:absolute;right:var(--ck-map-right,20px);top:var(--ck-map-top,156px);z-index:16;display:flex;align-items:center;gap:7px;pointer-events:none}
+.dt-compass{pointer-events:auto;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:rgba(255,253,249,.88);border:1px solid rgba(184,28,40,.28);box-shadow:0 4px 14px rgba(24,14,12,.14),inset 0 1px 0 rgba(255,255,255,.8);backdrop-filter:blur(10px);cursor:pointer;transition:transform 180ms,border-color 180ms}
+.dt-compass:hover{transform:scale(1.06);border-color:#B81C28}
+.dt-compass-dock.dark .dt-compass{background:rgba(14,20,34,.88);border-color:rgba(242,207,141,.36);box-shadow:0 6px 18px rgba(0,0,0,.42)}
+.dc-ring{fill:none;stroke:rgba(184,28,40,.24);stroke-width:1;stroke-dasharray:2 2.5}
+.dc-inner{fill:none;stroke:rgba(202,138,4,.26);stroke-width:.8}
+.dc-n{font-size:7px;font-weight:800;fill:#B81C28;font-family:var(--font)}
+.dc-north{fill:#C91519}
+.dc-south{fill:#94A3B8}
+.dc-pivot{fill:#F7D998;stroke:#9E121B;stroke-width:.9}
+.dt-compass-dock.dark .dc-ring{stroke:rgba(242,207,141,.32)}
+.dt-compass-dock.dark .dc-n{fill:#F2CF8D}
+.dt-compass-dock.dark .dc-north{fill:#F2CF8D}
+.dt-compass-dock.dark .dc-south{fill:#475569}
+
+.dt-telemetry{display:flex;flex-direction:column;align-items:flex-end;padding:4px 8px;border-radius:7px;background:rgba(255,253,249,.84);border:1px solid rgba(184,28,40,.18);color:#4A3E3C;font-size:10.5px;line-height:1.35;backdrop-filter:blur(8px);box-shadow:0 2px 10px rgba(24,14,12,.08);order:-1}
+.dt-telemetry small{font-size:9.5px;color:#7C6E6A}
+.dt-compass-dock.dark .dt-telemetry{background:rgba(14,20,34,.84);border-color:rgba(242,207,141,.24);color:#DCE6F4}
+.dt-compass-dock.dark .dt-telemetry small{color:#9FB0C7}
 
 .hud-ctrl{display:flex;flex-direction:column;align-items:flex-end;gap:5px}
 .hc-row{display:flex;align-items:center;gap:4px;flex-wrap:wrap;justify-content:flex-end}
@@ -1171,7 +1396,8 @@ onBeforeUnmount(() => {
 :deep(.amap-risk-pin.focused .rp-dot i){background:#F7D998}
 
 /* 县纪委监督中心小印点 */
-:deep(.amap-hq-pin){display:inline-flex;align-items:center;gap:4px;background:transparent;white-space:nowrap;pointer-events:none}
+:deep(.amap-hq-pin){display:inline-flex;align-items:center;gap:4px;background:transparent;white-space:nowrap;pointer-events:auto;cursor:pointer;transition:transform 180ms}
+:deep(.amap-hq-pin:hover),:deep(.amap-hq-pin.active){transform:scale(1.08)}
 :deep(.ah-seal){position:relative;width:18px;height:18px;border-radius:50%;background:linear-gradient(135deg,#C91519,#8E1019);border:1.4px solid #F7D998;box-shadow:0 2px 6px rgba(130,12,20,.42);display:inline-flex;align-items:center;justify-content:center;font-family:var(--font-serif);font-size:10px;font-weight:700;color:#FFF6DF;flex:none}
 :deep(.ah-seal::after){content:"";position:absolute;inset:-4px;border-radius:50%;border:1px solid rgba(201,21,25,.48);animation:pinRipple 3s ease-out infinite}
 :deep(.ah-txt){font-size:10.5px;font-weight:700;letter-spacing:.03em;color:#9B111C;text-shadow:0 0 3px rgba(255,253,249,.98),0 0 6px rgba(255,253,249,.94),0 1px 2px rgba(255,253,249,.96)}
@@ -1179,6 +1405,7 @@ onBeforeUnmount(() => {
 
 @keyframes pinRipple{0%{opacity:.78;transform:scale(.82)}80%{opacity:0;transform:scale(1.85)}100%{opacity:0}}
 .amap-wrap :deep(.amap-issue-group){display:flex;align-items:center;gap:6px;min-height:28px;padding:4px 8px;background:#fffdfb;border:1px solid #b81c28;border-radius:7px;box-shadow:0 3px 10px #84202024;color:#8f1822;font:600 12px var(--font);white-space:nowrap}.amap-wrap :deep(.amap-issue-group b){background:#b81c28;color:white;border-radius:4px;padding:1px 5px;font-size:11px}.amap-wrap :deep(.amap-issue-group:hover){background:#fff0ed}.hud-bar{gap:8px}.hl-head,.hl-ramp{font-size:12px}
-.amap-wrap.is-dark :deep(.amap-logo img){filter:brightness(1.45) contrast(1.06);opacity:.86}
-.amap-wrap.is-dark :deep(.amap-copyright){color:rgba(216,228,244,.78)!important;text-shadow:0 1px 2px rgba(0,0,0,.7)}
+.amap-wrap.is-dark :deep(.amap-logo){background:rgba(255,255,255,.82);padding:2px 5px;border-radius:4px;box-shadow:0 2px 6px rgba(0,0,0,.35)}
+.amap-wrap.is-dark :deep(.amap-logo img){opacity:.95}
+.amap-wrap.is-dark :deep(.amap-copyright){color:rgba(226,236,248,.86)!important;text-shadow:0 1px 3px rgba(0,0,0,.85)}
 </style>

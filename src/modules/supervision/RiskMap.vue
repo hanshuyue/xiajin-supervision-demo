@@ -7,7 +7,6 @@ import { UiCard, UiStat, UiTabs, UiTag, RiskBadge, UiButton, UiModal, UiEmpty, A
 import TownHeatMap, { type TownMetaInfo } from '@/charts/TownHeatMap.vue'
 import TownStrip from '@/charts/TownStrip.vue'
 import DonutChart from '@/charts/DonutChart.vue'
-import BarList from '@/charts/BarList.vue'
 import { useRiskStore, domainColors } from '@/stores/risk'
 import { useSupervisionStore } from '@/stores/supervision'
 import { useCluesStore } from '@/stores/clues'
@@ -34,7 +33,6 @@ const scoped = computed(() => risk.active.filter(i => !domains.value.length || d
 const heat = computed(() => aggregateByTown(scoped.value))
 const townObj = computed(() => towns.find(t => t.id === town.value))
 const townItems = computed(() => scoped.value.filter(i => i.town === town.value).sort((a, b) => ({ high: 0, mid: 1, low: 2 }[a.level] - { high: 0, mid: 1, low: 2 }[b.level])))
-const ranking = computed(() => towns.map(t => ({ label: t.name, value: heat.value[t.id]?.count || 0, color: heat.value[t.id]?.level === 'high' ? 'var(--risk-high)' : heat.value[t.id]?.level === 'mid' ? '#E07B2A' : '#E5B53A' })).filter(x => x.value).sort((a, b) => b.value - a.value))
 const domainLevels = computed(() => Object.keys(domainColors).map(d => ({ d, items: scoped.value.filter(i => i.domain === d) })).filter(x => x.items.length))
 const depts = computed(() => { const m: Record<string, typeof scoped.value> = {}; scoped.value.forEach(i => { (m[i.dept] = m[i.dept] || []).push(i) }); return Object.entries(m).map(([dept, items]) => ({ dept, items, high: items.filter(i => i.level === 'high').length })).sort((a, b) => b.high - a.high || b.items.length - a.items.length) })
 
@@ -98,13 +96,16 @@ function print() { printHtml(report.value.title, renderReportHtml(report.value))
               :focused-risk-id="focusedRiskId"
               :town-meta="townMeta"
               :min-height="620"
+              compact-hud
+              :show-weather="false"
+              default-heat
               :show-detail="false"
               :selected-village="selectedVillage"
               @select-village="selectVillage"
               @select="pickTown"
               @focus-risk="id => focusedRiskId = id"
             />
-            <TownStrip :data="heat" :selected="town" :show-all="true" compact @select="pickTown" />
+            <TownStrip :data="heat" :selected="town" :total-override="scoped.length" :show-all="true" compact @select="pickTown" />
           </div>
         </UiCard>
         <div class="side">
@@ -112,7 +113,6 @@ function print() { printHtml(report.value.title, renderReportHtml(report.value))
             <RiskPointDrawer v-if="focusedItem" :item="focusedItem" inline @close="focusedRiskId = ''" />
             <MapIssuePanel v-else :items="scoped" :selected="town" :focused-id="focusedRiskId" v-model:village="selectedVillage" @select="pickTown" @focus="id => focusedRiskId = id" />
           </div>
-          <UiCard v-if="!focusedItem" title="镇街（经开区）风险排行" subtitle="点击任意名称地图立即飞转定位"><BarList :items="ranking.slice(0, 6)" unit="条" @select="l => pickTown(towns.find(t => t.name === l)!.id)" /></UiCard>
         </div>
       </div>
     </template>

@@ -28,22 +28,24 @@ const yuan = (n: number) => `${n.toLocaleString('en-US')} 元`
 
 export function collectDossier(input: DossierInput): Dossier {
   const s = input.subject.trim()
-  const clues = input.clues.filter(c => c.content.includes(s)).sort((a, b) => a.receivedAt.localeCompare(b.receivedAt))
+  const clues = input.clues.filter(c => c.content.includes(s) || c.village.includes(s) || c.townName.includes(s) || c.accused.includes(s)).sort((a, b) => a.receivedAt.localeCompare(b.receivedAt))
   const asAccused = clues.filter(c => c.accused.includes(s))
-  const role = asAccused[0]?.accused.match(/（(.+)）/)?.[1] || (/公司|建设|服务社/.test(s) ? '企业' : '')
-  const villages = [...new Set(asAccused.map(c => c.village))]
+  const accusedNames = [...new Set(clues.map(c => c.accused.replace(/（.*$/, '').trim()).filter(Boolean))]
+  const role = asAccused[0]?.accused.match(/（(.+)）/)?.[1] || (/公司|建设|服务社/.test(s) ? '企业' : /村|社区/.test(s) ? '村级组织' : '')
+  const villages = [...new Set([...asAccused.map(c => c.village), ...clues.map(c => c.village)].filter(Boolean))]
   const codes = [...new Set(clues.flatMap(c => c.codes))]
+  const keys = [...new Set([s, ...accusedNames, ...villages, ...codes].filter(Boolean))]
   const findings = input.findings.filter(f => {
     const hay = `${f.title}${f.subject}${f.evidence.map(e => e.value).join('')}`
-    return hay.includes(s) || codes.some(c => hay.includes(c)) || villages.some(v => f.subject.includes(v) || f.title.includes(v))
+    return keys.some(k => hay.includes(k))
   })
-  const docs = input.inspDocs.filter(d => d.text.includes(s) || villages.some(v => d.title.includes(v) || d.target.includes(v)))
+  const docs = input.inspDocs.filter(d => keys.some(k => d.text.includes(k) || d.title.includes(k) || d.target.includes(k)))
   const inspection = docs.flatMap(d => readDoc(d).map(f => ({ id: f.id, docId: d.id, doc: d.title, rule: f.rule, title: f.title, excerpt: f.excerpt })))
-  const cases = input.cases.filter(c => c.accused === s || c.title.includes(s))
-  const bankHits = (input.bankHits || []).filter(b => b.subject.includes(s) || b.counterparty.includes(s) || b.batchName.includes(s))
+  const cases = input.cases.filter(c => keys.some(k => c.accused.includes(k) || c.title.includes(k)))
+  const bankHits = (input.bankHits || []).filter(b => keys.some(k => b.subject.includes(k) || b.counterparty.includes(k) || b.batchName.includes(k) || b.summary.includes(k)))
   const opinionHits = (input.opinionHits || []).filter(o => {
     const hay = `${o.title} ${o.summary} ${o.entitiesText}`
-    return hay.includes(s) || codes.some(c => hay.includes(c)) || villages.some(v => hay.includes(v))
+    return keys.some(k => hay.includes(k))
   })
   const issueWords = [...new Set(clues.map(c => c.issue).join('、').split('、').filter(Boolean))]
   const kbHits = kbSearch(`${issueWords.join(' ')} ${findings.map(f => f.rule).join(' ')} ${bankHits.flatMap(b => b.rules).join(' ')}`, input.kb, 3)

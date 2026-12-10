@@ -2,7 +2,7 @@
 import OfficialDoc from '@/design/doc/OfficialDoc.vue'
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { ArrowRight, ClipboardCheck, Network, Sparkles, Link2, ArrowUpRight, Scale } from 'lucide-vue-next'
+import { ArrowRight, ClipboardCheck, Network, Sparkles, Link2, ArrowUpRight, Scale, BellRing, FilePenLine, Send } from 'lucide-vue-next'
 import { requestDossier } from '@/app/useDossierAgent'
 import { UiDrawer, UiButton, UiTag, RiskBadge, UiTimeline, AiNotice } from '@/design/ui'
 import { useCluesStore, type ClueDisposition } from '@/stores/clues'
@@ -40,6 +40,16 @@ const spans = computed(() => {
   return [...r, ...f]
 })
 const task = computed(() => clue.value && system.taskFor(clue.value.id))
+const clueUrge = computed(() => clue.value ? system.urgeOf(clue.value.id, task.value?.id) : undefined)
+const clueDirectives = computed(() => clue.value ? system.directivesFor(clue.value.id, task.value?.id) : [])
+const replyDrafts = ref<Record<string, string>>({})
+function sendDirectiveReply(targetId: string, directiveId: string) {
+  const text = (replyDrafts.value[directiveId] || '').trim()
+  if (!text) return
+  system.replyDirective(targetId, directiveId, text)
+  replyDrafts.value[directiveId] = ''
+  toast('已回传办理进展至驾驶舱并留痕', 'ok')
+}
 function advance() { if (!clue.value) return; clues.advance(clue.value.id, note.value.trim()); note.value = ''; toast(`已推进至「${flowNodes[clue.value.state.node]}」`) }
 function applyDisposition(d: ClueDisposition) {
   if (!clue.value) return
@@ -60,6 +70,24 @@ function makeTask() {
   <UiDrawer v-model="open" :width="720" :title="clue ? `${clue.id} · ${clue.parsed.fields.accused.value || clue.village}` : ''" :subtitle="clue ? `${clue.channel} · ${clue.townName}${clue.village} · ${clue.receivedAt} 受理 · ${clue.reporter}` : ''">
     <template v-if="clue">
       <div class="head-tags"><RiskBadge :level="clue.grading.level" /><UiTag v-for="t in clue.grading.tags" :key="t.name" tone="gold">{{ t.name }}</UiTag><UiTag v-if="clue.state.disposition" tone="red">处置：{{ clue.state.disposition }}</UiTag><UiTag v-if="clue.state.screened" tone="red">{{ clue.state.screened }}</UiTag><UiTag v-if="clue.state.mergedInto" tone="blue">已并入 {{ clue.state.mergedInto }}</UiTag><UiTag v-if="clue.state.invalid" tone="gray">无效诉求 · 转办答复</UiTag><span class="spacer" /><UiTag :tone="clue.dl.state === '已超期' ? 'red' : clue.dl.state === '即将到期' ? 'orange' : clue.dl.state === '已办结' ? 'green' : 'gray'" dot>{{ clue.dl.state }}<template v-if="!clue.state.done"> · 时限 {{ clue.dl.deadline }}</template></UiTag></div>
+      <section v-if="clueUrge || clueDirectives.length" class="block sync-box">
+        <div v-if="clueUrge" class="sync-urge">
+          <BellRing :size="14" />
+          <div>
+            <strong>驾驶舱督办催办（累计 {{ clueUrge.count }} 次）</strong>
+            <small>最近催办：{{ clueUrge.lastAt }}（{{ clueUrge.lastBy }}）{{ clueUrge.escalated ? ` · ${clueUrge.escalated}` : '' }}</small>
+          </div>
+        </div>
+        <div v-for="d in clueDirectives" :key="d.id" class="sync-dir">
+          <div class="sd-h"><span><FilePenLine :size="13" />领导批示 · {{ d.user }}</span><small class="num">{{ d.time }}</small></div>
+          <p class="sd-txt">{{ d.text }}</p>
+          <div v-if="d.reply" class="sd-replied">已回传进展（{{ d.replyBy }} {{ d.replyAt }}）：{{ d.reply }}</div>
+          <div v-else class="sd-reply-row">
+            <input v-model="replyDrafts[d.id]" class="input" placeholder="填报核查进展回传驾驶舱…" />
+            <UiButton size="sm" variant="secondary" :icon="Send" :disabled="!(replyDrafts[d.id] || '').trim()" @click="sendDirectiveReply(d.targetId, d.id)">回传</UiButton>
+          </div>
+        </div>
+      </section>
       <section v-if="crossLinks.length" class="block">
         <h4><Link2 :size="14" />跨库关联证据与闭环直达</h4>
         <div class="cl-links">
@@ -117,4 +145,15 @@ dd{margin:2px 0 0;font-size:14px;display:flex;gap:6px;align-items:center;flex-wr
 .disp-pills button{height:30px;padding:0 12px;border-radius:6px;font-size:12.5px;font-weight:600;background:var(--surface);border:1px solid var(--line-2);color:var(--text-2);transition:all 150ms}
 .disp-pills button:hover{border-color:var(--red-line);color:var(--red)}
 .disp-pills button.on{background:var(--red);border-color:var(--red);color:#fff}
+.sync-box{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:var(--r-md);background:var(--cream);border:1px solid var(--gold-line)}
+.sync-urge{display:flex;align-items:flex-start;gap:8px;color:#B45309}
+.sync-urge strong{display:block;font-size:13px}
+.sync-urge small{display:block;font-size:11.5px;opacity:.88}
+.sync-dir{padding:8px 10px;border-radius:8px;background:var(--surface);border:1px solid var(--line);display:flex;flex-direction:column;gap:5px}
+.sd-h{display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:700;color:var(--red)}
+.sd-h span{display:inline-flex;align-items:center;gap:4px}
+.sd-h small{font-weight:500;color:var(--text-3)}
+.sd-txt{margin:0;font-size:13px;line-height:1.55}
+.sd-replied{font-size:12px;color:var(--ok);padding-top:4px;border-top:1px dashed var(--line)}
+.sd-reply-row{display:flex;gap:6px;margin-top:2px}
 </style>

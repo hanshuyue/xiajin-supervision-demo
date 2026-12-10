@@ -13,7 +13,7 @@ import { useSystemStore } from '@/stores/system'
 import { requestDossier } from '@/app/useDossierAgent'
 import { townName } from '@/mock/geo'
 import { addDays } from '@/engines/deadline'
-import { nowText, today } from '@/stores/persist'
+import { today } from '@/stores/persist'
 import { toast } from '@/app/toast'
 
 const props = defineProps<{
@@ -40,19 +40,27 @@ const showDispatchForm = ref(false)
 const assignee = ref('')
 const deadline = ref('')
 const note = ref('')
-const urgedMap = ref<Record<string, string>>({})
+const jointCheck = ref(false)
+const conflictChecked = ref(true)
 const showDirectiveForm = ref(false)
 const directiveText = ref('')
-const directivesMap = ref<Record<string, { text: string; time: string; user: string }>>({})
 const directivePresets = [
   '请于 3 个工作日内核实资金去向与村级决议程序并报结果。',
   '请联合相关业务室调取银行流水及合同原件交叉印证。',
 ]
 
+const deptOptions = computed(() => {
+  const base = ['监督检查室', '第一纪检监察室', '第二纪检监察室', '信访室', '巡察办', '派驻纪检监察组']
+  const townOpt = props.item?.town ? `${townName(props.item.town)}纪委` : ''
+  return townOpt ? [townOpt, ...base] : base
+})
+
 watch(() => props.item?.id, () => {
   showDispatchForm.value = false
   showDirectiveForm.value = false
   directiveText.value = ''
+  jointCheck.value = false
+  conflictChecked.value = true
   if (!props.item) return
   assignee.value = props.item.town ? `${townName(props.item.town)}纪委` : '监督检查室'
   deadline.value = addDays(today(), props.item.level === 'high' ? 7 : 15)
@@ -60,16 +68,21 @@ watch(() => props.item?.id, () => {
 }, { immediate: true })
 
 const existingTask = computed(() => (props.item ? system.taskFor(props.item.id) : undefined))
-const currentUrgedAt = computed(() => existingTask.value ? urgedMap.value[existingTask.value.id] : '')
-const currentDirective = computed(() => props.item ? directivesMap.value[props.item.id] : undefined)
+const currentUrge = computed(() => {
+  if (!props.item) return undefined
+  return existingTask.value ? system.urgeOf(existingTask.value.id, props.item.id) : system.urgeOf(props.item.id)
+})
+const currentDirectives = computed(() => {
+  if (!props.item) return []
+  return existingTask.value ? system.directivesFor(existingTask.value.id, props.item.id) : system.directivesFor(props.item.id)
+})
 
 function urgeExistingTask() {
   if (!existingTask.value) return
   const t = existingTask.value
-  const at = nowText()
-  urgedMap.value[t.id] = at.slice(11, 16)
-  system.log(t.module, '流转', t.id, `驾驶舱原地催办：督促「${t.assignee}」加快核查进度（期限 ${t.deadline}）`)
-  toast(`已向「${t.assignee}」发送催办提醒并写入审计留痕`, 'ok')
+  const overdueDays = t.deadline < today() ? Math.max(1, Math.round((Date.parse(today()) - Date.parse(t.deadline)) / 86400000)) : 0
+  const rec = system.urgeTarget(t.id, { module: t.module, targetLabel: t.title, assignee: t.assignee, overdueDays })
+  toast(`已第 ${rec.count} 次催办「${t.assignee}」${rec.escalated ? `（${rec.escalated}）` : ''}，已同步至任务办理单`, 'ok')
 }
 
 function saveDirective() {
@@ -77,11 +90,11 @@ function saveDirective() {
   const text = directiveText.value.trim()
   if (!text) return
   const mod = props.item.domain === '信访线索' ? 'clues' : props.item.domain === '涉纪舆情' ? 'opinion' : 'supervision'
-  directivesMap.value[props.item.id] = { text, time: nowText().slice(5, 16), user: system.user }
-  system.log(mod, '确认', props.item.id, `领导批示留痕：${text}`)
+  const targetId = existingTask.value?.id || props.item.id
+  system.addDirective(targetId, { module: mod, targetLabel: props.item.title, text })
   showDirectiveForm.value = false
   directiveText.value = ''
-  toast('批示意见已登记留痕', 'ok')
+  toast('领导批示已持久化留痕，并同步推送至办理抽屉', 'ok')
 }
 
 function startDossier() {
@@ -110,13 +123,15 @@ const levelText = computed(() => {
 })
 
 function confirmDispatch() {
-  if (!props.item) return
+  if (!props.item || !conflictChecked.value) return
   const finding = sup.all.find(f => f.id === props.item!.id)
+  const finalAssignee = jointCheck.value ? `${assignee.value.trim() || '监督检查室'}（联合核查）` : (assignee.value.trim() || '监督检查室')
   if (finding) {
     const task = sup.confirm(finding, note.value.trim())
     if (task) {
-      if (assignee.value.trim()) task.assignee = assignee.value.trim()
+      task.assignee = finalAssignee
       if (deadline.value) task.deadline = deadline.value
+      task.jointCheck = jointCheck.value
     }
   } else {
     system.createTask({
@@ -126,12 +141,13 @@ function confirmDispatch() {
       sourceId: props.item.id,
       sourceLabel: `${props.item.domain}疑点`,
       level: props.item.level,
-      assignee: assignee.value.trim() || '监督检查室',
+      assignee: finalAssignee,
       deadline: deadline.value || addDays(today(), 7),
+      jointCheck: jointCheck.value,
     })
   }
   showDispatchForm.value = false
-  toast(`已派发核查督办任务至 ${assignee.value || '监督检查室'}，地图督办光轨已激活`)
+  toast(`已派发核查督办任务至 ${finalAssignee}，地图督办光轨已激活`)
   emit('dispatched', props.item)
 }
 
@@ -206,10 +222,11 @@ function goDetail(path: string) {
             v-if="existingTask.status === '处理中'"
             type="button"
             class="rp-urge-btn"
-            :class="{ done: Boolean(currentUrgedAt) }"
+            :class="{ done: Boolean(currentUrge) }"
+            :title="currentUrge ? `已催办 ${currentUrge.count} 次（最近 ${currentUrge.lastAt.slice(5)}）` : '向承办部门发送催办提醒'"
             @click="urgeExistingTask"
           >
-            <BellRing :size="11" />{{ currentUrgedAt ? '已催办' : '催办' }}
+            <BellRing :size="11" />{{ currentUrge ? `已催${currentUrge.count}次` : '催办' }}
           </button>
           <button type="button" class="rp-link-btn" @click="goDetail(`/home/tasks?id=${existingTask.id}`)">办理 ›</button>
         </div>
@@ -226,20 +243,26 @@ function goDetail(path: string) {
         <div v-else class="rp-form">
           <div class="rp-sec-h"><span>确认派发核查任务</span><small><Clock3 :size="10" />提交即激活地图督办光轨</small></div>
           <label>
-            <span>承办部门</span>
-            <input v-model="assignee" type="text" placeholder="如：东李镇纪委 / 监督检查室" />
+            <span>承办部门（组织选择）</span>
+            <select v-model="assignee">
+              <option v-for="d in deptOptions" :key="d" :value="d">{{ d }}</option>
+            </select>
           </label>
           <label>
             <span>办结时限</span>
             <input v-model="deadline" type="date" />
           </label>
+          <div class="rp-checks">
+            <label class="rp-chk"><input v-model="jointCheck" type="checkbox" /> <span>启动室地联合核查</span></label>
+            <label class="rp-chk"><input v-model="conflictChecked" type="checkbox" /> <span>已核对人员回避要求</span></label>
+          </div>
           <label>
             <span>核查要点</span>
             <textarea v-model="note" rows="2" />
           </label>
           <div class="rp-form-acts">
             <button type="button" class="rp-btn" @click="showDispatchForm = false">取消</button>
-            <button type="button" class="rp-btn pri" @click="confirmDispatch"><Send :size="12" />确认派发</button>
+            <button type="button" class="rp-btn pri" :disabled="!conflictChecked" @click="confirmDispatch"><Send :size="12" />确认派发</button>
           </div>
         </div>
       </template>
@@ -247,13 +270,16 @@ function goDetail(path: string) {
       <div class="rp-quick-row">
         <button type="button" class="rp-btn ai-call" @click="startDossier"><Bot :size="13" />智能全景研判</button>
         <button type="button" class="rp-btn" :class="{ on: showDirectiveForm }" @click="showDirectiveForm = !showDirectiveForm">
-          <FilePenLine :size="13" />{{ currentDirective ? '追加批示' : '领导批示' }}
+          <FilePenLine :size="13" />{{ currentDirectives.length ? `追加批示(${currentDirectives.length})` : '领导批示' }}
         </button>
       </div>
 
-      <div v-if="currentDirective" class="rp-directive-card">
-        <div class="rp-sec-h"><span><FilePenLine :size="11" />最新批示留痕</span><small>{{ currentDirective.user }} · {{ currentDirective.time }}</small></div>
-        <p>{{ currentDirective.text }}</p>
+      <div v-if="currentUrge?.escalated" class="rp-esc-note">{{ currentUrge.escalated }} · 最近催办 {{ currentUrge.lastAt.slice(5) }}</div>
+
+      <div v-for="d in currentDirectives.slice(0, 2)" :key="d.id" class="rp-directive-card">
+        <div class="rp-sec-h"><span><FilePenLine :size="11" />领导批示留痕</span><small>{{ d.user }} · {{ d.time.slice(5) }}</small></div>
+        <p>{{ d.text }}</p>
+        <div v-if="d.reply" class="rp-reply"><b>承办回执（{{ d.replyBy }} {{ d.replyAt?.slice(5) }}）：</b>{{ d.reply }}</div>
       </div>
 
       <div v-if="showDirectiveForm" class="rp-form">
@@ -371,7 +397,16 @@ function goDetail(path: string) {
 .rp-btn.ai-call{background:rgba(184,28,40,.08);border-color:rgba(184,28,40,.28);color:#9E121B}
 .rp-drawer.dark .rp-btn.ai-call{background:rgba(242,207,141,.14);border-color:rgba(242,207,141,.38);color:#F2CF8D}
 .rp-task-acts{display:inline-flex;align-items:center;gap:4px;flex:none}
-.rp-urge-btn{display:inline-flex;align-items:center;gap:3px;height:24px;padding:0 7px;border-radius:5px;background:rgba(217,119,6,.16);border:1px solid rgba(217,119,6,.36);color:#B45309;font-size:11px;font-weight:700;cursor:pointer}
+.rp-urge-btn{display:inline-flex;align-items:center;gap:3px;height:24px;padding:0 7px;border-radius:5px;background:rgba(217,119,6,.16);border:1px solid rgba(217,119,6,.36);color:#B45309;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap;flex:none}
+.rp-link-btn{white-space:nowrap}
+.rp-esc-note{padding:5px 8px;border-radius:6px;background:rgba(220,38,38,.09);border:1px solid rgba(220,38,38,.22);color:#B81C28;font-size:11px;font-weight:600}
+.rp-drawer.dark .rp-esc-note{color:#FCA5A5;background:rgba(239,68,68,.18)}
+.rp-reply{margin-top:5px;padding-top:5px;border-top:1px dashed rgba(202,138,4,.3);font-size:11px;color:#15803D}
+.rp-drawer.dark .rp-reply{color:#6EE7B7}
+.rp-checks{display:flex;flex-direction:column;gap:4px;padding:2px 0}
+.rp-chk{flex-direction:row!important;align-items:center;gap:6px;font-size:11px!important;font-weight:500!important;cursor:pointer}
+.rp-form select{padding:5px 7px;border-radius:5px;border:1px solid rgba(0,0,0,.15);background:#fff;color:#261E1D;font-size:11.5px;font-family:inherit}
+.rp-drawer.dark .rp-form select{background:rgba(10,16,28,.9);border-color:rgba(255,255,255,.16);color:#F1F5FA}
 .rp-urge-btn:hover{background:#D97706;color:#fff}
 .rp-urge-btn.done{background:rgba(35,120,83,.14);border-color:rgba(35,120,83,.3);color:#15803D}
 .rp-drawer.dark .rp-urge-btn{color:#FDBA74;background:rgba(245,158,11,.18);border-color:rgba(245,158,11,.36)}

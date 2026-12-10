@@ -23,7 +23,8 @@ html:has(.cockpit),body:has(.cockpit){overflow:hidden;max-width:100%;scrollbar-g
 .cockpit.cockpit .issue-panel .ip-head p{margin-top:4px;font-size:11px;line-height:1.45}
 .cockpit.cockpit .issue-panel .ip-note{font-size:11px;line-height:1.45;padding:7px 12px}
 
-.cockpit.cockpit .amap-crumb.fullbleed,.cockpit.cockpit .map-arrival.fullbleed,.cockpit.cockpit .offline-status{top:var(--ck-map-top)}
+.cockpit.cockpit .amap-crumb.fullbleed,.cockpit.cockpit .map-arrival.fullbleed{top:var(--ck-map-top)}
+.cockpit.cockpit .offline-status{left:var(--ck-map-left);right:auto;transform:none;top:calc(var(--ck-map-top) + 36px)}
 .cockpit.cockpit .map-arrival.fullbleed{top:calc(var(--ck-map-top) + 34px)}
 .cockpit.cockpit .mini-donut{align-items:center;min-height:80px}
 .cockpit.cockpit .mini-donut ul{gap:2px}
@@ -43,14 +44,18 @@ html:has(.cockpit),body:has(.cockpit){overflow:hidden;max-width:100%;scrollbar-g
 }
 
 @media(max-width:1360px){
-  .cockpit{--ck-left-width:254px;--ck-right-width:268px}
+  .cockpit{--ck-left-width:252px;--ck-right-width:264px}
   .cockpit.cockpit .plaque-copy small{display:none}
   .cockpit.cockpit .ck-plaque{height:38px;margin-top:-4px;padding:0 14px}
-  .cockpit.cockpit .ck-kpi strong{font-size:21px}
+  .cockpit.cockpit .ck-kpis{gap:5px}
+  .cockpit.cockpit .ck-kpi{padding:6px 7px 5px}
+  .cockpit.cockpit .ck-kpi strong{font-size:20px}
+  .cockpit.cockpit .k-head{font-size:11px;gap:3px}
+  .cockpit.cockpit .k-sub,.cockpit.cockpit .k-sub-split{font-size:10.5px}
 }
 
-/* 仅在 1180px 以下分屏/窄屏才折行顶栏 */
-@media(max-width:1180px){
+/* 仅在 1140px 以下极窄分屏才折行顶栏与 KPI */
+@media(max-width:1140px){
   .cockpit.cockpit .ck-head{height:auto;min-height:74px;grid-template-columns:1fr 1fr;grid-template-areas:'brand brand' 'left right';gap:4px 8px;padding:5px 12px}
   .cockpit.cockpit .ck-plaque{grid-area:brand;justify-self:center;margin-top:-5px;height:32px;padding:0 18px;border-radius:0 0 12px 12px}
   .cockpit.cockpit .plaque-copy span{font-size:13.5px}
