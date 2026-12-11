@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import './map-hud.css'
 import { computed, onBeforeUnmount, onMounted, onDeactivated, ref, watch } from 'vue'
-import { Compass, Radio, Layers, RotateCcw, Plus, Minus } from 'lucide-vue-next'
+import { Compass, Radio, Layers, RotateCcw, Plus, Minus, RefreshCw } from 'lucide-vue-next'
 import AmapXiajin, { type AmapLayerMode } from './AmapXiajin.vue'
 import WeatherCanvas from './WeatherCanvas.vue'
 import SolarWeatherHud from './SolarWeatherHud.vue'
@@ -613,12 +613,12 @@ function selectOfflineRisk(item: RiskItem) {
           <path :d="c.d" class="edz-poly" />
         </g>
 
-        <!-- 夏津县最外围柔和光圈（外层羽化光环 + 中层暖金/青光边 + 精准县界） -->
+        <!-- 夏津县最外围赤红流动界圈（长河同款三股沉稳朱砂鎏金流光沿全县轮廓均速巡游） -->
         <g pointer-events="none">
-          <path :d="outlinePath" fill="none" :stroke="isDark ? '#38BDF8' : '#E2AD48'" stroke-width="11" stroke-linejoin="round" :opacity="isDark ? '.38' : '.30'" :filter="`url(#${uid}-outer-halo)`" />
-          <path :d="outlinePath" fill="none" :stroke="isDark ? '#7DD3FC' : '#D98B32'" stroke-width="4.5" stroke-linejoin="round" :opacity="isDark ? '.34' : '.24'" />
-          <path :d="outlinePath" fill="none" :stroke="isDark ? '#67E8F9' : 'var(--map-edge)'" stroke-width="2.4" stroke-linejoin="round" opacity=".92" />
-          <path :d="outlinePath" fill="none" :stroke="isDark ? 'rgba(247,217,152,.78)' : 'rgba(255,244,218,.88)'" stroke-width=".95" stroke-linejoin="round" />
+          <path :d="outlinePath" fill="none" :stroke="isDark ? '#E14A4E' : '#D4573B'" stroke-width="10" stroke-linejoin="round" :opacity="isDark ? '.28' : '.22'" :filter="`url(#${uid}-outer-halo)`" />
+          <path :d="outlinePath" fill="none" :stroke="isDark ? '#F05A5E' : 'var(--map-edge)'" stroke-width="2.4" stroke-linejoin="round" opacity=".82" />
+          <path :d="outlinePath" pathLength="100" fill="none" class="outline-red-flow" />
+          <path :d="outlinePath" pathLength="100" fill="none" class="outline-gold-glint" />
         </g>
 
         <g v-if="layers.radar" pointer-events="none">
@@ -653,10 +653,13 @@ function selectOfflineRisk(item: RiskItem) {
         </g>
 
         <g v-if="!offlineCameraTarget" class="hq-pin" :transform="`translate(${hqPoint[0]},${hqPoint[1]})`" pointer-events="none">
+          <circle r="13.5" class="hq-reticle-outer" />
+          <circle r="9.6" class="hq-reticle-inner" />
           <circle r="10.5" class="hq-halo" />
+          <circle r="10.5" class="hq-halo r2" />
           <circle r="6.2" class="hq-core" />
           <text y="2.6" text-anchor="middle" class="hq-seal">纪</text>
-          <text x="-9.5" y="2.6" text-anchor="end" class="hq-text">县纪委</text>
+          <text x="-11.5" y="2.6" text-anchor="end" class="hq-text">县纪委</text>
         </g>
 
         <g v-if="!offlineFocusedRisk">
@@ -740,6 +743,9 @@ function selectOfflineRisk(item: RiskItem) {
           <button type="button" :class="{ on: mouseRotate }" @click.stop="mouseRotate = !mouseRotate">
             <Compass :size="13" /><span>{{ mouseRotate ? '旋转' : '平移' }}</span>
           </button>
+          <button type="button" :class="{ on: orbiting }" :title="orbiting ? '停止全景缓速环绕' : '开启长河同款全景缓速环绕'" @click.stop="orbiting = !orbiting">
+            <RefreshCw :size="12" :class="{ 'spin-slow': orbiting }" /><span>环绕</span>
+          </button>
           <button type="button" title="还原当前视角" aria-label="还原视角" @click.stop="resetView"><RotateCcw :size="13" /></button>
           <button type="button" title="放大" @click.stop="stepZoom(1)"><Plus :size="13" /></button>
           <button type="button" title="缩小" @click.stop="stepZoom(-1)"><Minus :size="13" /></button>
@@ -813,6 +819,11 @@ function selectOfflineRisk(item: RiskItem) {
 .sandtable.is-dark .cell.sel .cell-poly{stroke:#F2CF8D;stroke-width:1.8}
 .inner-dash{fill:none;stroke:rgba(142,36,41,.52);stroke-width:1;stroke-dasharray:3.6 2.8;stroke-linecap:round;stroke-linejoin:round}
 .sandtable.is-dark .inner-dash{stroke:rgba(242,207,141,.48)}
+.outline-red-flow{stroke:#F03E3E;stroke-width:2.8;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:15 18.333;opacity:.88;animation:outlineRedFlow 16s linear infinite}
+.outline-gold-glint{stroke:#FFE5A3;stroke-width:1.35;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:3.8 29.533;opacity:.92;animation:outlineRedFlow 16s linear infinite}
+.sandtable.is-dark .outline-red-flow{stroke:#FB7185;opacity:.90}
+.sandtable.is-dark .outline-gold-glint{stroke:#FDE68A;opacity:.95}
+@keyframes outlineRedFlow{from{stroke-dashoffset:0}to{stroke-dashoffset:-33.333}}
 .edz-poly{fill:rgba(15,118,110,.08);stroke:rgba(15,118,110,.78);stroke-width:1.15;stroke-dasharray:3 2.4;stroke-linejoin:round;transition:fill 180ms,stroke 180ms}
 .edz-cell.hov .edz-poly,.edz-cell.sel .edz-poly{fill:rgba(15,118,110,.20);stroke:#0F766E;stroke-width:1.6}
 .sandtable.is-dark .edz-poly{fill:rgba(52,211,153,.10);stroke:rgba(52,211,153,.78)}
@@ -839,7 +850,10 @@ function selectOfflineRisk(item: RiskItem) {
 .sandtable.is-dark .arc-flow{stroke:#F2CF8D}
 .sandtable.is-dark .arc-end{fill:#F87171;stroke:#0E1420}
 
-.hq-halo{fill:rgba(184,28,40,.16);stroke:rgba(184,28,40,.48);stroke-width:.9;transform-box:fill-box;transform-origin:center;animation:radarPulse 3s ease-out infinite}
+.hq-reticle-outer{fill:none;stroke:rgba(184,28,40,.46);stroke-width:.85;stroke-dasharray:2.4 2.8;transform-box:fill-box;transform-origin:center;animation:orbitCw 24s linear infinite}
+.hq-reticle-inner{fill:none;stroke:rgba(217,155,67,.65);stroke-width:.85;stroke-dasharray:4.2 3.2;transform-box:fill-box;transform-origin:center;animation:orbitCcw 16s linear infinite}
+.hq-halo{fill:rgba(184,28,40,.14);stroke:rgba(184,28,40,.48);stroke-width:.9;transform-box:fill-box;transform-origin:center;animation:radarPulse 3.2s ease-out infinite}
+.hq-halo.r2{animation-delay:1.6s}
 .hq-core{fill:#B81C28;stroke:#F7D998;stroke-width:1.3}
 .hq-seal{font-size:7.6px;font-weight:700;fill:#FFF7E6;font-family:var(--font-serif)}
 .hq-text{font-size:8.4px;font-weight:700;fill:#9E121C;letter-spacing:.03em;paint-order:stroke;stroke:rgba(255,252,246,.95);stroke-width:2.6px;stroke-linejoin:round}
@@ -914,8 +928,12 @@ function selectOfflineRisk(item: RiskItem) {
 .sandtable.is-dark .hc-seg button.on{background:#B81C28;color:#FFF8EB;box-shadow:inset 0 0 0 1px rgba(242,207,141,.5)}
 
 @keyframes flowDash{from{stroke-dashoffset:48}to{stroke-dashoffset:0}}
+@keyframes spinSlow{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+.spin-slow{animation:spinSlow 6s linear infinite}
+@keyframes orbitCw{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+@keyframes orbitCcw{from{transform:rotate(360deg)}to{transform:rotate(0deg)}}
 @keyframes radarPulse{0%{opacity:.85;transform:scale(.65)}75%{opacity:0;transform:scale(2.1)}100%{opacity:0}}
-@media(prefers-reduced-motion:reduce){.water-flow,.road-flow,.arc-flow,.radar-pulse,.hq-halo{animation:none}}
+@media(prefers-reduced-motion:reduce){.water-flow,.road-flow,.arc-flow,.radar-pulse,.hq-halo,.hq-reticle-outer,.hq-reticle-inner,.outline-red-flow,.outline-gold-glint{animation:none}}
 @media(max-width:1100px){.sandtable.fullbleed .st-stage{padding:80px 24px 80px}}
 .offline-risk-pt{cursor:pointer}.orp-ring{fill:rgba(225,29,72,.2);stroke:#E11D48;stroke-width:.9}.orp-dot{fill:#E11D48;stroke:#FFF7E6;stroke-width:1}.offline-risk-pt.sel .orp-dot{fill:#F59E0B}
 .offline-status{position:absolute;left:12px;top:12px;z-index:6;padding:5px 10px;border-radius:7px;background:var(--surface);border:1px solid var(--red-line);color:var(--red);font-size:12px;pointer-events:none}.sandtable.fullbleed .offline-status{left:360px;top:162px}.offline-group{cursor:pointer;outline:none}.offline-group:focus-visible rect{stroke-width:2}

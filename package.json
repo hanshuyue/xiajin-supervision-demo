@@ -6,6 +6,9 @@
   "scripts": {
     "start": "powershell -NoProfile -File scripts/start-dev.ps1",
     "start:lan": "powershell -NoProfile -File scripts/start-dev.ps1 -Lan",
+    "restart": "powershell -NoProfile -File scripts/start-dev.ps1 -Restart",
+    "restart:lan": "powershell -NoProfile -File scripts/start-dev.ps1 -Restart -Lan",
+    "stop": "powershell -NoProfile -File scripts/start-dev.ps1 -Stop",
     "dev:lan": "vite --host 0.0.0.0",
     "dev": "vite --host 127.0.0.1",
     "build": "vue-tsc -b && vite build",

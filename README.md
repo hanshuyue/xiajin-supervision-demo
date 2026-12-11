@@ -15,7 +15,7 @@ npm install
 npm run dev
 ```
 
-Windows 下可运行 `npm start` 在后台启动，启动入口会验证页面响应，并避免重复启动。日志保存在 `output/dev-server.log` 和 `output/dev-server-error.log`。需要查看前台实时日志时仍可使用 `npm run dev`。
+Windows 下可运行 `npm start` 在后台启动，启动入口会验证页面响应并避免重复启动；修改配置或需强制重启可执行 `npm run restart`（或 `npm run restart:lan`），停止服务可执行 `npm run stop`。日志保存在 `output/dev-server.log` 和 `output/dev-server-error.log`。需要查看前台实时日志时仍可使用 `npm run dev`。
 
 仓库中的 `.env` 已包含共享高德网页地图 Key 与配套校验码，拉取代码后运行上述命令即可使用真实地图，无需复制原开发机器的 `.env.local`。需要联网加载地图。只有网页地图配置随代码分发，大模型网关与服务端密钥仍由各自的本地配置或服务器环境提供。
 

@@ -38,17 +38,17 @@ html:has(.cockpit),body:has(.cockpit){overflow:hidden;max-width:100%;scrollbar-g
 
 /* 1440px 主流汇报屏保持单行礼仪顶栏（不折行！） */
 @media(max-width:1520px){
-  .cockpit.cockpit .ck-plaque{padding:0 16px}
-  .cockpit.cockpit .plaque-copy span{font-size:14.5px;letter-spacing:.05em}
+  .cockpit.cockpit .ck-plaque{padding:0 16px 0 12px}
+  .cockpit.cockpit .plaque-title{font-size:14.5px;letter-spacing:.05em}
   .cockpit.cockpit .hide-md{display:none}
 }
 
 @media(max-width:1360px){
   .cockpit{--ck-left-width:252px;--ck-right-width:264px}
-  .cockpit.cockpit .plaque-copy small{display:none}
-  .cockpit.cockpit .ck-plaque{height:38px;margin-top:-4px;padding:0 14px}
-  .cockpit.cockpit .ck-kpis{gap:5px}
-  .cockpit.cockpit .ck-kpi{padding:6px 7px 5px}
+  .cockpit.cockpit .ck-plaque{height:36px;padding:0 14px 0 10px}
+  .cockpit.cockpit .plaque-title{font-size:13.5px;gap:6px}
+  .cockpit.cockpit .ck-kpis{gap:6px}
+  .cockpit.cockpit .ck-kpi{padding:6px 8px 5px}
   .cockpit.cockpit .ck-kpi strong{font-size:20px}
   .cockpit.cockpit .k-head{font-size:11px;gap:3px}
   .cockpit.cockpit .k-sub,.cockpit.cockpit .k-sub-split{font-size:10.5px}
@@ -56,9 +56,9 @@ html:has(.cockpit),body:has(.cockpit){overflow:hidden;max-width:100%;scrollbar-g
 
 /* 仅在 1140px 以下极窄分屏才折行顶栏与 KPI */
 @media(max-width:1140px){
-  .cockpit.cockpit .ck-head{height:auto;min-height:74px;grid-template-columns:1fr 1fr;grid-template-areas:'brand brand' 'left right';gap:4px 8px;padding:5px 12px}
-  .cockpit.cockpit .ck-plaque{grid-area:brand;justify-self:center;margin-top:-5px;height:32px;padding:0 18px;border-radius:0 0 12px 12px}
-  .cockpit.cockpit .plaque-copy span{font-size:13.5px}
+  .cockpit.cockpit .ck-head{height:auto;min-height:76px;grid-template-columns:1fr 1fr;grid-template-areas:'brand brand' 'left right';gap:5px 8px;padding:6px 12px}
+  .cockpit.cockpit .ck-plaque{grid-area:brand;justify-self:center;height:34px;padding:0 16px 0 11px;border-radius:10px}
+  .cockpit.cockpit .plaque-title{font-size:13.5px}
   .cockpit.cockpit .ck-hl{grid-area:left}
   .cockpit.cockpit .ck-hr{grid-area:right}
   .cockpit.cockpit .ck-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}

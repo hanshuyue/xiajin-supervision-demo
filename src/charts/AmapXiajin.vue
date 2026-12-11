@@ -2,12 +2,12 @@
 import './map-hud.css'
 import { fitProjectedMap } from './map-screen-fit'
 import { computed, onActivated, onBeforeUnmount, onMounted, onDeactivated, ref, watch } from 'vue'
-import { Radio, LoaderCircle, ChevronRight, MapPin, Layers, RotateCcw, Plus, Minus, Compass } from 'lucide-vue-next'
+import { Radio, LoaderCircle, ChevronRight, MapPin, Layers, RotateCcw, Plus, Minus, Compass, RefreshCw } from 'lucide-vue-next'
 import { loadAmap } from '@/app/amap'
 import { towns, divisionLabel, townName } from '@/mock/geo'
 import {
   countyOutlineLngLat, internalBordersLngLat, townPolygonsLngLat,
-  townLayoutLngLat, townLabelOffsetLngLat, XIAJIN_HQ_LNGLAT,
+  townLayoutLngLat, townLabelOffsetLngLat, waterwaysLngLat, XIAJIN_HQ_LNGLAT, XIAJIN_HQ_ADDRESS,
   type MapPoint,
 } from '@/mock/xiajin-map'
 import {
@@ -127,10 +127,8 @@ const layers = ref({
   borders: true,
   heat: props.defaultHeat,
   arcs: props.autoArcs,
-  radar: props.autoRadar || props.fullbleed,
+  radar: props.autoRadar,
   rivers: true,
-  pulseRoads: props.fullbleed,
-  hqRadar: true,
   pins: true,
   riskPoints: true,
   placeNames: showPlaceNames.value,
@@ -212,10 +210,11 @@ let internalBorderDark: boolean | null = null
 let lastFeaturesKey = ''
 let heatPolygons: any[] = []
 let markerOverlays: any[] = []
+let riverLabelMarkers: any[] = []
 let riskPointMarkers: any[] = []
 let focusRing: any = null
 let hqMarker: any = null
-let orbitTimer: number | null = null
+let orbitRaf = 0
 let interactTimer: number | null = null
 const mapInteracting = ref(false)
 
@@ -337,8 +336,8 @@ function moveCamera(
   const step = (now: number) => {
     if (disposing || !map) { cameraAnimRaf = 0; return }
     const raw = Math.min(1, (now - start) / duration)
-    // 三次平滑缓入缓出（丝滑起飞 + 温柔落位，零弹跳）
-    const t = raw < 0.5 ? 4 * raw * raw * raw : 1 - Math.pow(-2 * raw + 2, 3) / 2
+    // 四次平滑缓入缓出（仿长河丝滑航拍弧线：柔和起飞 + 沉稳落位，零弹跳）
+    const t = raw < 0.5 ? 8 * raw * raw * raw * raw : 1 - Math.pow(-2 * raw + 2, 4) / 2
     const curLng = fromCenter[0] + (toCenter[0] - fromCenter[0]) * t
     const curLat = fromCenter[1] + (toCenter[1] - fromCenter[1]) * t
     const curZ = fromZoom + (zoom - fromZoom) * t
@@ -596,8 +595,6 @@ function syncWebglFx() {
     pillars: layers.value.radar,
     arcs: layers.value.arcs,
     rivers: layers.value.rivers,
-    pulseRoads: layers.value.pulseRoads,
-    hqRadar: layers.value.hqRadar,
   })
   buildingGl.setDynamicFx(beacons, arcs)
 }
@@ -641,11 +638,11 @@ function redrawOverlays() {
     map.add(countyBackdrop)
   }
 
-  // 1. 夏津县外轮廓礼仪微光环 + 精准外轮廓线
+  // 1. 夏津县外轮廓礼仪微光环 + 精准赤红县界（与底层 GPU 环县朱砂流光带同频叠映）
   const haloOpts = {
-    strokeColor: dark ? '#38BDF8' : '#D99B43',
-    strokeWeight: 6.5,
-    strokeOpacity: dark ? 0.28 : 0.24,
+    strokeColor: dark ? '#E24A4A' : '#CC3B32',
+    strokeWeight: 6.2,
+    strokeOpacity: dark ? 0.24 : 0.20,
   }
   if (countyHalo) {
     countyHalo.setOptions(haloOpts)
@@ -663,9 +660,9 @@ function redrawOverlays() {
   }
 
   const borderOpts = {
-    strokeColor: dark ? '#67E8F9' : '#B8232A',
-    strokeWeight: 2.4,
-    strokeOpacity: 0.96,
+    strokeColor: dark ? '#F05A5E' : '#B8232A',
+    strokeWeight: 2.1,
+    strokeOpacity: dark ? 0.84 : 0.78,
   }
   if (countyBorder) {
     countyBorder.setOptions(borderOpts)
@@ -881,9 +878,31 @@ function redrawOverlays() {
     }
   }
 
-  // 6. 县纪委监委监督中心小印点（点击丝滑飞回县纪委视角）
-  const hqHtml = `<div class="amap-hq-pin ${dark ? 'dark' : ''} ${props.cameraScope === 'hq' && !props.selected ? 'active' : ''}" title="点击聚焦夏津县纪委监委监督中心"><span class="ah-seal">纪</span><span class="ah-txt">县纪委</span></div>`
+  // 6b. 水系雅致测绘微标（随动态水系图层显示，宣瓷水蓝斜体微字，不遮挡镇街）
+  clearList(riverLabelMarkers)
+  if (layers.value.rivers && !focusedRisk.value) {
+    for (const ww of waterwaysLngLat) {
+      const mid = ww.points[Math.floor(ww.points.length / 2)]
+      if (!mid) continue
+      const shortName = ww.name.replace(/（.*$/, '')
+      const html = `<span class="amap-river-lbl ${dark ? 'dark' : ''}">${escapeHtml(shortName)}</span>`
+      const mk = new AMapRef.Marker({
+        position: mid,
+        content: html,
+        anchor: 'center',
+        zIndex: 72,
+        bubble: true,
+      })
+      riverLabelMarkers.push(mk)
+    }
+    if (riverLabelMarkers.length) map.add(riverLabelMarkers)
+  }
+
+  // 6. 县纪委监委监督中心印点（真实地址：银城街道花园街49号，点击丝滑飞回聚焦）
+  const showAddr = props.cameraScope === 'hq' && !props.selected
+  const hqHtml = `<div class="amap-hq-pin ${dark ? 'dark' : ''} ${showAddr ? 'active' : ''}" title="${escapeHtml(XIAJIN_HQ_ADDRESS)} · 点击聚焦夏津县纪委监委"><span class="ah-seal">纪</span><span class="ah-wrap"><span class="ah-txt">县纪委</span>${showAddr ? '<small class="ah-addr">花园街49号</small>' : ''}</span></div>`
   if (hqMarker) {
+    hqMarker.setPosition?.(XIAJIN_HQ_LNGLAT)
     hqMarker.setContent(hqHtml)
   } else {
     hqMarker = new AMapRef.Marker({
@@ -1009,14 +1028,24 @@ watch(
 watch([() => props.selected, () => props.selectedVillage, () => props.focusedRiskId, () => props.cameraScope], () => syncScopeCamera(false, true), { flush: 'post' })
 
 watch(orbiting, on => {
-  if (orbitTimer) { clearInterval(orbitTimer); orbitTimer = null }
-  if (!on || !map) return
-  let rot = Number(map.getRotation?.() || 0)
-  orbitTimer = window.setInterval(() => {
-    if (!map) return
-    rot = (rot + 0.55) % 360
-    map.setRotation(rot, true)
-  }, 60)
+  if (orbitRaf) { window.cancelAnimationFrame(orbitRaf); orbitRaf = 0 }
+  if (!on || !map || typeof window.requestAnimationFrame !== 'function') return
+  let rot = normalizeBearing(Number(map.getRotation?.() ?? cameraBearing.value))
+  let lastTs = performance.now()
+  let lastPush = 0
+  const tickOrbit = (now: number) => {
+    if (!orbiting.value || disposing || !map) { orbitRaf = 0; return }
+    orbitRaf = window.requestAnimationFrame(tickOrbit)
+    const dt = Math.min(0.1, Math.max(0, (now - lastTs) * 0.001))
+    lastTs = now
+    rot = normalizeBearing(rot + dt * 2.8)
+    cameraBearing.value = rot
+    if (now - lastPush >= 32) {
+      lastPush = now
+      map.setRotation(rot, true)
+    }
+  }
+  orbitRaf = window.requestAnimationFrame(tickOrbit)
 })
 
 onMounted(() => {
@@ -1034,7 +1063,7 @@ onBeforeUnmount(() => {
   stopViewportObserver?.()
   unbindMouseCamera?.()
   if (interactTimer) clearTimeout(interactTimer)
-  if (orbitTimer) clearInterval(orbitTimer)
+  if (orbitRaf) { window.cancelAnimationFrame(orbitRaf); orbitRaf = 0 }
   if (buildingGl) { buildingGl.destroy(); buildingGl = null }
   if (map) { map.destroy(); map = null }
   countyBackdrop = null
@@ -1185,6 +1214,9 @@ onBeforeUnmount(() => {
           <button type="button" :class="{ on: mouseRotate }" :title="mouseRotate ? '当前左键旋转，点击切回左键平移' : '当前左键平移，点击切换左键旋转'" @click.stop="mouseRotate = !mouseRotate">
             <Compass :size="13" /><span>{{ mouseRotate ? '旋转' : '平移' }}</span>
           </button>
+          <button type="button" :class="{ on: orbiting }" :title="orbiting ? '停止全景缓速环绕' : '开启长河同款全景缓速环绕'" @click.stop="orbiting = !orbiting">
+            <RefreshCw :size="12" :class="{ 'spin-slow': orbiting }" /><span>环绕</span>
+          </button>
           <button type="button" title="还原当前视角" aria-label="还原视角" @click.stop="resetView"><RotateCcw :size="13" /></button>
           <button type="button" title="放大" @click.stop="changeZoom(1)"><Plus :size="13" /></button>
           <button type="button" title="缩小" @click.stop="changeZoom(-1)"><Minus :size="13" /></button>
@@ -1205,7 +1237,6 @@ onBeforeUnmount(() => {
         <div v-if="!compact" class="map-settings-row"><span class="map-settings-label">图层显示</span>
         <div class="hl-layers">
           <button type="button" :class="{ on: layers.rivers }" :aria-pressed="layers.rivers" @click="layers.rivers = !layers.rivers"><i class="d-riv" />动态水系</button>
-          <button type="button" :class="{ on: layers.pulseRoads }" :aria-pressed="layers.pulseRoads" @click="layers.pulseRoads = !layers.pulseRoads"><i class="d-dat" />数据光脉</button>
           <button type="button" :class="{ on: layers.buildings }" :aria-pressed="layers.buildings" @click="layers.buildings = !layers.buildings"><i class="d-bld" />建筑绿植</button>
           <button type="button" :class="{ on: layers.borders }" :aria-pressed="layers.borders" @click="layers.borders = !layers.borders"><i class="d-bdr" />浮雕界线</button>
           <button type="button" :class="{ on: layers.riskPoints }" :aria-pressed="layers.riskPoints" @click="layers.riskPoints = !layers.riskPoints"><i class="d-pt" />疑点标位</button>
@@ -1297,7 +1328,9 @@ onBeforeUnmount(() => {
 .amap-wrap.is-dark .hl-layers button{background:rgba(255,255,255,.06);color:#94A3B8}
 .amap-wrap.is-dark .hl-layers button.on{background:rgba(242,207,141,.18);border-color:rgba(242,207,141,.45);color:#F8FAFC}
 .hl-layers i{width:6px;height:6px;border-radius:50%}
-.d-bld{background:#0F766E}.d-bdr{background:#9E2429}.d-heat{background:#EF4444}.d-arc{background:#D97706}.d-rad{background:#F97316}.d-pt{background:#E11D48}.d-riv{background:#0EA5E9}.d-dat{background:#EAB308}
+.d-bld{background:#0F766E}.d-bdr{background:#9E2429}.d-heat{background:#EF4444}.d-arc{background:#D97706}.d-rad{background:#F97316}.d-pt{background:#E11D48}.d-riv{background:#0EA5E9}
+:deep(.amap-river-lbl){display:inline-block;font-family:var(--font-serif);font-style:italic;font-size:10.5px;font-weight:600;letter-spacing:.14em;color:#276D86;opacity:.82;pointer-events:none;white-space:nowrap;text-shadow:0 0 4px rgba(255,253,249,.95),0 0 8px rgba(255,253,249,.9)}
+:deep(.amap-river-lbl.dark){color:#7DD3FC;opacity:.78;text-shadow:0 0 4px rgba(6,12,24,.95),0 0 8px rgba(6,12,24,.9)}
 
 /* 原创数字孪生景框 + 实时方位罗盘与姿态微码 */
 .dt-reticle{position:absolute;left:var(--ck-map-left,20px);right:var(--ck-map-right,20px);top:var(--ck-map-top,156px);bottom:var(--ck-attribution-bottom,106px);z-index:5;pointer-events:none}
@@ -1395,14 +1428,18 @@ onBeforeUnmount(() => {
 :deep(.amap-risk-pin.focused::after){border-top-color:#96111B}
 :deep(.amap-risk-pin.focused .rp-dot i){background:#F7D998}
 
-/* 县纪委监督中心小印点 */
-:deep(.amap-hq-pin){display:inline-flex;align-items:center;gap:4px;background:transparent;white-space:nowrap;pointer-events:auto;cursor:pointer;transition:transform 180ms}
-:deep(.amap-hq-pin:hover),:deep(.amap-hq-pin.active){transform:scale(1.08)}
-:deep(.ah-seal){position:relative;width:18px;height:18px;border-radius:50%;background:linear-gradient(135deg,#C91519,#8E1019);border:1.4px solid #F7D998;box-shadow:0 2px 6px rgba(130,12,20,.42);display:inline-flex;align-items:center;justify-content:center;font-family:var(--font-serif);font-size:10px;font-weight:700;color:#FFF6DF;flex:none}
+/* 县纪委监督中心印点（花园街49号） */
+:deep(.amap-hq-pin){display:inline-flex;align-items:center;gap:5px;background:transparent;white-space:nowrap;pointer-events:auto;cursor:pointer;transition:transform 180ms}
+:deep(.amap-hq-pin:hover),:deep(.amap-hq-pin.active){transform:scale(1.06)}
+:deep(.ah-seal){position:relative;width:19px;height:19px;border-radius:50%;background:linear-gradient(135deg,#C91519,#8E1019);border:1.5px solid #F7D998;box-shadow:0 2px 7px rgba(130,12,20,.44);display:inline-flex;align-items:center;justify-content:center;font-family:var(--font-serif);font-size:10px;font-weight:700;color:#FFF6DF;flex:none}
 :deep(.ah-seal::after){content:"";position:absolute;inset:-4px;border-radius:50%;border:1px solid rgba(201,21,25,.48);animation:pinRipple 3s ease-out infinite}
+:deep(.ah-wrap){display:inline-flex;flex-direction:column;line-height:1.15}
 :deep(.ah-txt){font-size:10.5px;font-weight:700;letter-spacing:.03em;color:#9B111C;text-shadow:0 0 3px rgba(255,253,249,.98),0 0 6px rgba(255,253,249,.94),0 1px 2px rgba(255,253,249,.96)}
+:deep(.ah-addr){font-size:9px;font-weight:600;color:#6E4B45;letter-spacing:.01em;text-shadow:0 0 3px rgba(255,253,249,.98),0 0 5px rgba(255,253,249,.94)}
 :deep(.amap-hq-pin.dark .ah-txt){color:#F7D998;text-shadow:0 0 3px rgba(6,10,20,.96),0 0 6px rgba(0,0,0,.92)}
-
+:deep(.amap-hq-pin.dark .ah-addr){color:#CBD5E1;text-shadow:0 0 3px rgba(6,10,20,.96),0 0 5px rgba(0,0,0,.92)}
+.spin-slow{animation:amapSpin 6s linear infinite}
+@keyframes amapSpin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
 @keyframes pinRipple{0%{opacity:.78;transform:scale(.82)}80%{opacity:0;transform:scale(1.85)}100%{opacity:0}}
 .amap-wrap :deep(.amap-issue-group){display:flex;align-items:center;gap:6px;min-height:28px;padding:4px 8px;background:#fffdfb;border:1px solid #b81c28;border-radius:7px;box-shadow:0 3px 10px #84202024;color:#8f1822;font:600 12px var(--font);white-space:nowrap}.amap-wrap :deep(.amap-issue-group b){background:#b81c28;color:white;border-radius:4px;padding:1px 5px;font-size:11px}.amap-wrap :deep(.amap-issue-group:hover){background:#fff0ed}.hud-bar{gap:8px}.hl-head,.hl-ramp{font-size:12px}
 .amap-wrap.is-dark :deep(.amap-logo){background:rgba(255,255,255,.82);padding:2px 5px;border-radius:4px;box-shadow:0 2px 6px rgba(0,0,0,.35)}

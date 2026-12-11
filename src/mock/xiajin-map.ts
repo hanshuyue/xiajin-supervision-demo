@@ -20,9 +20,10 @@ export const MAP_H = 350
 export const SVG_BOUNDS = { minX: 22, maxX: 458, minY: 20, maxY: 326 } as const
 export const GEO_BOUNDS = REAL_GEO_BOUNDS
 
-/** 夏津县几何中心、县城核心坐标及省级经济开发区坐标（GCJ-02） */
+/** 夏津县几何中心、县纪委监委真实坐标（银城街道花园街49号，高德 PlaceSearch GCJ-02 核验）及省级经济开发区坐标 */
 export const XIAJIN_CENTER: MapPoint = [116.015, 37.012]
-export const XIAJIN_HQ_LNGLAT: MapPoint = [116.003816, 36.950501]
+export const XIAJIN_HQ_LNGLAT: MapPoint = [116.013001, 36.95478]
+export const XIAJIN_HQ_ADDRESS = '山东省德州市夏津县银城街道花园街49号（锦纺街与体育街交叉口西北100米）'
 export const XIAJIN_EDZ_LNGLAT: MapPoint = [116.05581, 36.97725]
 
 /** 将 480×350 画布坐标还原为夏津县真实 GCJ-02 [lng, lat] 坐标 */

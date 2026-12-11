@@ -7,7 +7,7 @@
  *   3) 全缩放叠加夏津县界低矮浮雕边 + 最外围 720m 贴地柔和羽化光圈（fxType = 4）及可选波纹/飞线。
  */
 import { towns } from '@/mock/geo'
-import { countyOutlineLngLat, waterwaysLngLat, trunkRoadsLngLat, XIAJIN_CENTER, XIAJIN_HQ_LNGLAT, type MapPoint } from '@/mock/xiajin-map'
+import { countyOutlineLngLat, waterwaysLngLat, XIAJIN_CENTER, XIAJIN_HQ_LNGLAT, type MapPoint } from '@/mock/xiajin-map'
 import { getXiajinScene, type BuildingFootprint, type LandscapeZone, type TreeClusterPoint } from '@/mock/xiajin-buildings'
 
 export interface RiskBeaconInput {
@@ -33,6 +33,9 @@ const BLD_VERT_SRC = `
   uniform mat4 uMVP;
   uniform float uHeightScale;
   uniform float uTownState[15];
+  uniform vec2 uWaveOrigin;
+  uniform float uWaveRadius;
+  uniform float uWaveActive;
 
   varying vec3 vNorm;
   varying vec3 vMeta;
@@ -40,6 +43,7 @@ const BLD_VERT_SRC = `
   varying vec2 vWorldXY;
   varying float vTownState;
   varying float vBldTint;
+  varying float vWaveDist;
 
   float getTownState(int idx) {
     for (int i = 0; i < 15; i++) {
@@ -50,6 +54,16 @@ const BLD_VERT_SRC = `
 
   void main() {
     float z = aPos.z * uHeightScale;
+    float wDist = length(aPos.xy - uWaveOrigin);
+    vWaveDist = wDist;
+    if (uWaveActive > 0.5) {
+      float kindF = floor(aMeta.y + 0.5);
+      // 建筑与树阵随长河同款晨光扫楼波自花园街49号向外柔和苏醒，湖泊绿地台基保持贴地不动
+      if (kindF < 4.5 || kindF > 6.5) {
+        float passed = 1.0 - smoothstep(uWaveRadius - 680.0, uWaveRadius + 160.0, wDist);
+        z *= mix(0.28, 1.0, passed);
+      }
+    }
     int tIdx = int(aMeta.z + 0.5);
     vNorm = aNorm;
     vMeta = aMeta;
@@ -69,6 +83,7 @@ const BLD_FRAG_SRC = `
   varying vec2 vWorldXY;
   varying float vTownState;
   varying float vBldTint;
+  varying float vWaveDist;
 
   uniform float uDark;
   uniform float uFogAmount;
@@ -76,6 +91,8 @@ const BLD_FRAG_SRC = `
   uniform float uHasSelection;
   uniform float uFocusedBuilding;
   uniform float uTime;
+  uniform float uWaveRadius;
+  uniform float uWaveActive;
 
   void main() {
     float hRatio = vMeta.x;
@@ -96,14 +113,18 @@ const BLD_FRAG_SRC = `
         vec3 gB = isDark ? vec3(0.15, 0.28, 0.24) : vec3(0.85, 0.91, 0.80);
         lCol = mix(gA, gB, vBldTint) * mix(0.84, 1.0, norm.z);
       } else if (kind == 6) {
-        // 惠津湖 / 九龙口 / 龙湖实时微风波光水面
-        float w1 = sin(vWorldXY.x * 0.032 + vWorldXY.y * 0.022 - uTime * 2.1);
-        float w2 = sin(vWorldXY.x * 0.018 - vWorldXY.y * 0.036 + uTime * 1.45);
-        float shimmer = smoothstep(0.45, 0.98, 0.5 + 0.5 * (w1 * 0.6 + w2 * 0.4));
-        float caustics = smoothstep(0.76, 1.0, abs(sin((vWorldXY.x + vWorldXY.y) * 0.055 - uTime * 2.6)));
-        vec3 wBase = isDark ? vec3(0.06, 0.24, 0.42) : vec3(0.28, 0.66, 0.80);
-        vec3 wHi = isDark ? vec3(0.26, 0.72, 0.88) : vec3(0.74, 0.94, 0.98);
-        lCol = mix(wBase, wHi, shimmer * (isDark ? 0.52 : 0.46)) + (isDark ? vec3(0.18, 0.56, 0.72) : vec3(0.22, 0.34, 0.38)) * caustics * 0.45;
+        // 惠津湖 / 滨水景观（融合长河水系多向风斑波纹与太阳碎金微光）
+        float gust = 0.5 + 0.5 * sin(vWorldXY.x * 0.008 + vWorldXY.y * 0.006 + uTime * 0.28);
+        vec2 wp = vWorldXY * 0.022 + vec2(gust * 0.45, sin(vWorldXY.x * 0.012 + gust * 1.4) * 0.35);
+        float longWave = sin(dot(wp, vec2(0.52, 1.31)) - uTime * 0.85);
+        float crossWave = sin(dot(wp, vec2(-1.48, 2.55)) + longWave * 0.85 + uTime * 1.12);
+        float capillary = sin(dot(wp, vec2(1.87, 4.86)) + crossWave * 1.05 - uTime * 1.55);
+        float waveMix = 0.42 * longWave + 0.34 * crossWave + 0.24 * capillary;
+        float windPatch = 0.5 + 0.5 * sin(vWorldXY.x * 0.015 - vWorldXY.y * 0.011 + uTime * 0.34);
+        float streak = smoothstep(0.42, 0.92, 0.5 + 0.5 * waveMix) * smoothstep(0.38, 0.84, windPatch);
+        vec3 wBase = isDark ? vec3(0.06, 0.24, 0.42) : vec3(0.26, 0.63, 0.78);
+        vec3 wHi = isDark ? vec3(0.28, 0.74, 0.90) : vec3(0.76, 0.94, 0.98);
+        lCol = mix(wBase, wHi, clamp((0.5 + 0.5 * waveMix) * (isDark ? 0.46 : 0.40) + streak * 0.38, 0.0, 0.88));
       } else if (kind == 7) {
         vec3 sh = isDark ? vec3(0.11, 0.26, 0.20) : vec3(0.24, 0.48, 0.31);
         vec3 hi = isDark ? vec3(0.26, 0.50, 0.37) : vec3(0.46, 0.70, 0.48);
@@ -126,8 +147,11 @@ const BLD_FRAG_SRC = `
     }
 
     float sideTone = 0.52 + 0.25 * norm.x - 0.18 * norm.y;
-    float ao = mix(0.78, 1.0, clamp(hRatio, 0.0, 1.0));
+    // 长河同款接地接触阴影（Contact AO）与细腻玻璃层纹
+    float ao = mix(0.72, 1.0, smoothstep(0.0, 0.34, clamp(hRatio, 0.0, 1.0)));
     float bldTint = vBldTint;
+    float floorSine = abs(sin(vWorldZ * 0.55));
+    float floorBand = smoothstep(0.84, 0.96, floorSine);
 
     vec3 roofCol;
     vec3 wallA;
@@ -185,27 +209,37 @@ const BLD_FRAG_SRC = `
     } else if (isSlope) {
       col = mix(wallA, roofCol, clamp(0.52 + 0.32 * norm.x + 0.24 * norm.z, 0.0, 1.0));
     } else {
-      col = mix(wallB, wallA, clamp(sideTone, 0.0, 1.0)) * ao;
+      vec3 wallGrad = mix(wallB, wallA, clamp(sideTone * 0.68 + pow(clamp(hRatio, 0.0, 1.0), 0.76) * 0.32, 0.0, 1.0));
+      wallGrad = mix(wallGrad, isDark ? roofCol : wallA * 0.92, floorBand * (isDark ? 0.24 : 0.14));
+      col = wallGrad * ao;
       // 顶层女儿墙与县纪委呼吸鎏金檐口
       if (hRatio > 0.90) {
         float rim = smoothstep(0.90, 1.0, hRatio);
         float hqBreath = kind == 3 ? (0.72 + 0.28 * sin(uTime * 2.4)) : 1.0;
         vec3 rimCol = kind == 3 ? vec3(0.98, 0.84, 0.48) * hqBreath : roofCol;
-        col = mix(col, rimCol, rim * (kind == 3 ? 0.88 : (isDark ? 0.46 : 0.36)));
+        col = mix(col, rimCol, rim * (kind == 3 ? 0.88 : (isDark ? 0.48 : 0.38)));
       }
-      // 夜景细腻暖金窗光（无逐层细格建模，轻量流畅）
-      if (isDark && vWorldZ > 14.0 && hRatio > 0.14 && hRatio < 0.88) {
-        float litBand = step(0.62, fract(vWorldZ * 0.18));
-        float litDot = step(0.56, fract((vWorldXY.x + vWorldXY.y) * 0.045));
+      // 夜景细腻暖金窗光（融合长河晶格楼层光带）
+      if (isDark && vWorldZ > 12.0 && hRatio > 0.14 && hRatio < 0.89) {
+        float litBand = step(0.60, fract(vWorldZ * 0.18));
+        float litDot = step(0.54, fract((vWorldXY.x + vWorldXY.y) * 0.045));
         vec3 winCol = kind == 2 ? vec3(0.42, 0.84, 0.78) : vec3(0.96, 0.83, 0.56);
-        col += winCol * litBand * litDot * 0.20;
+        col += winCol * litBand * litDot * 0.22;
       }
+    }
+
+    // 指挥中心入场晨光波峰（自花园街49号辐射全城）
+    if (uWaveActive > 0.5) {
+      float wDelta = (vWaveDist - uWaveRadius) / 180.0;
+      float wRing = exp(-(wDelta * wDelta));
+      vec3 waveCol = isDark ? vec3(0.95, 0.80, 0.48) : vec3(0.98, 0.84, 0.52);
+      col = mix(col, waveCol, wRing * (isRoof ? 0.36 : 0.24));
     }
 
     // 选中镇街仅做柔和象牙金提亮，不再给高危镇街压大红屋顶色块
     if (tState > 1.5) {
       vec3 focusTint = isDark ? vec3(0.95, 0.83, 0.58) : vec3(0.99, 0.94, 0.84);
-      col = mix(col, focusTint, isRoof ? 0.14 : 0.08);
+      col = mix(col, focusTint, isRoof ? 0.16 : 0.10);
     }
 
     if (uFogAmount > 0.01) {
@@ -217,10 +251,10 @@ const BLD_FRAG_SRC = `
       vec3 fCol = isRoof ? vec3(0.76, 0.20, 0.23) : mix(col, vec3(0.92, 0.80, 0.54), hRatio > 0.86 ? 0.72 : 0.20);
       col = mix(col, fCol, isRoof ? 0.86 : 0.64);
     }
-    // 选中特定镇街时，其余镇街仅柔和降饱和度，保持 100% 不透明以杜绝深度穿帮并走 GPU 高速不透明通路
+    // 选中特定镇街时，其余镇街柔和退晕降饱和度，保持 100% 不透明以杜绝深度穿帮
     if (uHasSelection > 0.5 && tState < 1.5 && uFocusedBuilding < 0.5) {
       vec3 muted = isDark ? vec3(0.11, 0.16, 0.24) : vec3(0.84, 0.85, 0.83);
-      col = mix(col, muted, 0.28);
+      col = mix(col, muted, 0.38);
     }
     gl_FragColor = vec4(col, uOpacity);
   }
@@ -254,6 +288,7 @@ const FX_FRAG_SRC = `
 
   uniform float uTime;
   uniform float uDark;
+  uniform float uZoom;
 
   void main() {
     float t = vFx.x;
@@ -263,82 +298,109 @@ const FX_FRAG_SRC = `
     float alpha = vColor.a;
 
     if (fxType == 0) {
-      // 3D 县界发光光幕围栏 + 双道相向流光巡航星轨
-      float baseRim = smoothstep(0.18, 0.0, t);
-      float fade = pow(1.0 - clamp(t, 0.0, 1.0), 1.55);
-      float scan = 0.84 + 0.16 * sin(t * 14.0 - uTime * 2.2 + phase * 6.28);
-      float comet1 = exp(-fract(uTime * 0.11 - phase) * 18.0);
-      float comet2 = exp(-fract(uTime * 0.11 + 0.5 - phase) * 18.0);
-      float tracer = max(comet1, comet2);
-      vec3 rimGold = uDark > 0.5 ? vec3(0.55, 0.96, 1.0) : vec3(1.0, 0.88, 0.56);
-      col = mix(col, rimGold, clamp(baseRim * 0.55 + tracer * 0.85, 0.0, 1.0));
-      alpha = alpha * (fade * scan + baseRim * 0.48 + tracer * 0.82);
-    } else if (fxType == 1) {
-      // 3D 垂直风险能量光柱：底实顶虚 + 向上流动脉冲光纹
-      float fade = pow(1.0 - clamp(t, 0.0, 1.0), 1.45);
-      float pulse = 0.70 + 0.30 * sin(t * 12.0 - uTime * 3.8 + phase);
-      float core = smoothstep(0.18, 0.0, t);
-      col = mix(col, vec3(1.0, 0.94, 0.76), core * 0.65);
-      alpha = alpha * (fade * pulse + core * 0.36);
+      // 长河同款 3D 县界柔和羽化光幕：贴地清晰赤红边线 + 向上柔退 + 三股沉稳巡游鎏金波峰
+      float baseRim = smoothstep(0.12, 0.0, t);
+      float fade = pow(1.0 - clamp(t, 0.0, 1.0), 2.55);
+      float p1 = fract(phase * 3.0 - uTime * 0.068);
+      float pulse = exp(-pow((p1 - 0.94) / 0.042, 2.0)) + pow(p1, 4.2) * (1.0 - smoothstep(0.94, 1.0, p1)) * 0.65;
+      pulse = clamp(pulse, 0.0, 1.2) * (0.45 + 0.55 * smoothstep(0.38, 0.0, t));
+      vec3 flowCol = uDark > 0.5 ? vec3(0.98, 0.78, 0.48) : vec3(0.96, 0.36, 0.24);
+      col = mix(col, flowCol, min(0.82, pulse * 0.72));
+      col = mix(col, vec3(1.0, 0.92, 0.70), baseRim * (0.36 + pulse * 0.45));
+      alpha = alpha * (fade * (0.62 + pulse * 0.48) + baseRim * (0.38 + pulse * 0.42));
     } else if (fxType == 2) {
-      // 地面脉冲扩散波纹环（t 为径向 0..1）
-      float wave = fract(t * 2.0 - uTime * 0.55 + phase);
-      float ring = smoothstep(0.72, 0.94, wave) * (1.0 - smoothstep(0.94, 1.0, wave));
+      // 地面细纹脉冲扩散波纹环（克制纤细，无垂直大光柱）
+      float wave = fract(t * 2.0 - uTime * 0.42 + phase);
+      float ring = smoothstep(0.74, 0.94, wave) * (1.0 - smoothstep(0.94, 1.0, wave));
       float outerFade = (1.0 - t) * smoothstep(0.08, 0.24, t);
       float edge = smoothstep(0.86, 0.96, t) * (1.0 - smoothstep(0.96, 1.0, t));
-      alpha = alpha * (ring * outerFade * 1.45 + edge * 0.55);
+      alpha = alpha * (ring * outerFade * 1.35 + edge * 0.5);
     } else if (fxType == 4) {
-      // 县域最外围贴地柔和光圈
-      float innerRim = smoothstep(0.18, 0.0, t);
-      float softHalo = pow(1.0 - clamp(t, 0.0, 1.0), 1.85);
+      // 县域最外围贴地柔和光圈（与三股环县赤金波峰同频呼吸）
+      float innerRim = smoothstep(0.20, 0.0, t);
+      float softHalo = pow(1.0 - clamp(t, 0.0, 1.0), 1.95);
       float outerRing = smoothstep(0.56, 0.64, t) * (1.0 - smoothstep(0.64, 0.74, t));
-      col = mix(col, vec3(1.0, 0.94, 0.76), innerRim * 0.58);
-      alpha = alpha * (softHalo * 0.92 + innerRim * 0.55 + outerRing * 0.32);
+      float p1 = fract(phase * 3.0 - uTime * 0.068);
+      float trail = pow(p1, 4.0) * (1.0 - smoothstep(0.95, 1.0, p1));
+      float nose = exp(-pow((p1 - 0.96) / 0.032, 2.0));
+      vec3 glowRed = uDark > 0.5 ? vec3(0.96, 0.40, 0.34) : vec3(0.88, 0.24, 0.22);
+      col = mix(col, glowRed, innerRim * (0.35 + trail * 0.55));
+      col = mix(col, vec3(1.0, 0.90, 0.68), innerRim * nose * 0.76);
+      alpha = alpha * (softHalo * (0.76 + trail * 0.36) + innerRim * (0.46 + trail * 0.62) + outerRing * 0.24);
     } else if (fxType == 5) {
-      // 动态流光河流水系（t 为沿河进度 0..N，phase 为横断面 0..1）
+      // 自然宣瓷青绿动态河流水系（长河多向风斑波纹 + 细腻顺流微光）
       float across = clamp(phase, 0.0, 1.0);
-      float bankSoft = smoothstep(0.0, 0.22, across) * smoothstep(1.0, 0.78, across);
+      float bankSoft = smoothstep(0.0, 0.28, across) * smoothstep(1.0, 0.72, across);
       float centerChannel = sin(across * 3.14159);
-      float ripple1 = 0.5 + 0.5 * sin(t * 18.0 - uTime * 3.1 + sin(across * 6.283) * 1.4);
-      float ripple2 = 0.5 + 0.5 * sin(t * 31.0 - uTime * 4.4 - across * 5.0);
-      float streamGlow = pow(max(0.0, sin(t * 7.5 - uTime * 2.3 + across * 2.2)), 6.0) * centerChannel;
-      float comet = exp(-fract(uTime * 0.24 - fract(t * 0.35)) * 11.0) * centerChannel;
-      vec3 deepWater = uDark > 0.5 ? vec3(0.04, 0.36, 0.58) : vec3(0.11, 0.54, 0.72);
-      vec3 brightFlow = uDark > 0.5 ? vec3(0.42, 0.95, 1.0) : vec3(0.76, 0.97, 0.99);
+      float ripple1 = 0.5 + 0.5 * sin(t * 20.0 - uTime * 1.85 + sin(across * 6.283) * 1.2);
+      float ripple2 = 0.5 + 0.5 * sin(t * 34.0 - uTime * 2.65 - across * 4.5);
+      float windPatch = 0.5 + 0.5 * sin(t * 7.5 - uTime * 0.55 + across * 2.1);
+      float silkWave = pow(max(0.0, sin(t * 9.0 - uTime * 1.45 + across * 1.8)), 5.0) * centerChannel * (0.55 + 0.45 * windPatch);
+      vec3 deepWater = uDark > 0.5 ? vec3(0.07, 0.30, 0.48) : vec3(0.24, 0.62, 0.76);
+      vec3 lightWave = uDark > 0.5 ? vec3(0.36, 0.78, 0.90) : vec3(0.76, 0.94, 0.97);
       col = mix(deepWater, col, 0.45 + 0.35 * centerChannel);
-      col = mix(col, brightFlow, clamp(ripple1 * 0.26 + ripple2 * 0.16 + streamGlow * 0.62 + comet * 0.72, 0.0, 1.0));
-      alpha = alpha * bankSoft * (0.76 + 0.24 * centerChannel + comet * 0.28);
+      col = mix(col, lightWave, clamp(ripple1 * 0.22 + ripple2 * 0.14 + silkWave * 0.46, 0.0, 0.88));
+      alpha = alpha * bankSoft * (0.68 + 0.22 * centerChannel);
     } else if (fxType == 6) {
-      // 县纪委中枢「鄃城清风」旋转雷达扫描扇面 + 同心刻度环（t=径向 0..1, phase=极角 0..2π）
-      float r = clamp(t, 0.0, 1.0);
-      float ang = phase;
-      float sweepAng = mod(uTime * 0.95, 6.28318);
-      float diff = mod(sweepAng - ang + 6.28318, 6.28318);
-      float sector = exp(-diff * 2.6) * smoothstep(0.05, 0.22, r) * (1.0 - smoothstep(0.88, 1.0, r));
-      float ringA = smoothstep(0.95, 0.985, r) * (1.0 - smoothstep(0.985, 1.0, r));
-      float ringB = smoothstep(0.60, 0.625, r) * (1.0 - smoothstep(0.625, 0.65, r));
-      float ringC = smoothstep(0.30, 0.325, r) * (1.0 - smoothstep(0.325, 0.35, r));
-      float pulseRing = smoothstep(0.76, 0.95, fract(r * 1.4 - uTime * 0.38)) * (1.0 - r);
-      float rings = ringA * 0.95 + ringB * 0.45 + ringC * 0.4 + pulseRing * 0.5;
-      vec3 sweepCol = uDark > 0.5 ? vec3(0.98, 0.85, 0.52) : vec3(0.84, 0.22, 0.24);
-      col = mix(col, sweepCol, clamp(sector * 0.8 + ringA * 0.6, 0.0, 1.0));
-      alpha = alpha * clamp(sector * 0.52 + rings, 0.0, 1.0);
+      // 最外围红线专属环县流光丝带：三股沉稳朱砂鎏金流光沿全县边界无缝均速巡游（近景自动收束）
+      float across = clamp(t, 0.0, 1.0);
+      float edgePow = mix(1.45, 6.0, clamp((uZoom - 10.6) / 4.2, 0.0, 1.0));
+      float core = pow(max(0.0, sin(across * 3.14159)), edgePow);
+      float p1 = fract(phase * 3.0 - uTime * 0.068);
+      float tail = pow(p1, 4.0) * (1.0 - smoothstep(0.95, 1.0, p1));
+      float nose = exp(-pow((p1 - 0.96) / 0.028, 2.0));
+      float micro = 0.90 + 0.10 * sin(phase * 56.54867 - uTime * 1.8);
+      vec3 baseRed = uDark > 0.5 ? vec3(0.84, 0.24, 0.28) : vec3(0.76, 0.14, 0.18);
+      vec3 flowVermilion = uDark > 0.5 ? vec3(1.0, 0.42, 0.34) : vec3(0.96, 0.28, 0.22);
+      vec3 giltTip = vec3(1.0, 0.91, 0.66);
+      col = mix(baseRed, flowVermilion, min(1.0, tail * 0.92 + nose * 0.45));
+      col = mix(col, giltTip, nose * (0.65 + 0.35 * core));
+      alpha = alpha * core * (0.30 * micro + tail * 0.72 + nose * 0.48);
     } else if (fxType == 7) {
-      // 县域监督数据流光干道（汇聚向县纪委中枢）
-      float pulseA = exp(-fract(uTime * 0.36 - t + phase) * 14.0);
-      float pulseB = exp(-fract(uTime * 0.36 + 0.5 - t + phase) * 14.0);
-      float stream = max(pulseA, pulseB);
-      vec3 gold = uDark > 0.5 ? vec3(0.45, 0.94, 1.0) : vec3(0.96, 0.72, 0.24);
-      col = mix(col, gold, stream * 0.85);
-      alpha = alpha * (0.14 + stream * 0.88) * smoothstep(0.0, 0.05, t) * (1.0 - smoothstep(0.95, 1.0, t));
+      // 县纪委监委（花园街49号）贴地双环逆向旋转罗盘准星 + 双波同心扩散涟漪（长河同款无高光柱精雕设计）
+      vec2 uv = vec2(t, phase) * 2.0 - 1.0;
+      float r = length(uv);
+      if (r > 1.0) discard;
+      float ang = r > 0.002 ? atan(uv.y, uv.x) : 0.0;
+
+      // 外圈 36 刻度顺时针慢旋 + 扫掠校位弧
+      float aOuter = ang + uTime * 0.18;
+      float tickCos = cos(aOuter * 36.0);
+      float outerTicks = smoothstep(0.78, 0.92, tickCos) * smoothstep(0.78, 0.81, r) * (1.0 - smoothstep(0.87, 0.895, r));
+      float arcAngle = mod(aOuter + 6.283185, 6.283185);
+      float outerArc = smoothstep(0.0, 0.28, arcAngle) * (1.0 - smoothstep(1.45, 1.95, arcAngle)) * smoothstep(0.90, 0.92, r) * (1.0 - smoothstep(0.945, 0.97, r));
+
+      // 内圈 12 节逆时针细虚线环
+      float aInner = ang - uTime * 0.26;
+      float innerDash = smoothstep(0.28, 0.58, cos(aInner * 12.0)) * smoothstep(0.54, 0.565, r) * (1.0 - smoothstep(0.59, 0.615, r));
+
+      // 双层交错向外扩散的贴地水波涟漪
+      float w1 = fract(uTime * 0.30);
+      float w2 = fract(uTime * 0.30 + 0.5);
+      float rr1 = mix(0.24, 0.96, w1);
+      float rr2 = mix(0.24, 0.96, w2);
+      float rp1 = (1.0 - smoothstep(0.0, 0.036, abs(r - rr1))) * (1.0 - w1) * 0.72;
+      float rp2 = (1.0 - smoothstep(0.0, 0.036, abs(r - rr2))) * (1.0 - w2) * 0.72;
+
+      float coreGlow = exp(-r * r * 6.5) * 0.32;
+      vec3 crimsonCol = uDark > 0.5 ? vec3(0.95, 0.34, 0.36) : vec3(0.82, 0.15, 0.19);
+      vec3 giltCol = vec3(0.97, 0.82, 0.48);
+
+      float goldWeight = clamp(outerTicks + innerDash * 0.85 + coreGlow * 0.6, 0.0, 1.0);
+      col = mix(crimsonCol, giltCol, goldWeight);
+      alpha = alpha * (outerTicks * 0.68 + outerArc * 0.78 + innerDash * 0.62 + rp1 + rp2 + coreGlow);
     } else {
-      // 3D 空间抛物线流光督办飞线（t 为 0 起点 -> 1 终点）
-      float head = fract(uTime * 0.42 + phase);
-      float dist = fract(head - t);
-      float comet = exp(-dist * 9.0);
-      float baseLine = 0.28;
-      col = mix(col, vec3(1.0, 0.97, 0.82), comet * 0.88);
-      alpha = alpha * (baseLine + comet * 0.95) * smoothstep(0.0, 0.06, t) * (1.0 - smoothstep(0.94, 1.0, t));
+      // 长河同款双彗星反相巡航督办弧线（t 为 0 起点 -> 1 终点）
+      float head1 = fract(uTime * 0.28 + phase);
+      float dist1 = fract(head1 - t);
+      float comet1 = exp(-dist1 * 9.5);
+      float head2 = fract(head1 + 0.5);
+      float dist2 = fract(head2 - t);
+      float comet2 = exp(-dist2 * 11.5) * 0.62;
+      float comet = max(comet1, comet2);
+      float baseLine = 0.24;
+      col = mix(col, vec3(1.0, 0.96, 0.82), clamp(comet * 0.86, 0.0, 1.0));
+      alpha = alpha * (baseLine + comet * 0.92) * smoothstep(0.0, 0.06, t) * (1.0 - smoothstep(0.94, 1.0, t));
     }
 
     if (alpha < 0.008) discard;
@@ -384,7 +446,7 @@ export interface AmapBuildingLayerHandle {
   setAppearance: (dark: boolean, fogAmount?: number) => void
   setVisible: (v: boolean) => void
   setFocusedBuilding: (building: BuildingFootprint | null) => void
-  setFxOptions: (opts: { wall?: boolean; pillars?: boolean; arcs?: boolean; rivers?: boolean; pulseRoads?: boolean; hqRadar?: boolean }) => void
+  setFxOptions: (opts: { wall?: boolean; pillars?: boolean; arcs?: boolean; rivers?: boolean }) => void
   setDynamicFx: (beacons: RiskBeaconInput[], arcs: ArcTargetInput[]) => void
   setTownStates: (selectedId: string, highIds: Set<string>) => void
   sync: (dark: boolean, fogAmount: number, selectedId: string, highIds: Set<string>, visible: boolean) => void
@@ -689,7 +751,7 @@ export function createAmapBuildingLayer(
   const FX_FLOATS = 10
   let fxBeacons: RiskBeaconInput[] = []
   let fxArcs: ArcTargetInput[] = []
-  let fxOpts = { wall: true, pillars: true, arcs: true, rivers: true, pulseRoads: true, hqRadar: true }
+  let fxOpts = { wall: true, pillars: true, arcs: true, rivers: true }
   let fxVertCount = 0
   let fxDirty = true
   let fxData = new Float32Array(0)
@@ -704,27 +766,38 @@ export function createAmapBuildingLayer(
       verts.push(x, y, z, r, g, b, a, t, fxType, phase)
     }
 
-    // 1. 夏津县界低矮金属浮雕界边（fxType = 0）+ 最外围贴地柔和光圈（fxType = 4）
+    // 1. 夏津县界低矮金属浮雕界边（fxType = 0）+ 最外围贴地柔和光圈（fxType = 4）+ 外圈红线环绕流光带（fxType = 6）
     if (fxOpts.wall && borderWorldPts.length > 2) {
-      const wallH = 62
+      const wallH = 68
       const [wr, wg, wb, wa] = dark
-        ? [0.36, 0.82, 0.94, 0.40] // 深色大屏：青金流光浮雕边
-        : [0.80, 0.30, 0.24, 0.28] // 真实日景：朱砂鎏金浮雕边
+        ? [0.86, 0.28, 0.30, 0.42] // 深色大屏：赤金浮雕边
+        : [0.80, 0.24, 0.22, 0.34] // 真实日景：朱砂鎏金浮雕边
       const [hr, hg, hb, ha] = dark
-        ? [0.30, 0.82, 0.98, 0.62] // 深色最外围清透青金光圈
-        : [0.90, 0.64, 0.22, 0.54] // 日景最外围温润鎏金光圈
+        ? [0.86, 0.32, 0.32, 0.54] // 深色最外围赤金微光圈
+        : [0.88, 0.56, 0.26, 0.50] // 日景最外围温润朱金光圈
+      const [fr, fg, fb, fa] = dark
+        ? [0.94, 0.32, 0.32, 0.92]
+        : [0.84, 0.18, 0.20, 0.90]
 
-      // 计算县界外法线（先用有向面积确定多边形绕向，确保光圈始终严格朝夏津县外围扩散）
+      // 计算县界外法线与按真实弧长归一化的周长相位（确保流动速度全程丝滑均匀）
       const n = borderWorldPts.length
       let signedArea = 0
+      const perimLens: number[] = [0]
+      let totalPerim = 0
       for (let i = 0; i < n; i++) {
         const a = borderWorldPts[i]!
         const b = borderWorldPts[(i + 1) % n]!
         signedArea += a[0] * b[1] - b[0] * a[1]
+        totalPerim += Math.hypot(b[0] - a[0], b[1] - a[1])
+        perimLens.push(totalPerim)
       }
+      const safePerim = Math.max(1, totalPerim)
       const outSign = signedArea >= 0 ? 1 : -1
-      const haloW = 720
+      const haloW = 660
+      const ribbonHalfW = 148
       const outPts: [number, number][] = new Array(n)
+      const ribOutPts: [number, number][] = new Array(n)
+      const ribInPts: [number, number][] = new Array(n)
       for (let i = 0; i < n; i++) {
         const prev = borderWorldPts[(i - 1 + n) % n]!
         const curr = borderWorldPts[i]!
@@ -738,6 +811,8 @@ export function createAmapBuildingLayer(
         const nl = Math.hypot(nx, ny) || 1
         nx /= nl; ny /= nl
         outPts[i] = [curr[0] + nx * haloW, curr[1] + ny * haloW]
+        ribOutPts[i] = [curr[0] + nx * ribbonHalfW, curr[1] + ny * ribbonHalfW]
+        ribInPts[i] = [curr[0] - nx * ribbonHalfW, curr[1] - ny * ribbonHalfW]
       }
 
       for (let i = 0; i < n; i++) {
@@ -746,25 +821,54 @@ export function createAmapBuildingLayer(
         const b = borderWorldPts[i2]!
         const ao = outPts[i]!
         const bo = outPts[i2]!
-        const ph = i / n
-        // 低矮浮雕边墙
-        pushFx(a[0], a[1], 0, wr, wg, wb, wa, 0, 0, ph)
-        pushFx(b[0], b[1], 0, wr, wg, wb, wa, 0, 0, ph)
-        pushFx(b[0], b[1], wallH, wr, wg, wb, wa, 1, 0, ph)
+        const ro0 = ribOutPts[i]!
+        const ro1 = ribOutPts[i2]!
+        const ri0 = ribInPts[i]!
+        const ri1 = ribInPts[i2]!
+        const ph0 = perimLens[i]! / safePerim
+        const ph1 = perimLens[i + 1]! / safePerim
 
-        pushFx(a[0], a[1], 0, wr, wg, wb, wa, 0, 0, ph)
-        pushFx(b[0], b[1], wallH, wr, wg, wb, wa, 1, 0, ph)
-        pushFx(a[0], a[1], wallH, wr, wg, wb, wa, 1, 0, ph)
+        // 低矮浮雕边墙
+        pushFx(a[0], a[1], 0, wr, wg, wb, wa, 0, 0, ph0)
+        pushFx(b[0], b[1], 0, wr, wg, wb, wa, 0, 0, ph1)
+        pushFx(b[0], b[1], wallH, wr, wg, wb, wa, 1, 0, ph1)
+
+        pushFx(a[0], a[1], 0, wr, wg, wb, wa, 0, 0, ph0)
+        pushFx(b[0], b[1], wallH, wr, wg, wb, wa, 1, 0, ph1)
+        pushFx(a[0], a[1], wallH, wr, wg, wb, wa, 1, 0, ph0)
 
         // 最外围向外羽化的贴地光圈带
-        pushFx(a[0], a[1], 3, hr, hg, hb, ha, 0, 4, ph)
-        pushFx(b[0], b[1], 3, hr, hg, hb, ha, 0, 4, ph)
-        pushFx(bo[0], bo[1], 3, hr, hg, hb, ha, 1, 4, ph)
+        pushFx(a[0], a[1], 3, hr, hg, hb, ha, 0, 4, ph0)
+        pushFx(b[0], b[1], 3, hr, hg, hb, ha, 0, 4, ph1)
+        pushFx(bo[0], bo[1], 3, hr, hg, hb, ha, 1, 4, ph1)
 
-        pushFx(a[0], a[1], 3, hr, hg, hb, ha, 0, 4, ph)
-        pushFx(bo[0], bo[1], 3, hr, hg, hb, ha, 1, 4, ph)
-        pushFx(ao[0], ao[1], 3, hr, hg, hb, ha, 1, 4, ph)
+        pushFx(a[0], a[1], 3, hr, hg, hb, ha, 0, 4, ph0)
+        pushFx(bo[0], bo[1], 3, hr, hg, hb, ha, 1, 4, ph1)
+        pushFx(ao[0], ao[1], 3, hr, hg, hb, ha, 1, 4, ph0)
+
+        // 最外围红线专属环县朱砂流光丝带（骑跨县界中线，柔边羽化）
+        pushFx(ri0[0], ri0[1], 4.5, fr, fg, fb, fa, 0, 6, ph0)
+        pushFx(ro0[0], ro0[1], 4.5, fr, fg, fb, fa, 1, 6, ph0)
+        pushFx(ro1[0], ro1[1], 4.5, fr, fg, fb, fa, 1, 6, ph1)
+
+        pushFx(ri0[0], ri0[1], 4.5, fr, fg, fb, fa, 0, 6, ph0)
+        pushFx(ro1[0], ro1[1], 4.5, fr, fg, fb, fa, 1, 6, ph1)
+        pushFx(ri1[0], ri1[1], 4.5, fr, fg, fb, fa, 0, 6, ph1)
       }
+    }
+
+    // 1b. 县纪委监委监督中心（花园街49号）贴地双环逆向罗盘准星与双波涟漪（fxType = 7）
+    if (hqWorld[0] !== 0 || hqWorld[1] !== 0) {
+      const span = 260
+      const [hx, hy] = hqWorld
+      const [hr, hg, hb, ha] = dark ? [0.95, 0.42, 0.38, 0.90] : [0.82, 0.18, 0.22, 0.84]
+      pushFx(hx - span, hy - span, 4.2, hr, hg, hb, ha, 0, 7, 0)
+      pushFx(hx + span, hy - span, 4.2, hr, hg, hb, ha, 1, 7, 0)
+      pushFx(hx + span, hy + span, 4.2, hr, hg, hb, ha, 1, 7, 1)
+
+      pushFx(hx - span, hy - span, 4.2, hr, hg, hb, ha, 0, 7, 0)
+      pushFx(hx + span, hy + span, 4.2, hr, hg, hb, ha, 1, 7, 1)
+      pushFx(hx - span, hy + span, 4.2, hr, hg, hb, ha, 0, 7, 1)
     }
 
     // 2. 地面细纹脉冲扩散波纹环（fxType = 2，去掉刺眼垂直大光柱）
@@ -786,7 +890,7 @@ export function createAmapBuildingLayer(
             : [0.84, 0.56, 0.20, focused ? 0.66 : 0.40]
 
         const ph = (bi * 0.73) % 6.28
-        const ringR = focused ? 170 : 300
+        const ringR = focused ? 170 : 280
         for (let s = 0; s < RING_SEG; s++) {
           const a0 = (s / RING_SEG) * Math.PI * 2
           const a1 = ((s + 1) / RING_SEG) * Math.PI * 2
@@ -794,28 +898,10 @@ export function createAmapBuildingLayer(
           pushFx(cx + Math.cos(a0) * ringR, cy + Math.sin(a0) * ringR, 3, r, g, b, a, 1, 2, ph)
           pushFx(cx + Math.cos(a1) * ringR, cy + Math.sin(a1) * ringR, 3, r, g, b, a, 1, 2, ph)
         }
-
-        // 纤巧立体 3D 风险信标光柱（fxType = 1，十字交叉面立面饱满）
-        const pillarW = focused ? 18 : 34
-        const pillarH = focused ? 140 : 210 * bk.heightWeight
-        const pa = focused ? 0.62 : 0.44
-        pushFx(cx - pillarW, cy, 4, r, g, b, pa, 0, 1, ph)
-        pushFx(cx + pillarW, cy, 4, r, g, b, pa, 0, 1, ph)
-        pushFx(cx + pillarW, cy, pillarH, r, g, b, pa, 1, 1, ph)
-        pushFx(cx - pillarW, cy, 4, r, g, b, pa, 0, 1, ph)
-        pushFx(cx + pillarW, cy, pillarH, r, g, b, pa, 1, 1, ph)
-        pushFx(cx - pillarW, cy, pillarH, r, g, b, pa, 1, 1, ph)
-
-        pushFx(cx, cy - pillarW, 4, r, g, b, pa, 0, 1, ph)
-        pushFx(cx, cy + pillarW, 4, r, g, b, pa, 0, 1, ph)
-        pushFx(cx, cy + pillarW, pillarH, r, g, b, pa, 1, 1, ph)
-        pushFx(cx, cy - pillarW, 4, r, g, b, pa, 0, 1, ph)
-        pushFx(cx, cy + pillarW, pillarH, r, g, b, pa, 1, 1, ph)
-        pushFx(cx, cy - pillarW, pillarH, r, g, b, pa, 1, 1, ph)
       }
     }
 
-    // 2b. 夏津县五大动态流光河流水系（fxType = 5，平滑样条细分 + GPU 顺流波光）
+    // 2b. 夏津县五大自然宣瓷青绿动态河流水系（fxType = 5，平滑样条 + 柔和流动水波）
     if (fxOpts.rivers) {
       const catmullSubdivide = (pts: [number, number][], sub = 6): [number, number][] => {
         if (pts.length < 2) return pts
@@ -836,12 +922,12 @@ export function createAmapBuildingLayer(
         return out
       }
 
-      const [rr, rg, rb, ra] = dark ? [0.16, 0.78, 0.94, 0.84] : [0.22, 0.72, 0.86, 0.78]
+      const [rr, rg, rb, ra] = dark ? [0.16, 0.62, 0.78, 0.72] : [0.30, 0.70, 0.82, 0.68]
       for (const ww of waterwaysLngLat) {
         const rawW: [number, number][] = customCoords.lngLatsToCoords(ww.points) || []
         const pts = catmullSubdivide(rawW, 5)
         if (pts.length < 2) continue
-        const halfW = ww.widthM * 0.5
+        const halfW = ww.widthM * 0.44
         let accLen = 0
         const lens: number[] = [0]
         for (let i = 1; i < pts.length; i++) {
@@ -864,64 +950,13 @@ export function createAmapBuildingLayer(
           const u0 = (lens[i]! / totalLen) * 3.0 * ww.speed
           const u1 = (lens[i + 1]! / totalLen) * 3.0 * ww.speed
           const l0 = leftPts[i]!, r0 = rightPts[i]!, l1 = leftPts[i + 1]!, r1 = rightPts[i + 1]!
-          pushFx(l0[0], l0[1], 4, rr, rg, rb, ra, u0, 5, 0)
-          pushFx(r0[0], r0[1], 4, rr, rg, rb, ra, u0, 5, 1)
-          pushFx(r1[0], r1[1], 4, rr, rg, rb, ra, u1, 5, 1)
+          pushFx(l0[0], l0[1], 3, rr, rg, rb, ra, u0, 5, 0)
+          pushFx(r0[0], r0[1], 3, rr, rg, rb, ra, u0, 5, 1)
+          pushFx(r1[0], r1[1], 3, rr, rg, rb, ra, u1, 5, 1)
 
-          pushFx(l0[0], l0[1], 4, rr, rg, rb, ra, u0, 5, 0)
-          pushFx(r1[0], r1[1], 4, rr, rg, rb, ra, u1, 5, 1)
-          pushFx(l1[0], l1[1], 4, rr, rg, rb, ra, u1, 5, 0)
-        }
-      }
-    }
-
-    // 2c. 县纪委中枢「鄃城清风」旋转雷达扫描环（近景 480m + 县域 2400m 双层仪式环）
-    if (fxOpts.hqRadar) {
-      const SEG = 40
-      const ringsCfg = [
-        { rad: 480, alpha: dark ? 0.56 : 0.44 },
-        { rad: 2450, alpha: dark ? 0.28 : 0.20 },
-      ]
-      const [qr, qg, qb] = dark ? [0.95, 0.80, 0.46] : [0.78, 0.16, 0.20]
-      for (const cfg of ringsCfg) {
-        for (let s = 0; s < SEG; s++) {
-          const a0 = (s / SEG) * Math.PI * 2
-          const a1 = ((s + 1) / SEG) * Math.PI * 2
-          const midA = (a0 + a1) * 0.5
-          pushFx(hqWorld[0], hqWorld[1], 5, qr, qg, qb, cfg.alpha, 0, 6, midA)
-          pushFx(hqWorld[0] + Math.cos(a0) * cfg.rad, hqWorld[1] + Math.sin(a0) * cfg.rad, 5, qr, qg, qb, cfg.alpha, 1, 6, a0)
-          pushFx(hqWorld[0] + Math.cos(a1) * cfg.rad, hqWorld[1] + Math.sin(a1) * cfg.rad, 5, qr, qg, qb, cfg.alpha, 1, 6, a1)
-        }
-      }
-    }
-
-    // 2d. 县域核心干道「监督数据流光脉络」（fxType = 7）
-    if (fxOpts.pulseRoads) {
-      const [dr, dg, db, da] = dark ? [0.28, 0.78, 0.96, 0.72] : [0.82, 0.36, 0.16, 0.56]
-      const roadW = 34
-      for (let ri = 0; ri < trunkRoadsLngLat.length; ri++) {
-        const pts: [number, number][] = customCoords.lngLatsToCoords(trunkRoadsLngLat[ri]!) || []
-        if (pts.length < 2) continue
-        const ph = (ri * 0.21) % 1
-        let acc = 0
-        const lens = [0]
-        for (let i = 1; i < pts.length; i++) {
-          acc += Math.hypot(pts[i]![0] - pts[i - 1]![0], pts[i]![1] - pts[i - 1]![1])
-          lens.push(acc)
-        }
-        const total = Math.max(1, acc)
-        for (let i = 0; i < pts.length - 1; i++) {
-          const a = pts[i]!, b = pts[i + 1]!
-          const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1
-          const nx = -dy / l * roadW, ny = dx / l * roadW
-          const t0 = lens[i]! / total, t1 = lens[i + 1]! / total
-          pushFx(a[0] - nx, a[1] - ny, 6, dr, dg, db, da, t0, 7, ph)
-          pushFx(a[0] + nx, a[1] + ny, 6, dr, dg, db, da, t0, 7, ph)
-          pushFx(b[0] + nx, b[1] + ny, 6, dr, dg, db, da, t1, 7, ph)
-
-          pushFx(a[0] - nx, a[1] - ny, 6, dr, dg, db, da, t0, 7, ph)
-          pushFx(b[0] + nx, b[1] + ny, 6, dr, dg, db, da, t1, 7, ph)
-          pushFx(b[0] - nx, b[1] - ny, 6, dr, dg, db, da, t1, 7, ph)
+          pushFx(l0[0], l0[1], 3, rr, rg, rb, ra, u0, 5, 0)
+          pushFx(r1[0], r1[1], 3, rr, rg, rb, ra, u1, 5, 1)
+          pushFx(l1[0], l1[1], 3, rr, rg, rb, ra, u1, 5, 0)
         }
       }
     }
@@ -941,13 +976,13 @@ export function createAmapBuildingLayer(
 
         const px = -dy / dist
         const py = dx / dist
-        const ribbonW = target.level === 'focus' ? 32 : Math.max(36, Math.min(72, dist * 0.0042))
-        const peakZ = Math.max(180, Math.min(1150, dist * 0.105))
+        const ribbonW = target.level === 'focus' ? 22 : Math.max(16, Math.min(34, dist * 0.0022))
+        const peakZ = Math.max(140, Math.min(920, dist * 0.088))
         const [r, g, b, a] = target.level === 'focus'
-          ? [0.92, 0.24, 0.22, 0.96]
+          ? [0.88, 0.28, 0.24, 0.90]
           : dark
-            ? [0.98, 0.84, 0.48, 0.95]
-            : [0.78, 0.14, 0.18, 0.92]
+            ? [0.95, 0.81, 0.50, 0.86]
+            : [0.78, 0.42, 0.18, 0.82]
         const ph = (ai * 0.29) % 1
 
         for (let s = 0; s < SEG; s++) {
@@ -1009,21 +1044,29 @@ export function createAmapBuildingLayer(
   let uHasSelLoc: WebGLUniformLocation | null = null
   let uFocusedBuildingLoc: WebGLUniformLocation | null = null
   let uBldTimeLoc: WebGLUniformLocation | null = null
+  let uWaveOriginLoc: WebGLUniformLocation | null = null
+  let uWaveRadiusLoc: WebGLUniformLocation | null = null
+  let uWaveActiveLoc: WebGLUniformLocation | null = null
 
   let fxMVP: WebGLUniformLocation | null = null
   let fxZScaleLoc: WebGLUniformLocation | null = null
   let fxTimeLoc: WebGLUniformLocation | null = null
   let fxDarkLoc: WebGLUniformLocation | null = null
+  let fxZoomLoc: WebGLUniformLocation | null = null
 
   let animRaf = 0
   let paused = false
   let interacting = false
   let destroyed = false
+  const WAVE_DURATION_MS = 1950
+  const startTime = performance.now()
+  let waveStartTime = startTime
+  const isWaveActive = () => (performance.now() - waveStartTime) < WAVE_DURATION_MS
   const hasAnimatedFx = () =>
-    fxOpts.rivers ||
-    fxOpts.hqRadar ||
-    fxOpts.pulseRoads ||
     fxOpts.wall ||
+    fxOpts.rivers ||
+    isWaveActive() ||
+    (hqWorld[0] !== 0 || hqWorld[1] !== 0) ||
     (fxOpts.arcs && fxArcs.length > 0) ||
     (fxOpts.pillars && fxBeacons.some(b => b.focused || b.level === 'high'))
   const stopAnimLoop = () => { if (animRaf) window.cancelAnimationFrame(animRaf); animRaf = 0 }
@@ -1045,7 +1088,6 @@ export function createAmapBuildingLayer(
   function visibility() { syncAnimLoop() }
   document.addEventListener('visibilitychange', visibility)
   let lastAnimPush = 0
-  const startTime = performance.now()
 
   const bindVao = (v: any) => {
     if (!glRef) return
@@ -1086,12 +1128,17 @@ export function createAmapBuildingLayer(
         uHasSelLoc = gl.getUniformLocation(bldProg, 'uHasSelection')
         uFocusedBuildingLoc = gl.getUniformLocation(bldProg, 'uFocusedBuilding')
         uBldTimeLoc = gl.getUniformLocation(bldProg, 'uTime')
+        uWaveOriginLoc = gl.getUniformLocation(bldProg, 'uWaveOrigin')
+        uWaveRadiusLoc = gl.getUniformLocation(bldProg, 'uWaveRadius')
+        uWaveActiveLoc = gl.getUniformLocation(bldProg, 'uWaveActive')
+        waveStartTime = performance.now()
 
         if (fxProg) {
           fxMVP = gl.getUniformLocation(fxProg, 'uMVP')
           fxZScaleLoc = gl.getUniformLocation(fxProg, 'uFxZScale')
           fxTimeLoc = gl.getUniformLocation(fxProg, 'uTime')
           fxDarkLoc = gl.getUniformLocation(fxProg, 'uDark')
+          fxZoomLoc = gl.getUniformLocation(fxProg, 'uZoom')
         }
 
         const isWebGL2 = typeof gl.createVertexArray === 'function'
@@ -1227,6 +1274,15 @@ export function createAmapBuildingLayer(
           gl.uniform1f(uHasSelLoc, hasSelection)
           gl.uniform1f(uFocusedBuildingLoc, 0)
           if (uBldTimeLoc) gl.uniform1f(uBldTimeLoc, (performance.now() - startTime) * 0.001)
+          if (uWaveOriginLoc) gl.uniform2f(uWaveOriginLoc, hqWorld[0], hqWorld[1])
+          const waveElapsed = performance.now() - waveStartTime
+          const waveOngoing = waveElapsed >= 0 && waveElapsed < WAVE_DURATION_MS
+          if (uWaveActiveLoc) gl.uniform1f(uWaveActiveLoc, waveOngoing ? 1.0 : 0.0)
+          if (uWaveRadiusLoc) {
+            const raw = Math.min(1, Math.max(0, waveElapsed / WAVE_DURATION_MS))
+            const eased = 1 - Math.pow(1 - raw, 1.85)
+            gl.uniform1f(uWaveRadiusLoc, -300 + eased * 24000)
+          }
 
           if (drawMacroBuildings) {
             gl.drawArrays(gl.TRIANGLES, 0, totalBldVerts)
@@ -1280,6 +1336,7 @@ export function createAmapBuildingLayer(
           gl.uniform1f(fxZScaleLoc, fxZScale)
           gl.uniform1f(fxTimeLoc, elapsed)
           gl.uniform1f(fxDarkLoc, isDark ? 1 : 0)
+          if (fxZoomLoc) gl.uniform1f(fxZoomLoc, zoom)
 
           gl.depthMask(false)
           gl.drawArrays(gl.TRIANGLES, 0, fxVertCount)
@@ -1352,15 +1409,13 @@ export function createAmapBuildingLayer(
       visible = v
       refresh()
     },
-    setFxOptions(opts: { wall?: boolean; pillars?: boolean; arcs?: boolean; rivers?: boolean; pulseRoads?: boolean; hqRadar?: boolean }) {
+    setFxOptions(opts: { wall?: boolean; pillars?: boolean; arcs?: boolean; rivers?: boolean }) {
       const next = { ...fxOpts, ...opts }
       if (
         next.wall === fxOpts.wall &&
         next.pillars === fxOpts.pillars &&
         next.arcs === fxOpts.arcs &&
-        next.rivers === fxOpts.rivers &&
-        next.pulseRoads === fxOpts.pulseRoads &&
-        next.hqRadar === fxOpts.hqRadar
+        next.rivers === fxOpts.rivers
       ) return
       fxOpts = next
       rebuildFxGeometry(isDark)
