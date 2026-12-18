@@ -2,7 +2,7 @@
 import './map-hud.css'
 import { fitProjectedMap } from './map-screen-fit'
 import { computed, onActivated, onBeforeUnmount, onMounted, onDeactivated, ref, watch } from 'vue'
-import { Radio, LoaderCircle, ChevronRight, MapPin, Layers, RotateCcw, Plus, Minus, Compass, RefreshCw } from 'lucide-vue-next'
+import { Radio, LoaderCircle, ChevronRight, MapPin, Layers, RotateCcw, Plus, Minus, RefreshCw } from 'lucide-vue-next'
 import { loadAmap } from '@/app/amap'
 import { towns, divisionLabel, townName } from '@/mock/geo'
 import {
@@ -10,6 +10,8 @@ import {
   townLayoutLngLat, townLabelOffsetLngLat, waterwaysLngLat, XIAJIN_HQ_LNGLAT, XIAJIN_HQ_ADDRESS,
   type MapPoint,
 } from '@/mock/xiajin-map'
+import { xiajinDynamicLandscapes } from '@/mock/xiajin-landscapes'
+import { REAL_BLD_BOUNDS, REAL_BLD_FLOOR_BADGES } from '@/mock/xiajin-real-buildings'
 import {
   createAmapBuildingLayer,
   type AmapBuildingLayerHandle,
@@ -24,7 +26,6 @@ import WeatherCanvas from './WeatherCanvas.vue'
 import SolarWeatherHud from './SolarWeatherHud.vue'
 import RiskPointDrawer from './RiskPointDrawer.vue'
 import MapCameraControls from './MapCameraControls.vue'
-import MapPanControls from './MapPanControls.vue'
 import { useMapKeyboard } from './useMapKeyboard'
 import { bindMapMouseCamera } from './map-mouse-camera'
 import { riskLocation } from '@/mock/risk-location'
@@ -99,13 +100,17 @@ const emit = defineEmits<{
 }>()
 
 const mapEl = ref<HTMLDivElement | null>(null)
+const compassNeedleRef = ref<SVGGElement | null>(null)
+const telemetryCoordRef = ref<HTMLSpanElement | null>(null)
+const telemetryPoseRef = ref<HTMLElement | null>(null)
 const ready = ref(false)
 const orbiting = ref(false)
 const basemapSwitching = ref(false)
 let basemapTimer: number | null = null
 let cameraAnimRaf = 0
+let programmaticMove = false
 let hasPositionedOnce = false
-const mouseRotate = defineModel<boolean>('mouseRotate', { default: false })
+const mouseRotate = defineModel<boolean>('mouseRotate', { default: true })
 const mouseDragging = ref(false)
 let ignoreMouseClicksUntil = 0
 let unbindMouseCamera: (() => void) | undefined
@@ -200,6 +205,8 @@ let AMapRef: any = null
 let map: any = null
 let satLayer: any = null
 let roadNetLayer: any = null
+let amapBuildingsLayer: any = null
+let amapBuildingsDark: boolean | null = null
 let buildingGl: AmapBuildingLayerHandle | null = null
 let countyBackdrop: any = null
 let countyHalo: any = null
@@ -208,9 +215,13 @@ let internalBorderLines: any[] = []
 let internalBordersBuilt = false
 let internalBorderDark: boolean | null = null
 let lastFeaturesKey = ''
-let heatPolygons: any[] = []
-let markerOverlays: any[] = []
-let riverLabelMarkers: any[] = []
+let lastBackdropKey = ''
+const OUTER_MASK_RING: MapPoint[] = [[110, 42], [122, 42], [122, 32], [110, 32]]
+const heatPolygonMap = new Map<string, { poly: any; baseOpts: any; styleKey: string }>()
+const townMarkerMap = new Map<string, { mk: any; lastHtml: string; lastZ: number; visible: boolean }>()
+const riverLabelMap = new Map<string, { mk: any; isUrban: boolean; lastHtml: string; visible: boolean }>()
+const parkLabelMap = new Map<string, { mk: any; urbanOnly: boolean; name: string; lastHtml: string; visible: boolean }>()
+const floorLabelMap = new Map<string, { mk: any; label: string; kind: number; lastHtml: string; visible: boolean }>()
 let riskPointMarkers: any[] = []
 let focusRing: any = null
 let hqMarker: any = null
@@ -248,10 +259,134 @@ function resolveMapStyle() {
   return 'amap://styles/normal'
 }
 
+function paintCameraHudDirect(lng: number, lat: number, tilt: number, zoom: number, bearing: number) {
+  if (compassNeedleRef.value) {
+    compassNeedleRef.value.setAttribute('transform', `rotate(${(-bearing).toFixed(1)} 22 22)`)
+  }
+  if (telemetryCoordRef.value) {
+    telemetryCoordRef.value.textContent = `${lng.toFixed(4)}°E · ${lat.toFixed(4)}°N`
+  }
+  if (telemetryPoseRef.value) {
+    telemetryPoseRef.value.textContent = `倾角 ${Math.round(tilt)}° · ${zoom.toFixed(1)}x`
+  }
+}
+
+function syncMapFeatures(zoomVal = currentZoom.value) {
+  if (!map) return
+  const feat: string[] = ['bg', 'road']
+  const allowBuildings = layers.value.buildings && props.mode !== 'amap-sat' && props.mode !== 'amap-road'
+  if (allowBuildings) feat.push('building')
+  // 宏观缩放（< 15.5）隐去高德冗余 POI，杜绝与自定义镇街/水系/公园标牌双标重叠；拉近至街区级后自然显露真实小区与单位名称
+  if (layers.value.placeNames && !props.defaultCleanPoi && zoomVal >= 15.5) feat.push('point')
+  const featuresKey = feat.join(',')
+  if (featuresKey !== lastFeaturesKey) {
+    map.setFeatures(feat)
+    lastFeaturesKey = featuresKey
+  }
+}
+
+function polylineArcMidpoint(pts: MapPoint[]): MapPoint | undefined {
+  if (!pts.length) return undefined
+  if (pts.length === 1) return pts[0]
+  const segLens: number[] = []
+  let totalLen = 0
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i]!, b = pts[i + 1]!
+    const l = Math.hypot((b[0] - a[0]) * 0.799, b[1] - a[1])
+    segLens.push(l)
+    totalLen += l
+  }
+  const half = totalLen * 0.5
+  let acc = 0
+  for (let i = 0; i < segLens.length; i++) {
+    const sl = segLens[i]!
+    if (acc + sl >= half && sl > 1e-9) {
+      const f = (half - acc) / sl
+      const a = pts[i]!, b = pts[i + 1]!
+      return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]
+    }
+    acc += sl
+  }
+  return pts[Math.floor(pts.length / 2)]
+}
+
+function updateRiverLabelVisibility(zoomVal = currentZoom.value) {
+  syncMapFeatures(zoomVal)
+  const dark = isDark.value
+  // 放大至街区级（>= 15.5）时由高德原生矢量底图直接显示高清公园与河道地名，自动隐去自定义注记防重影叠字
+  const allowBase = layers.value.rivers && !focusedRisk.value && zoomVal < 15.5
+  for (const [id, entry] of riverLabelMap) {
+    const ww = waterwaysLngLat.find(w => w.id === id)
+    if (!ww) continue
+    const shouldShow = allowBase && (!entry.isUrban || zoomVal >= 13.6)
+    if (shouldShow) {
+      const shortName = ww.name.replace(/（.*$/, '')
+      const html = `<span class="amap-river-lbl ${dark ? 'dark' : ''}">${escapeHtml(shortName)}</span>`
+      if (entry.lastHtml !== html) {
+        entry.mk.setContent(html)
+        entry.lastHtml = html
+      }
+      if (!entry.visible) {
+        entry.mk.show?.()
+        entry.visible = true
+      }
+    } else if (entry.visible) {
+      entry.mk.hide?.()
+      entry.visible = false
+    }
+  }
+  for (const entry of parkLabelMap.values()) {
+    const shouldShow = allowBase && (entry.urbanOnly ? zoomVal >= 13.6 : zoomVal >= 11.8)
+    if (shouldShow) {
+      const html = `<span class="amap-park-lbl ${dark ? 'dark' : ''}">${escapeHtml(entry.name)}</span>`
+      if (entry.lastHtml !== html) {
+        entry.mk.setContent(html)
+        entry.lastHtml = html
+      }
+      if (!entry.visible) {
+        entry.mk.show?.()
+        entry.visible = true
+      }
+    } else if (entry.visible) {
+      entry.mk.hide?.()
+      entry.visible = false
+    }
+  }
+  // 近景（zoom >= 16.5）在 1:1 真实地标与高层楼宇顶部呈现雅致楼层数微标（如 23F、18F、县纪委 · 6F）
+  const allowFloorBadges = layers.value.buildings && props.mode !== 'amap-sat' && props.mode !== 'amap-road' && !focusedRisk.value && zoomVal >= 16.5
+  for (const entry of floorLabelMap.values()) {
+    if (allowFloorBadges) {
+      const cls = entry.kind === 3 ? 'is-hq' : entry.kind === 2 ? 'is-edz' : ''
+      const html = `<span class="amap-floor-lbl ${cls} ${dark ? 'dark' : ''}">${escapeHtml(entry.label)}</span>`
+      if (entry.lastHtml !== html) {
+        entry.mk.setContent(html)
+        entry.lastHtml = html
+      }
+      if (!entry.visible) {
+        entry.mk.show?.()
+        entry.visible = true
+      }
+    } else if (entry.visible) {
+      entry.mk.hide?.()
+      entry.visible = false
+    }
+  }
+}
+
 function cancelCameraAnim() {
   if (cameraAnimRaf) {
     window.cancelAnimationFrame(cameraAnimRaf)
     cameraAnimRaf = 0
+    buildingGl?.setInteracting(false)
+    if (!disposing && map) {
+      const nextTilt = Number(map.getPitch?.() ?? cameraTilt.value)
+      const nextBearing = normalizeBearing(Number(map.getRotation?.() ?? cameraBearing.value))
+      cameraTilt.value = nextTilt
+      cameraBearing.value = nextBearing
+      currentZoom.value = Number(map.getZoom?.() ?? currentZoom.value)
+      const c = readMapCenterPoint()
+      if (c) telemetryCenter.value = c
+    }
   }
 }
 
@@ -313,13 +448,19 @@ function moveCamera(
   const fromCenter = readMapCenterPoint()
   const toCenter = toLngLatPair(center)
 
-  // 首次定位、无实时中心（单测 mock）或开启减少动态效果时走同步直达；其余所有切换走丝滑 cubic-ease-in-out 飞行
+  // 首次定位、无实时中心（单测 mock）或开启减少动态效果时走同步直达；其余所有切换走丝滑四次缓动飞行
   if (!smooth || !hasPositionedOnce || reduced || !fromCenter || !toCenter || typeof window.requestAnimationFrame !== 'function') {
-    applyMapCameraPose(map, zoom, center, pose)
+    programmaticMove = true
+    try {
+      applyMapCameraPose(map, zoom, center, pose)
+    } finally {
+      programmaticMove = false
+    }
     cameraBearing.value = normalizeBearing(pose.bearing); cameraTilt.value = pose.tilt
     currentZoom.value = zoom
     if (toCenter) telemetryCenter.value = [toCenter[0], toCenter[1]]
     hasPositionedOnce = true
+    updateRiverLabelVisibility(zoom)
     return
   }
 
@@ -332,9 +473,10 @@ function moveCamera(
   if (deltaBearing < -180) deltaBearing += 360
 
   const start = performance.now()
-  markInteracting()
+  // 飞行期间由 60fps 相机驱动渲染，暂停冗余 30fps 轮询定时器，避免双倍重绘同时保持水系与边界持续流动
+  buildingGl?.setInteracting(true)
   const step = (now: number) => {
-    if (disposing || !map) { cameraAnimRaf = 0; return }
+    if (disposing || !map) { cameraAnimRaf = 0; buildingGl?.setInteracting(false); return }
     const raw = Math.min(1, (now - start) / duration)
     // 四次平滑缓入缓出（仿长河丝滑航拍弧线：柔和起飞 + 沉稳落位，零弹跳）
     const t = raw < 0.5 ? 8 * raw * raw * raw * raw : 1 - Math.pow(-2 * raw + 2, 4) / 2
@@ -343,17 +485,24 @@ function moveCamera(
     const curZ = fromZoom + (zoom - fromZoom) * t
     const curP = fromPitch + (pose.tilt - fromPitch) * t
     const curB = normalizeBearing(fromBearing + deltaBearing * t)
-    applyMapCameraPose(map, curZ, [curLng, curLat], { bearing: curB, tilt: curP })
-    cameraBearing.value = curB
-    cameraTilt.value = curP
-    currentZoom.value = curZ
-    telemetryCenter.value = [curLng, curLat]
+    programmaticMove = true
+    try {
+      applyMapCameraPose(map, curZ, [curLng, curLat], { bearing: curB, tilt: curP })
+    } finally {
+      programmaticMove = false
+    }
+    paintCameraHudDirect(curLng, curLat, curP, curZ, curB)
     if (raw < 1) {
       cameraAnimRaf = window.requestAnimationFrame(step)
     } else {
       cameraAnimRaf = 0
       hasPositionedOnce = true
-      redrawOverlays()
+      buildingGl?.setInteracting(false)
+      cameraBearing.value = toBearing
+      cameraTilt.value = pose.tilt
+      currentZoom.value = zoom
+      telemetryCenter.value = [toCenter[0], toCenter[1]]
+      updateRiverLabelVisibility(zoom)
     }
   }
   cameraAnimRaf = window.requestAnimationFrame(step)
@@ -371,20 +520,33 @@ function fitGeography(points: MapPoint[], maxZoom = 14, targetPose?: { bearing: 
 
   const [zoom, center] = map.getFitZoomAndCenterByBounds(new AMapRef.Bounds(bounds.southWest, bounds.northEast), viewportMargins(viewport), maxZoom)
   if (smooth && hasPositionedOnce && fromCenter && map.lngLatToContainer && map.panBy && map.setZoom) {
-    // 先同步测算精准落点（考虑 3D 倾角投影），再恢复起点进行丝滑飞行，落点既精准又不弹跳
-    applyMapCameraPose(map, zoom, center, pose)
-    fitProjectedMap(map, points, viewport, maxZoom)
-    const exactZoom = Number(map.getZoom())
-    const exactCenter = readMapCenterPoint() || center
-    applyMapCameraPose(map, fromZoom, fromCenter, { bearing: fromBearing, tilt: fromPitch })
+    // 先在静默状态下测算 3D 倾角投影落点，再从当前视角丝滑飞转过去，零闪跳且不触发交互停顿
+    let exactZoom = zoom
+    let exactCenter: any = center
+    programmaticMove = true
+    try {
+      applyMapCameraPose(map, zoom, center, pose)
+      fitProjectedMap(map, points, viewport, maxZoom)
+      exactZoom = Number(map.getZoom())
+      exactCenter = readMapCenterPoint() || center
+      applyMapCameraPose(map, fromZoom, fromCenter, { bearing: fromBearing, tilt: fromPitch })
+    } finally {
+      programmaticMove = false
+    }
     moveCamera(exactZoom, exactCenter, pose, true, 880)
     return
   }
   moveCamera(zoom, center, pose, smooth && hasPositionedOnce, 880)
   if (!smooth || !hasPositionedOnce) {
     if (map.lngLatToContainer && map.panBy && map.setZoom) {
-      fitProjectedMap(map, points, viewport, maxZoom)
+      programmaticMove = true
+      try {
+        fitProjectedMap(map, points, viewport, maxZoom)
+      } finally {
+        programmaticMove = false
+      }
       currentZoom.value = Number(map.getZoom())
+      updateRiverLabelVisibility(currentZoom.value)
     }
   }
 }
@@ -393,8 +555,9 @@ function fitHq(smooth = true) {
   if (!map) return
   viewIntent = 'scope'
   orbiting.value = false
-  const targetTilt = props.mode === 'amap-road' ? 0 : 56
-  moveCamera(15.1, XIAJIN_HQ_LNGLAT, { bearing: -10, tilt: targetTilt }, smooth, 900)
+  const targetTilt = props.mode === 'amap-road' ? 0 : 54
+  // 聚焦夏津县纪委监委（银城街道花园街49号），直达高德 1:1 真实三维矢量楼宇清晰出图缩放级（z17.1）
+  moveCamera(17.1, XIAJIN_HQ_LNGLAT, { bearing: -10, tilt: targetTilt }, smooth, 900)
 }
 
 function fitCounty(tilt = DEFAULT_MAP_TILT, smooth = true) {
@@ -427,8 +590,8 @@ function flyToTown(id: string) {
   const cell = geoCells.value.find(c => c.id === id)
   if (!cell) return
   viewIntent = 'scope'
-  // Frame the administrative boundary rather than centering on invented village offsets.
-  fitGeography(cell.path.length ? cell.path : [cell.center], 14.3, undefined, true)
+  // Frame the administrative boundary at solid macro building scale (<= 14.2) rather than ghosted fade range.
+  fitGeography(cell.path.length ? cell.path : [cell.center], 14.2, undefined, true)
 }
 
 function flyToRisk(item: RiskItem) {
@@ -441,7 +604,7 @@ function flyToRisk(item: RiskItem) {
   if (!map || !position) return
   orbiting.value = false
   viewIntent = 'scope'
-  const targetZoom = item.locationTarget?.kind === 'building' ? 17.4 : item.locationAccuracy === 'verified' ? 16.5 : 15.2
+  const targetZoom = item.locationTarget?.kind === 'building' ? 17.4 : item.locationAccuracy === 'verified' ? 17.2 : 15.2
   moveCamera(targetZoom, position, { bearing: Number(map.getRotation() || 0), tilt: Number(map.getPitch() || 0) }, true, 820)
   redrawOverlays()
 }
@@ -510,7 +673,34 @@ function normalizeBearing(value: number) { return ((value + 180) % 360 + 360) % 
 function setTilt(value: number) { startManualCamera(); cameraTilt.value = value; map?.setPitch(value, true) }
 function setBearing(value: number) { startManualCamera(); const target = normalizeBearing(value); cameraBearing.value = target; map?.setRotation(target, true) }
 function changeZoom(delta: number) { startManualCamera(); if (map) map.setZoom(Math.max(8, Math.min(20, Number(map.getZoom()) + delta))) }
-function panMap(x: number, y: number) { startManualCamera(); map?.panBy(x, y) }
+function panMap(x: number, y: number) {
+  if (!map) return
+  startManualCamera()
+  const center = readMapCenterPoint()
+  if (center && typeof map.setCenter === 'function') {
+    const z = Number(map.getZoom?.() ?? currentZoom.value ?? 15)
+    const bearingDeg = Number(map.getRotation?.() ?? cameraBearing.value ?? 0)
+    const rotRad = (bearingDeg * Math.PI) / 180
+    const cosLat = Math.cos((center[1] * Math.PI) / 180)
+    const mPerPx = (156543.03392 * cosLat) / Math.pow(2, z)
+    // Screen-space step: x>0 right, y<0 up (forward on screen)
+    const sx = x * 0.65
+    const sy = -y * 0.65
+    const cosR = Math.cos(rotRad)
+    const sinR = Math.sin(rotRad)
+    const eastM = (sx * cosR + sy * sinR) * mPerPx
+    const northM = (-sx * sinR + sy * cosR) * mPerPx
+    const nextPt: MapPoint = [
+      center[0] + eastM / (111320 * cosLat),
+      center[1] + northM / 111320,
+    ]
+    map.setCenter(nextPt, true)
+    telemetryCenter.value = nextPt
+    paintCameraHudDirect(nextPt[0], nextPt[1], Number(map.getPitch?.() ?? cameraTilt.value), z, bearingDeg)
+    return
+  }
+  map.panBy?.(-x * 0.65, -y * 0.65)
+}
 useMapKeyboard(() => mapEl.value, panMap)
 function resetView() {
   orbiting.value = false
@@ -602,15 +792,8 @@ function syncWebglFx() {
 function redrawOverlays() {
   if (!map || !AMapRef) return
   const dark = isDark.value
-  const feat: string[] = ['bg', 'road']
-  if (layers.value.buildings) feat.push('building')
-  // 驾驶舱全县宏观视图默认隐去高德日常杂项 POI，避免与监督标位争抢焦点；下钻镇街后完整显示
-  if (layers.value.placeNames && (!props.defaultCleanPoi || Boolean(props.selected))) feat.push('point')
-  const featuresKey = feat.join(',')
-  if (featuresKey !== lastFeaturesKey) {
-    map.setFeatures(feat)
-    lastFeaturesKey = featuresKey
-  }
+  const show3dBuildings = layers.value.buildings && props.mode !== 'amap-road' && props.mode !== 'amap-sat'
+  syncMapFeatures(currentZoom.value)
   clearList(placeNameMarkers)
   if (layers.value.placeNames) for (const place of placeLabels.value) {
     if (riskGroups.value.some(g => g.key === place.village) || focusedRisk.value?.village === place.village) continue
@@ -620,21 +803,55 @@ function redrawOverlays() {
   }
   if (placeNameMarkers.length) map.add(placeNameMarkers)
 
-  // 0. 宏观 WebGL 建筑体块 + 水系树阵 + 最外围 GPU 贴地光圈
+  // 0a. 同步高德原生 3D 矢量建筑层（仅覆盖主城区 1:1 WebGL 分层建模区 REAL_BLD_BOUNDS 之外的外围乡镇，杜绝主城区重叠 Z-fighting）
+  if (amapBuildingsLayer) {
+    if (show3dBuildings) amapBuildingsLayer.show?.()
+    else amapBuildingsLayer.hide?.()
+    if (amapBuildingsDark !== dark) {
+      amapBuildingsDark = dark
+      const c1 = dark ? 'ff38587A' : 'ffDCEAF4'
+      const c2 = dark ? 'ff1C324C' : 'ff9CB6CC'
+      const { minLng, maxLng, minLat, maxLat } = REAL_BLD_BOUNDS
+      const areas: any[] = [
+        // 北侧外围乡镇
+        { rejectTexture: true, color1: c1, color2: c2, path: [[115.70, maxLat], [116.32, maxLat], [116.32, 37.20], [115.70, 37.20]] },
+        // 南侧外围乡镇
+        { rejectTexture: true, color1: c1, color2: c2, path: [[115.70, 36.84], [116.32, 36.84], [116.32, minLat], [115.70, minLat]] },
+        // 西侧外围乡镇
+        { rejectTexture: true, color1: c1, color2: c2, path: [[115.70, minLat], [minLng, minLat], [minLng, maxLat], [115.70, maxLat]] },
+        // 东侧外围乡镇
+        { rejectTexture: true, color1: c1, color2: c2, path: [[maxLng, minLat], [116.32, minLat], [116.32, maxLat], [maxLng, maxLat]] },
+      ]
+      amapBuildingsLayer.setStyle?.({ hideWithoutStyle: true, areas })
+    }
+  }
+
+  // 0b. 宏观 WebGL 建筑轮廓（卫星与2D模式隐藏，近景 14.2→15.2 深度预通平滑淡出） + 全域真实活水水系/湖泊/桥梁/树阵 + 县界光圈
   const highIds = new Set(geoCells.value.filter(c => c.info.level === 'high').map(c => c.id))
-  buildingGl?.sync(dark, weatherFog.value, props.selected || '', highIds, layers.value.buildings)
+  buildingGl?.sync(dark, weatherFog.value, props.selected || '', highIds, layers.value.buildings, show3dBuildings)
   buildingGl?.setFocusedBuilding(focusedRisk.value?.locationTarget?.modelBuilding || null)
   syncWebglFx()
 
-  // 县域聚光灯反向蒙版：县界之外柔和压暗/宣纸淡化，将夏津版图作为核心沙盘托出
+  // 聚光灯反向蒙版：全县全景托出夏津县域版图，下钻镇街后自动收束为选中镇街独立聚光灯舞台
+  const selectedPoly = props.selected ? townPolygonsLngLat[props.selected] : undefined
+  const activeHole = selectedPoly && selectedPoly.length >= 3 ? selectedPoly : countyOutlineLngLat
+  const backdropKey = selectedPoly && selectedPoly.length >= 3 ? `town:${props.selected}` : 'county'
   const backdropStyle = {
     fillColor: dark ? '#070C18' : '#F2ECE3',
-    fillOpacity: props.selected ? (dark ? 0.48 : 0.44) : (dark ? 0.72 : 0.68),
+    fillOpacity: props.selected
+      ? (focusedRisk.value ? (dark ? 0.36 : 0.32) : (dark ? 0.56 : 0.48))
+      : (dark ? 0.72 : 0.68),
     strokeOpacity: 0,
   }
-  if (countyBackdrop) countyBackdrop.setOptions(backdropStyle)
-  else {
-    countyBackdrop = new AMapRef.Polygon({ path: [[[110, 42], [122, 42], [122, 32], [110, 32]], countyOutlineLngLat], ...backdropStyle, zIndex: 9, bubble: true })
+  if (countyBackdrop) {
+    if (lastBackdropKey !== backdropKey) {
+      countyBackdrop.setPath?.([OUTER_MASK_RING, activeHole])
+      lastBackdropKey = backdropKey
+    }
+    countyBackdrop.setOptions(backdropStyle)
+  } else {
+    countyBackdrop = new AMapRef.Polygon({ path: [OUTER_MASK_RING, activeHole], ...backdropStyle, zIndex: 9, bubble: true })
+    lastBackdropKey = backdropKey
     map.add(countyBackdrop)
   }
 
@@ -707,8 +924,8 @@ function redrawOverlays() {
   }
   for (const pl of internalBorderLines) pl[layers.value.borders ? 'show' : 'hide']?.()
 
-  // 2. 14 镇街真实行政边界交互多边形 + 省级经开区轮廓
-  clearList(heatPolygons)
+  // 2. 14 镇街真实行政边界交互多边形 + 省级经开区轮廓（持久化复用实例，杜绝到达后整批销毁重建闪顿）
+  const newPolys: any[] = []
   for (const c of geoCells.value) {
     if (!c.path.length) continue
     const isEdz = c.kind === '开发区'
@@ -716,91 +933,119 @@ function redrawOverlays() {
       ? { fill: dark ? '#10B981' : '#0F766E', opacity: 0.08, stroke: dark ? '#34D399' : '#0F766E' }
       : levelColor(c.info.level, dark)
     const isSel = props.selected === c.id
-    const baseFillOpacity = isSel
-      ? (focusedRisk.value ? 0.015 : 0.04)
-      : isEdz
-        ? (layers.value.borders ? 0.025 : 0.004)
-        : layers.value.heat
-          ? style.opacity
-          : 0.004
-    const baseStrokeOpacity = isSel ? 0.92 : (isEdz && layers.value.borders ? 0.72 : 0)
-    const baseStrokeWeight = isSel ? 2.1 : (isEdz ? 1.35 : 1.3)
-    const baseStrokeStyle = isSel && !isEdz ? 'solid' : 'dashed'
-
-    const poly = new AMapRef.Polygon({
-      path: c.path,
+    const baseOpts = {
       fillColor: style.fill,
-      fillOpacity: baseFillOpacity,
+      fillOpacity: isSel
+        ? (focusedRisk.value ? 0.015 : 0.04)
+        : isEdz
+          ? (layers.value.borders ? 0.025 : 0.004)
+          : layers.value.heat
+            ? style.opacity
+            : 0.004,
       strokeColor: isSel ? (isEdz ? (dark ? '#6EE7B7' : '#0F766E') : (dark ? '#E8C984' : '#B8282E')) : style.stroke,
-      strokeWeight: baseStrokeWeight,
-      strokeOpacity: baseStrokeOpacity,
-      strokeStyle: baseStrokeStyle,
-      strokeDasharray: isEdz ? [4, 3] : [5, 4],
-      cursor: 'pointer',
+      strokeWeight: isSel ? 2.1 : (isEdz ? 1.35 : 1.3),
+      strokeOpacity: isSel ? 0.92 : (isEdz && layers.value.borders ? 0.72 : 0),
+      strokeStyle: isSel && !isEdz ? 'solid' : 'dashed',
       zIndex: isSel ? 34 : isEdz ? 32 : 20,
-    })
-    poly.on('mouseover', () => {
-      if (mouseDragging.value || mapInteracting.value || currentZoom.value >= 14.8) return
-      hoverId.value = c.id
-      updateHoverScreenPos(c.center)
-      poly.setOptions({
-        fillOpacity: isSel ? 0.05 : 0.045,
-        strokeOpacity: isSel ? 0.95 : 0.78,
-        strokeWeight: isSel ? 2.1 : 1.6,
+    }
+    const styleKey = `${baseOpts.fillColor}|${baseOpts.fillOpacity}|${baseOpts.strokeColor}|${baseOpts.strokeWeight}|${baseOpts.strokeOpacity}|${baseOpts.strokeStyle}|${baseOpts.zIndex}`
+    const existing = heatPolygonMap.get(c.id)
+    if (existing) {
+      existing.baseOpts = baseOpts
+      if (existing.styleKey !== styleKey) {
+        existing.poly.setOptions(baseOpts)
+        existing.styleKey = styleKey
+      }
+    } else {
+      const poly = new AMapRef.Polygon({
+        path: c.path,
+        ...baseOpts,
+        strokeDasharray: isEdz ? [4, 3] : [5, 4],
+        cursor: 'pointer',
       })
-    })
-    poly.on('mouseout', () => {
-      if (hoverId.value === c.id) hoverId.value = ''
-      if (mouseDragging.value || mapInteracting.value) return
-      const selNow = props.selected === c.id
-      poly.setOptions({
-        fillOpacity: selNow ? (focusedRisk.value ? 0.015 : 0.04) : isEdz ? (layers.value.borders ? 0.025 : 0.004) : (layers.value.heat ? style.opacity : 0.004),
-        strokeOpacity: selNow ? 0.92 : (isEdz && layers.value.borders ? 0.72 : 0),
-        strokeWeight: selNow ? 2.1 : (isEdz ? 1.35 : 1.3),
+      const entry = { poly, baseOpts, styleKey }
+      poly.on('mouseover', () => {
+        if (mouseDragging.value || mapInteracting.value || currentZoom.value >= 14.8) return
+        hoverId.value = c.id
+        updateHoverScreenPos(c.center)
+        const selNow = props.selected === c.id
+        poly.setOptions({
+          fillOpacity: selNow ? 0.05 : 0.045,
+          strokeOpacity: selNow ? 0.95 : 0.78,
+          strokeWeight: selNow ? 2.1 : 1.6,
+        })
       })
-    })
-    poly.on('click', () => {
-      if (ignoreMouseClick()) return
-      if (currentZoom.value >= 15.2) return
-      emit('select', c.id)
-    })
-    heatPolygons.push(poly)
+      poly.on('mouseout', () => {
+        if (hoverId.value === c.id) hoverId.value = ''
+        if (mouseDragging.value || mapInteracting.value) return
+        poly.setOptions({
+          fillOpacity: entry.baseOpts.fillOpacity,
+          strokeOpacity: entry.baseOpts.strokeOpacity,
+          strokeWeight: entry.baseOpts.strokeWeight,
+        })
+      })
+      poly.on('click', () => {
+        if (ignoreMouseClick()) return
+        if (currentZoom.value >= 15.2) return
+        emit('select', c.id)
+      })
+      heatPolygonMap.set(c.id, entry)
+      newPolys.push(poly)
+    }
   }
-  if (heatPolygons.length) map.add(heatPolygons)
+  if (newPolys.length) map.add(newPolys)
 
-  // 3. 10 镇 2 乡 2 街道 + 1 省级经济开发区无框轻注记
-  clearList(markerOverlays)
+  // 3. 10 镇 2 乡 2 街道 + 1 省级经济开发区无框轻注记（持久化复用，只做内容/显隐增量更新）
   if (focusRing) { map.remove(focusRing); focusRing = null }
-  if (layers.value.pins) {
-    for (const c of geoCells.value.filter(() => !props.selected)) {
-      const isSel = props.selected === c.id
-      const lv = c.info.level || 'none'
-      const kindCls = c.kind === '开发区' ? 'is-edz' : c.kind === '街道' ? 'is-sub' : ''
-      const dotClr = c.kind === '开发区' ? (dark ? '#34D399' : '#0F766E') : pinDot(c.info.level)
-      const label = isSel ? c.name : c.short
-      const badge = c.info.count > 0 ? `<sup class="ap-cnt ${lv}">${c.info.count}</sup>` : ''
-      const content = `<div class="amap-town-pin ${kindCls} ${isSel ? 'sel' : ''} ${dark ? 'dark' : ''} lv-${lv}"><span class="ap-pt" style="--pt:${dotClr}"><i class="ap-dot"></i></span><span class="ap-nm">${label}</span>${badge}</div>`
-      // 中心城区避让：银城/南城微偏，避免与县纪委印章注记重叠
-      const pinOffset = c.short === '银城'
-        ? new AMapRef.Pixel(22, 8)
-        : c.short === '北城'
-          ? new AMapRef.Pixel(0, -10)
-          : new AMapRef.Pixel(0, 0)
+  const showTownPins = layers.value.pins && !props.selected
+  const newMarkers: any[] = []
+  for (const c of geoCells.value) {
+    const existing = townMarkerMap.get(c.id)
+    if (!showTownPins) {
+      if (existing?.visible) {
+        existing.mk.hide?.()
+        existing.visible = false
+      }
+      continue
+    }
+    const isSel = props.selected === c.id
+    const lv = c.info.level || 'none'
+    const kindCls = c.kind === '开发区' ? 'is-edz' : c.kind === '街道' ? 'is-sub' : ''
+    const dotClr = c.kind === '开发区' ? (dark ? '#34D399' : '#0F766E') : pinDot(c.info.level)
+    const label = isSel ? c.name : c.short
+    const badge = c.info.count > 0 ? `<sup class="ap-cnt ${lv}">${c.info.count}</sup>` : ''
+    const content = `<div class="amap-town-pin ${kindCls} ${isSel ? 'sel' : ''} ${dark ? 'dark' : ''} lv-${lv}"><span class="ap-pt" style="--pt:${dotClr}"><i class="ap-dot"></i></span><span class="ap-nm">${label}</span>${badge}</div>`
+    const zIndex = isSel ? 130 : c.kind === '开发区' ? 105 : 90
+    if (existing) {
+      if (existing.lastHtml !== content) {
+        existing.mk.setContent(content)
+        existing.lastHtml = content
+      }
+      if (existing.lastZ !== zIndex) {
+        existing.mk.setzIndex?.(zIndex)
+        existing.lastZ = zIndex
+      }
+      if (!existing.visible) {
+        existing.mk.show?.()
+        existing.visible = true
+      }
+    } else {
       const mk = new AMapRef.Marker({
         position: c.pinPos,
         content,
         anchor: 'center',
-        offset: pinOffset,
-        zIndex: isSel ? 130 : c.kind === '开发区' ? 105 : 90,
+        offset: new AMapRef.Pixel(0, 0),
+        zIndex,
         cursor: 'pointer',
       })
       mk.on('mouseover', () => { if (mouseDragging.value || mapInteracting.value) return; hoverId.value = c.id; updateHoverScreenPos(c.pinPos) })
       mk.on('mouseout', () => { if (hoverId.value === c.id) hoverId.value = '' })
       mk.on('click', () => { if (!ignoreMouseClick()) emit('select', c.id) })
-      markerOverlays.push(mk)
+      townMarkerMap.set(c.id, { mk, lastHtml: content, lastZ: zIndex, visible: true })
+      newMarkers.push(mk)
     }
-    map.add(markerOverlays)
   }
+  if (newMarkers.length) map.add(newMarkers)
 
   // 4. 村社/小区/项目点位级可疑标位（点击直接飞转进入 1:1 实景建筑并弹出穿透处置抽屉）
   clearList(riskPointMarkers)
@@ -878,11 +1123,11 @@ function redrawOverlays() {
     }
   }
 
-  // 6b. 水系雅致测绘微标（随动态水系图层显示，宣瓷水蓝斜体微字，不遮挡镇街）
-  clearList(riverLabelMarkers)
-  if (layers.value.rivers && !focusedRisk.value) {
+  // 6b. 水系与生态公园雅致测绘微标（按真实弧长中点落位，持久化复用 + 随缩放分层显隐）
+  if (!riverLabelMap.size) {
+    const newRiverMarkers: any[] = []
     for (const ww of waterwaysLngLat) {
-      const mid = ww.points[Math.floor(ww.points.length / 2)]
+      const mid = polylineArcMidpoint(ww.points)
       if (!mid) continue
       const shortName = ww.name.replace(/（.*$/, '')
       const html = `<span class="amap-river-lbl ${dark ? 'dark' : ''}">${escapeHtml(shortName)}</span>`
@@ -893,10 +1138,48 @@ function redrawOverlays() {
         zIndex: 72,
         bubble: true,
       })
-      riverLabelMarkers.push(mk)
+      riverLabelMap.set(ww.id, { mk, isUrban: Boolean(ww.urban), lastHtml: html, visible: true })
+      newRiverMarkers.push(mk)
     }
-    if (riverLabelMarkers.length) map.add(riverLabelMarkers)
+    if (newRiverMarkers.length) map.add(newRiverMarkers)
   }
+  if (!parkLabelMap.size) {
+    const newParkMarkers: any[] = []
+    for (const lz of xiajinDynamicLandscapes) {
+      if (!lz.showLabel) continue
+      const html = `<span class="amap-park-lbl ${dark ? 'dark' : ''}">${escapeHtml(lz.name)}</span>`
+      const mk = new AMapRef.Marker({
+        position: lz.center,
+        content: html,
+        anchor: 'center',
+        zIndex: 71,
+        bubble: true,
+      })
+      parkLabelMap.set(lz.id, { mk, urbanOnly: Boolean(lz.urbanOnly), name: lz.name, lastHtml: html, visible: true })
+      newParkMarkers.push(mk)
+    }
+    if (newParkMarkers.length) map.add(newParkMarkers)
+  }
+  if (!floorLabelMap.size) {
+    const newFloorMarkers: any[] = []
+    for (let i = 0; i < REAL_BLD_FLOOR_BADGES.length; i++) {
+      const fb = REAL_BLD_FLOOR_BADGES[i]!
+      const cls = fb.kind === 3 ? 'is-hq' : fb.kind === 2 ? 'is-edz' : ''
+      const html = `<span class="amap-floor-lbl ${cls} ${dark ? 'dark' : ''}">${escapeHtml(fb.label)}</span>`
+      const mk = new AMapRef.Marker({
+        position: fb.center,
+        content: html,
+        anchor: 'bottom-center',
+        offset: new AMapRef.Pixel(0, -10),
+        zIndex: 74,
+        bubble: true,
+      })
+      floorLabelMap.set(`fb_${i}`, { mk, label: fb.label, kind: fb.kind, lastHtml: html, visible: true })
+      newFloorMarkers.push(mk)
+    }
+    if (newFloorMarkers.length) map.add(newFloorMarkers)
+  }
+  updateRiverLabelVisibility()
 
   // 6. 县纪委监委监督中心印点（真实地址：银城街道花园街49号，点击丝滑飞回聚焦）
   const showAddr = props.cameraScope === 'hq' && !props.selected
@@ -909,7 +1192,7 @@ function redrawOverlays() {
       position: XIAJIN_HQ_LNGLAT,
       content: hqHtml,
       anchor: 'center',
-      offset: new AMapRef.Pixel(-14, -4),
+      offset: new AMapRef.Pixel(0, -4),
       zIndex: 145,
       cursor: 'pointer',
     })
@@ -931,15 +1214,18 @@ async function initMap() {
   try {
     satLayer = new AMap.TileLayer.Satellite({ visible: props.mode === 'amap-sat', zIndex: 2 })
     roadNetLayer = new AMap.TileLayer.RoadNet({ visible: props.mode === 'amap-sat', zIndex: 3 })
+    amapBuildingsLayer = typeof AMap.Buildings === 'function'
+      ? new AMap.Buildings({ zooms: [14, 20], zIndex: 24, heightFactor: 1.20 })
+      : null
+    amapBuildingsDark = null
 
     const initZoom = calcDefaultZoom()
     currentZoom.value = initZoom
     const initCenter: MapPoint = props.fullbleed ? [116.012, 37.002] : [116.012, 36.996]
     const initPitch = cameraTilt.value
 
-    // 关闭高德底图零散延迟弹出的内置灰白楼块，保留底图清晰 2D 建筑轮廓；
-    // 全缩放三维建筑由 GLCustomLayer 连续稳定绘制（零断崖消失、零瓦片等待）
-    const baseLayers = [AMap.createDefaultLayer(), satLayer, roadNetLayer]
+    // 开启高德 1:1 真实 3D 矢量楼宇层（AMap.Buildings zIndex=24，关闭重复默认楼块防 Z-fighting）
+    const baseLayers = [AMap.createDefaultLayer(), satLayer, roadNetLayer, ...(amapBuildingsLayer ? [amapBuildingsLayer] : [])]
 
     map = new AMap.Map(mapEl.value, {
       viewMode: '3D',
@@ -947,17 +1233,17 @@ async function initMap() {
       zoom: initZoom,
       pitch: initPitch,
       rotation: cameraBearing.value,
-      showBuildingBlock: false,
+      showBuildingBlock: !amapBuildingsLayer,
       buildingAnimation: false,
       mapStyle: resolveMapStyle(),
-      features: ['bg', 'road', 'building', 'point'],
+      features: ['bg', 'road', 'building'],
       showLabel: true,
       layers: baseLayers,
       resizeEnable: true,
-      dragEnable: true, zoomEnable: true, rotateEnable: true, pitchEnable: true, keyboardEnable: true,
+      dragEnable: false, zoomEnable: true, rotateEnable: true, pitchEnable: true, keyboardEnable: false,
       jogEnable: true, animateEnable: true,
     })
-    lastFeaturesKey = 'bg,road,building,point'
+    lastFeaturesKey = 'bg,road,building'
     unbindMouseCamera = bindMapMouseCamera(mapEl.value, map, {
       rotateWithLeft: () => mouseRotate.value,
       onStart: () => { startManualCamera(); markInteracting(); hoverId.value = ''; ignoreMouseClicksUntil = 0 },
@@ -973,16 +1259,19 @@ async function initMap() {
       },
     })
 
-    // 挂载原生 WebGL 全域三维数字孪生层（宏观白模 + 水系树阵 + 低矮浮雕界边）
+    // 挂载双层原生 WebGL 数字孪生引擎（底层 zIndex=18 水系/宏观楼群 + 顶层 zIndex=30 桥梁/聚焦红楼/飞线，精准夹住 AMap.Buildings zIndex=24）
     buildingGl = createAmapBuildingLayer(AMap, map, isDark.value, weatherFog.value)
     if (buildingGl) {
       map.add(buildingGl.layer)
+      if (buildingGl.overlayLayer) map.add(buildingGl.overlayLayer)
     }
 
-    for (const event of ['zoomstart', 'zoomchange', 'movestart']) map.on(event, () => { if (!disposing) markInteracting() })
+    for (const event of ['zoomstart', 'zoomchange', 'movestart']) map.on(event, () => {
+      if (!disposing && !programmaticMove && !cameraAnimRaf && !orbitRaf) markInteracting()
+    })
     for (const event of ['rotatechange', 'pitchchange', 'moveend']) {
       map.on(event, () => {
-        if (disposing || !map) return
+        if (disposing || !map || programmaticMove || cameraAnimRaf || orbitRaf) return
         const nextTilt = Number(map.getPitch() || 0)
         const nextBearing = normalizeBearing(Number(map.getRotation() || 0))
         if (Math.abs(nextTilt - cameraTilt.value) > 0.05) cameraTilt.value = nextTilt
@@ -992,7 +1281,9 @@ async function initMap() {
       })
     }
     map.on('zoomend', () => {
+      if (disposing || !map || programmaticMove || cameraAnimRaf) return
       currentZoom.value = Number(map?.getZoom?.() || calcDefaultZoom())
+      updateRiverLabelVisibility(currentZoom.value)
     })
 
     redrawOverlays()
@@ -1028,21 +1319,37 @@ watch(
 watch([() => props.selected, () => props.selectedVillage, () => props.focusedRiskId, () => props.cameraScope], () => syncScopeCamera(false, true), { flush: 'post' })
 
 watch(orbiting, on => {
-  if (orbitRaf) { window.cancelAnimationFrame(orbitRaf); orbitRaf = 0 }
+  if (orbitRaf) {
+    window.cancelAnimationFrame(orbitRaf)
+    orbitRaf = 0
+    buildingGl?.setInteracting(false)
+    if (!disposing && map) {
+      cameraBearing.value = normalizeBearing(Number(map.getRotation?.() ?? cameraBearing.value))
+    }
+  }
   if (!on || !map || typeof window.requestAnimationFrame !== 'function') return
   let rot = normalizeBearing(Number(map.getRotation?.() ?? cameraBearing.value))
   let lastTs = performance.now()
-  let lastPush = 0
+  // 环绕期间由 60fps 帧驱动旋转，直写罗盘 DOM，零 Vue 模板重渲染
+  buildingGl?.setInteracting(true)
   const tickOrbit = (now: number) => {
-    if (!orbiting.value || disposing || !map) { orbitRaf = 0; return }
+    if (!orbiting.value || disposing || !map) {
+      orbitRaf = 0
+      buildingGl?.setInteracting(false)
+      return
+    }
     orbitRaf = window.requestAnimationFrame(tickOrbit)
     const dt = Math.min(0.1, Math.max(0, (now - lastTs) * 0.001))
     lastTs = now
     rot = normalizeBearing(rot + dt * 2.8)
-    cameraBearing.value = rot
-    if (now - lastPush >= 32) {
-      lastPush = now
+    programmaticMove = true
+    try {
       map.setRotation(rot, true)
+    } finally {
+      programmaticMove = false
+    }
+    if (compassNeedleRef.value) {
+      compassNeedleRef.value.setAttribute('transform', `rotate(${(-rot).toFixed(1)} 22 22)`)
     }
   }
   orbitRaf = window.requestAnimationFrame(tickOrbit)
@@ -1066,12 +1373,20 @@ onBeforeUnmount(() => {
   if (orbitRaf) { window.cancelAnimationFrame(orbitRaf); orbitRaf = 0 }
   if (buildingGl) { buildingGl.destroy(); buildingGl = null }
   if (map) { map.destroy(); map = null }
+  amapBuildingsLayer = null
+  amapBuildingsDark = null
   countyBackdrop = null
   countyHalo = null
   countyBorder = null
+  heatPolygonMap.clear()
+  townMarkerMap.clear()
+  riverLabelMap.clear()
+  parkLabelMap.clear()
+  floorLabelMap.clear()
   internalBordersBuilt = false
   internalBorderDark = null
   lastFeaturesKey = ''
+  lastBackdropKey = ''
 })
 </script>
 
@@ -1079,7 +1394,7 @@ onBeforeUnmount(() => {
   <div class="amap-wrap" :class="{ 'is-dark': isDark, compact, fullbleed }">
     <div ref="mapEl" class="amap-canvas" :class="{ 'mouse-rotate': mouseRotate, 'mouse-dragging': mouseDragging, 'mode-fading': basemapSwitching }" @wheel.passive="startManualCamera(); markInteracting()" />
     <WeatherCanvas :weather="activeWeather" :enabled="!mapInteracting && !mouseDragging" :is-dark-base="isDark" />
-    <div v-if="mode === 'amap-3d' || mode === 'amap-night'" class="amap-horizon" aria-hidden="true" />
+    <div v-if="mode !== 'amap-road'" class="amap-horizon" :class="{ fullbleed }" aria-hidden="true" />
 
     <!-- 加载过渡提示 -->
     <div v-if="!ready" class="amap-loading">
@@ -1177,7 +1492,7 @@ onBeforeUnmount(() => {
           <circle cx="22" cy="22" r="19" class="dc-ring" />
           <circle cx="22" cy="22" r="14.5" class="dc-inner" />
           <text x="22" y="9.5" text-anchor="middle" class="dc-n">N</text>
-          <g :transform="`rotate(${(-cameraBearing).toFixed(1)} 22 22)`" class="dc-needle">
+          <g ref="compassNeedleRef" :transform="`rotate(${(-cameraBearing).toFixed(1)} 22 22)`" class="dc-needle">
             <polygon points="22,11 24.8,22 22,20.5 19.2,22" class="dc-north" />
             <polygon points="22,33 24.8,22 22,23.5 19.2,22" class="dc-south" />
             <circle cx="22" cy="22" r="2.1" class="dc-pivot" />
@@ -1185,8 +1500,8 @@ onBeforeUnmount(() => {
         </svg>
       </button>
       <div class="dt-telemetry num" aria-hidden="true">
-        <span>{{ telemetryCenter[0].toFixed(4) }}°E · {{ telemetryCenter[1].toFixed(4) }}°N</span>
-        <small>倾角 {{ Math.round(cameraTilt) }}° · {{ currentZoom.toFixed(1) }}x</small>
+        <span ref="telemetryCoordRef">{{ telemetryCenter[0].toFixed(4) }}°E · {{ telemetryCenter[1].toFixed(4) }}°N</span>
+        <small ref="telemetryPoseRef">倾角 {{ Math.round(cameraTilt) }}° · {{ currentZoom.toFixed(1) }}x</small>
       </div>
     </div>
 
@@ -1196,12 +1511,15 @@ onBeforeUnmount(() => {
       <div class="hud-legend">
         <div class="hl-head">
           <strong>风险分级</strong>
-          <span class="num">红警镇街 {{ highCount }} · 橙警镇街 {{ midCount }}</span>
+          <span class="hl-counts num">
+            <em class="hl-full">红警镇街 {{ highCount }} · 橙警镇街 {{ midCount }}</em>
+            <em class="hl-short"><i class="h" />红{{ highCount }} <i class="m" />橙{{ midCount }}</em>
+          </span>
         </div>
         <div class="hl-ramp">
-          <span title="镇街疑点数量达到 5 条及以上"><i class="h" />红 ≥5 条</span>
-          <span><i class="m" />橙 3–4 条</span>
-          <span><i class="l" />黄 1–2 条</span>
+          <span title="镇街疑点数量达到 5 条及以上"><i class="h" />红 ≥5</span>
+          <span><i class="m" />橙 3–4</span>
+          <span><i class="l" />黄 1–2</span>
           <span><i class="n" />平稳</span>
         </div>
       </div>
@@ -1211,9 +1529,6 @@ onBeforeUnmount(() => {
           <Layers :size="13" /><span>{{ modeLabel }} · 图层</span>
         </button>
         <div class="hc-mini-nav" role="group" aria-label="快捷镜头控制">
-          <button type="button" :class="{ on: mouseRotate }" :title="mouseRotate ? '当前左键旋转，点击切回左键平移' : '当前左键平移，点击切换左键旋转'" @click.stop="mouseRotate = !mouseRotate">
-            <Compass :size="13" /><span>{{ mouseRotate ? '旋转' : '平移' }}</span>
-          </button>
           <button type="button" :class="{ on: orbiting }" :title="orbiting ? '停止全景缓速环绕' : '开启长河同款全景缓速环绕'" @click.stop="orbiting = !orbiting">
             <RefreshCw :size="12" :class="{ 'spin-slow': orbiting }" /><span>环绕</span>
           </button>
@@ -1236,7 +1551,7 @@ onBeforeUnmount(() => {
         </div>
         <div v-if="!compact" class="map-settings-row"><span class="map-settings-label">图层显示</span>
         <div class="hl-layers">
-          <button type="button" :class="{ on: layers.rivers }" :aria-pressed="layers.rivers" @click="layers.rivers = !layers.rivers"><i class="d-riv" />动态水系</button>
+          <button type="button" :class="{ on: layers.rivers }" :aria-pressed="layers.rivers" @click="layers.rivers = !layers.rivers"><i class="d-riv" />水系公园</button>
           <button type="button" :class="{ on: layers.buildings }" :aria-pressed="layers.buildings" @click="layers.buildings = !layers.buildings"><i class="d-bld" />建筑绿植</button>
           <button type="button" :class="{ on: layers.borders }" :aria-pressed="layers.borders" @click="layers.borders = !layers.borders"><i class="d-bdr" />浮雕界线</button>
           <button type="button" :class="{ on: layers.riskPoints }" :aria-pressed="layers.riskPoints" @click="layers.riskPoints = !layers.riskPoints"><i class="d-pt" />疑点标位</button>
@@ -1245,10 +1560,6 @@ onBeforeUnmount(() => {
           <button type="button" :class="{ on: layers.radar }" :aria-pressed="layers.radar" @click="layers.radar = !layers.radar"><i class="d-rad" />预警波纹</button>
           <button type="button" :class="{ on: layers.heat }" :aria-pressed="layers.heat" @click="layers.heat = !layers.heat"><i class="d-heat" />轻度分区</button>
         </div>
-        </div>
-        <div class="map-navigation-dock">
-          <MapPanControls v-model:mouse-rotate="mouseRotate" @pan="panMap" @reset="resetView" />
-          <div class="map-zoom-tools"><button type="button" aria-label="放大地图" @click="changeZoom(1)">＋</button><button type="button" aria-label="缩小地图" @click="changeZoom(-1)">−</button></div>
         </div>
       </section>
     </div>
@@ -1271,16 +1582,18 @@ onBeforeUnmount(() => {
 .amap-wrap :deep(.amap-place-label){display:flex;align-items:center;gap:5px;padding:4px 7px;border:1px solid #d8b1ab;border-radius:5px;background:#fffdf9eF;box-shadow:0 2px 5px #55181818;color:#6b3430;font:600 12px var(--font);white-space:nowrap}.amap-wrap :deep(.amap-place-label small){font-size:9px;font-weight:400;color:#95635f}
 .map-arrival{position:absolute;left:50%;top:48px;transform:translateX(-50%);z-index:16;display:flex;align-items:center;gap:8px;padding:8px 10px;background:var(--map-hud-bg);border:1px solid var(--map-hud-border);border-radius:8px;box-shadow:0 3px 12px #57161616;color:var(--red);max-width:90%;font-size:12px}.map-arrival.fullbleed{top:190px}.map-arrival span{display:flex;flex-direction:column;gap:3px}.map-arrival small{font-size:11px;color:var(--text-2)}.map-arrival button{white-space:nowrap;padding:4px 6px;border:1px solid var(--red-line);border-radius:5px}
 .amap-canvas.mouse-rotate :deep(canvas){cursor:grab!important}.amap-canvas.mouse-dragging :deep(canvas){cursor:grabbing!important}
-.amap-horizon{position:absolute;left:0;right:0;top:0;height:44px;pointer-events:none;z-index:2;background:linear-gradient(180deg,var(--ck-stage-bg,#EFEAE2) 0%,transparent 100%);opacity:.65}
-.amap-wrap.is-dark .amap-horizon{background:linear-gradient(180deg,#0A101C 0%,transparent 100%);opacity:.75}
+.amap-horizon{position:absolute;left:0;right:0;top:0;height:68px;pointer-events:none;z-index:2;background:linear-gradient(180deg,var(--ck-stage-bg,#EFEAE2) 0%,rgba(239,234,226,.58) 54%,transparent 100%);opacity:.86}
+.amap-horizon.fullbleed{height:calc(var(--ck-map-top,156px) + 58px);background:linear-gradient(180deg,var(--ck-stage-bg,#EFEAE2) 0%,var(--ck-stage-bg,#EFEAE2) 34%,rgba(239,234,226,.62) 68%,transparent 100%);opacity:.92}
+.amap-wrap.is-dark .amap-horizon{background:linear-gradient(180deg,#0A101C 0%,rgba(10,16,28,.62) 56%,transparent 100%);opacity:.88}
+.amap-wrap.is-dark .amap-horizon.fullbleed{background:linear-gradient(180deg,#0A101C 0%,#0A101C 34%,rgba(10,16,28,.64) 68%,transparent 100%);opacity:.94}
 
 .amap-loading{position:absolute;inset:0;z-index:8;display:flex;align-items:center;justify-content:center;gap:8px;background:rgba(243,240,235,.82);color:var(--text-2);font-size:13px;font-weight:500;backdrop-filter:blur(4px)}
 .amap-wrap.is-dark .amap-loading{background:rgba(10,16,28,.82);color:#DDE6F3}
 .spin{animation:spin 1s linear infinite}
 
-/* 三级穿透面包屑 */
+/* 三级穿透面包屑（全幅模式固定在地图左上角与视角切换槽位，绝不与右上罗盘叠字） */
 .amap-crumb{position:absolute;left:50%;top:12px;transform:translateX(-50%);z-index:16;display:inline-flex;align-items:center;gap:4px;padding:4px 11px;border-radius:999px;background:var(--map-hud-bg);border:1px solid var(--map-hud-border);color:var(--map-hud-ink);font-size:11.5px;font-weight:600;box-shadow:0 4px 14px rgba(0,0,0,.12);white-space:nowrap}
-.amap-crumb.fullbleed{top:154px}
+.amap-crumb.fullbleed{left:var(--ck-map-left,20px);top:var(--ck-map-top,156px);transform:none;max-width:calc(100% - var(--ck-map-left,20px) - var(--ck-map-right,20px) - 66px);overflow:hidden;text-overflow:ellipsis}
 .amap-wrap.is-dark .amap-crumb{background:rgba(12,18,32,.95);border-color:rgba(242,207,141,.32);color:#E5EDF8}
 .amap-crumb button{font-size:11.5px;font-weight:600;color:inherit;opacity:.78;transition:opacity 140ms,color 140ms;cursor:pointer}
 .amap-crumb button:hover,.amap-crumb button.cur{opacity:1;color:var(--red)}
@@ -1329,8 +1642,15 @@ onBeforeUnmount(() => {
 .amap-wrap.is-dark .hl-layers button.on{background:rgba(242,207,141,.18);border-color:rgba(242,207,141,.45);color:#F8FAFC}
 .hl-layers i{width:6px;height:6px;border-radius:50%}
 .d-bld{background:#0F766E}.d-bdr{background:#9E2429}.d-heat{background:#EF4444}.d-arc{background:#D97706}.d-rad{background:#F97316}.d-pt{background:#E11D48}.d-riv{background:#0EA5E9}
-:deep(.amap-river-lbl){display:inline-block;font-family:var(--font-serif);font-style:italic;font-size:10.5px;font-weight:600;letter-spacing:.14em;color:#276D86;opacity:.82;pointer-events:none;white-space:nowrap;text-shadow:0 0 4px rgba(255,253,249,.95),0 0 8px rgba(255,253,249,.9)}
-:deep(.amap-river-lbl.dark){color:#7DD3FC;opacity:.78;text-shadow:0 0 4px rgba(6,12,24,.95),0 0 8px rgba(6,12,24,.9)}
+:deep(.amap-river-lbl){display:inline-block;font-family:var(--font);font-style:normal;font-size:11.5px;font-weight:600;letter-spacing:.06em;line-height:1.25;color:#1D6782;opacity:.92;pointer-events:none;white-space:nowrap;-webkit-font-smoothing:antialiased;text-shadow:0 0 3px rgba(255,253,249,.98),1px 0 2px rgba(255,253,249,.95),-1px 0 2px rgba(255,253,249,.95),0 1px 2px rgba(255,253,249,.95),0 -1px 2px rgba(255,253,249,.95)}
+:deep(.amap-river-lbl.dark){color:#7DD3FC;opacity:.90;text-shadow:0 0 3px rgba(6,12,24,.96),0 1px 3px rgba(0,0,0,.95)}
+:deep(.amap-park-lbl){display:inline-block;font-family:var(--font);font-style:normal;font-size:11.5px;font-weight:600;letter-spacing:.04em;line-height:1.25;color:#246A3E;opacity:.92;pointer-events:none;white-space:nowrap;-webkit-font-smoothing:antialiased;text-shadow:0 0 3px rgba(255,253,249,.98),1px 0 2px rgba(255,253,249,.95),-1px 0 2px rgba(255,253,249,.95),0 1px 2px rgba(255,253,249,.95),0 -1px 2px rgba(255,253,249,.95)}
+:deep(.amap-park-lbl.dark){color:#6EE7B7;opacity:.90;text-shadow:0 0 3px rgba(6,12,24,.96),0 1px 3px rgba(0,0,0,.95)}
+:deep(.amap-floor-lbl){display:inline-flex;align-items:center;padding:1px 5px;border-radius:4px;background:rgba(255,253,249,.86);border:1px solid rgba(92,126,158,.36);color:#2D4B66;font-family:var(--font-num,var(--font));font-size:10px;font-weight:700;letter-spacing:.02em;line-height:1.35;white-space:nowrap;pointer-events:none;box-shadow:0 1px 4px rgba(24,42,64,.14);backdrop-filter:blur(4px)}
+:deep(.amap-floor-lbl.is-edz){border-color:rgba(15,118,110,.38);color:#0F5E57}
+:deep(.amap-floor-lbl.is-hq){background:rgba(168,24,32,.90);border-color:rgba(247,217,152,.78);color:#FFF8EB}
+:deep(.amap-floor-lbl.dark){background:rgba(14,22,38,.86);border-color:rgba(147,197,253,.35);color:#DCEBFA;box-shadow:0 2px 6px rgba(0,0,0,.42)}
+:deep(.amap-floor-lbl.dark.is-hq){background:rgba(176,26,34,.92);border-color:rgba(247,217,152,.82);color:#FFF8EB}
 
 /* 原创数字孪生景框 + 实时方位罗盘与姿态微码 */
 .dt-reticle{position:absolute;left:var(--ck-map-left,20px);right:var(--ck-map-right,20px);top:var(--ck-map-top,156px);bottom:var(--ck-attribution-bottom,106px);z-index:5;pointer-events:none}
@@ -1357,6 +1677,7 @@ onBeforeUnmount(() => {
 .dt-compass-dock.dark .dc-south{fill:#475569}
 
 .dt-telemetry{display:flex;flex-direction:column;align-items:flex-end;padding:4px 8px;border-radius:7px;background:rgba(255,253,249,.84);border:1px solid rgba(184,28,40,.18);color:#4A3E3C;font-size:10.5px;line-height:1.35;backdrop-filter:blur(8px);box-shadow:0 2px 10px rgba(24,14,12,.08);order:-1}
+@media(max-width:1280px){.dt-telemetry{display:none}}
 .dt-telemetry small{font-size:9.5px;color:#7C6E6A}
 .dt-compass-dock.dark .dt-telemetry{background:rgba(14,20,34,.84);border-color:rgba(242,207,141,.24);color:#DCE6F4}
 .dt-compass-dock.dark .dt-telemetry small{color:#9FB0C7}
@@ -1442,7 +1763,7 @@ onBeforeUnmount(() => {
 @keyframes amapSpin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
 @keyframes pinRipple{0%{opacity:.78;transform:scale(.82)}80%{opacity:0;transform:scale(1.85)}100%{opacity:0}}
 .amap-wrap :deep(.amap-issue-group){display:flex;align-items:center;gap:6px;min-height:28px;padding:4px 8px;background:#fffdfb;border:1px solid #b81c28;border-radius:7px;box-shadow:0 3px 10px #84202024;color:#8f1822;font:600 12px var(--font);white-space:nowrap}.amap-wrap :deep(.amap-issue-group b){background:#b81c28;color:white;border-radius:4px;padding:1px 5px;font-size:11px}.amap-wrap :deep(.amap-issue-group:hover){background:#fff0ed}.hud-bar{gap:8px}.hl-head,.hl-ramp{font-size:12px}
-.amap-wrap.is-dark :deep(.amap-logo){background:rgba(255,255,255,.82);padding:2px 5px;border-radius:4px;box-shadow:0 2px 6px rgba(0,0,0,.35)}
-.amap-wrap.is-dark :deep(.amap-logo img){opacity:.95}
+.amap-wrap.is-dark :deep(.amap-logo){background:rgba(16,24,40,.66);border:1px solid rgba(242,207,141,.18);padding:2px 6px;border-radius:5px;box-shadow:0 2px 8px rgba(0,0,0,.38);backdrop-filter:blur(4px)}
+.amap-wrap.is-dark :deep(.amap-logo img){opacity:.92;filter:brightness(1.32) contrast(1.06)}
 .amap-wrap.is-dark :deep(.amap-copyright){color:rgba(226,236,248,.86)!important;text-shadow:0 1px 3px rgba(0,0,0,.85)}
 </style>

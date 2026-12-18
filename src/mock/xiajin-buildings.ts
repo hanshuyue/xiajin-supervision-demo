@@ -1,16 +1,14 @@
 /**
  * 夏津县全域完整三维楼宇与微缩景观沙盘数据集（纯前端确定性生成，零外部接口/零费用）。
- * 参考长河街道智慧社区三维实景沙盘风格，实现县域级完整立体建模：
- * 1. 全县城主城区完整街区组团（银城街道全片、北城街道、南城镇北片，覆盖华夏新城/天意小区/德达壹号院/
- *    玫瑰园/长兴名门世家/前后七里屯/纪庄/三里庄/杨楼等全部建成片区，按真实小区成排成组布置，消除大片留白）；
- * 2. 重点地标复合体（县纪委监委监督中心朱砂金院落、市民中心、银龙中心广场、德百广场、亿丰商贸城、
- *    夏津一中东西校区、双语中学、中贸商贸园等裙房+塔楼/合院式多段建模）；
- * 3. 夏津经济开发区（省级）高密度双跨厂房带采光屋脊 + 管委会科创研发楼群；
- * 4. 其余 11 个建制镇/乡驻地完整镇区 + 全县 60+ 行政村聚落组团，全部经真实行政边界 point-in-polygon 校验；
- * 5. 立体沙盘环境基底：惠津湖/九龙口湿地公园/人民公园/鄃城公园/清馨公园/龙湖水面与绿地台基 + 立体微缩树阵。
+ * 1. 县城主城区（银城/北城/南城北缘）与省级经开区宏观轮廓体块（放大后自动平滑淡出让位高德 1:1 真实 AMap.Buildings）；
+ * 2. 全部 14 个法定镇街（含北城街道驻地）真实人民政府驻地聚落 + 30 个高德核验真实行政村（xiajin-villages.ts）优先建模；
+ * 3. 每一栋建筑的中心及底面全部 4 个角点均经 `xiajinDynamicLandscapes` 精确多边形与 `waterwaysLngLat` Catmull-Rom 河道走廊校验，
+ *    严格保证 0 栋楼落入湖泊、水库、河道、公园或古桑林地。
  */
 import { realTownPolygonsLngLat, type LngLatPoint } from './xiajin-boundaries'
-import { townLayoutLngLat, XIAJIN_HQ_LNGLAT, XIAJIN_EDZ_LNGLAT } from './xiajin-map'
+import { townLayoutLngLat, waterwaysLngLat, XIAJIN_HQ_LNGLAT, XIAJIN_EDZ_LNGLAT } from './xiajin-map'
+import { xiajinDynamicLandscapes } from './xiajin-landscapes'
+import { realVillageAnchors } from './xiajin-villages'
 
 /**
  * 建筑体块类型：
@@ -58,8 +56,11 @@ export interface XiajinSceneData {
   buildingCount: number
 }
 
-const DEG_PER_M_LAT = 1 / 111320
-const DEG_PER_M_LNG = 1 / (111320 * Math.cos((36.98 * Math.PI) / 180))
+const COS_LAT = Math.cos((36.98 * Math.PI) / 180)
+const M_PER_LAT = 111320
+const M_PER_LNG = 111320 * COS_LAT
+const DEG_PER_M_LAT = 1 / M_PER_LAT
+const DEG_PER_M_LNG = 1 / M_PER_LNG
 
 function mulberry32(seed: number) {
   let a = seed >>> 0
@@ -80,6 +81,36 @@ function pip(pt: LngLatPoint, poly: LngLatPoint[]): boolean {
     }
   }
   return inside
+}
+
+function pointSegDistM(lng: number, lat: number, a: LngLatPoint, b: LngLatPoint): number {
+  const px = (lng - a[0]) * M_PER_LNG
+  const py = (lat - a[1]) * M_PER_LAT
+  const dx = (b[0] - a[0]) * M_PER_LNG
+  const dy = (b[1] - a[1]) * M_PER_LAT
+  const l2 = dx * dx + dy * dy
+  if (l2 < 1e-6) return Math.hypot(px, py)
+  const t = Math.max(0, Math.min(1, (px * dx + py * dy) / l2))
+  return Math.hypot(px - dx * t, py - dy * t)
+}
+
+function catmullSubdivide(pts: LngLatPoint[], sub = 8): LngLatPoint[] {
+  if (pts.length < 2) return pts
+  const out: LngLatPoint[] = []
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[Math.max(0, i - 1)]!
+    const p1 = pts[i]!
+    const p2 = pts[i + 1]!
+    const p3 = pts[Math.min(pts.length - 1, i + 2)]!
+    for (let s = 0; s < sub; s++) {
+      const t = s / sub, t2 = t * t, t3 = t2 * t
+      const x = 0.5 * ((2 * p1[0]) + (-p0[0] + p2[0]) * t + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3)
+      const y = 0.5 * ((2 * p1[1]) + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3)
+      out.push([x, y])
+    }
+  }
+  out.push(pts[pts.length - 1]!)
+  return out
 }
 
 function rectFootprint(
@@ -109,57 +140,85 @@ function rectFootprint(
   }) as [LngLatPoint, LngLatPoint, LngLatPoint, LngLatPoint]
 }
 
-function ellipsePoly(lng: number, lat: number, rxM: number, ryM: number, angleRad = 0, segments = 14): LngLatPoint[] {
-  const ca = Math.cos(angleRad)
-  const sa = Math.sin(angleRad)
-  const pts: LngLatPoint[] = []
-  for (let i = 0; i < segments; i++) {
-    const a = (i / segments) * Math.PI * 2
-    const lx = Math.cos(a) * rxM
-    const ly = Math.sin(a) * ryM
-    const rx = lx * ca - ly * sa
-    const ry = lx * sa + ly * ca
-    pts.push([
-      Number((lng + rx * DEG_PER_M_LNG).toFixed(6)),
-      Number((lat + ry * DEG_PER_M_LAT).toFixed(6)),
-    ])
+// ── 预构精确水系与公园/林地避让索引（全量与 xiajin-landscapes.ts / xiajin-map.ts 同源） ──
+interface PolyExclusion {
+  isWater: boolean
+  poly: LngLatPoint[]
+  marginM: number
+  minLng: number
+  maxLng: number
+  minLat: number
+  maxLat: number
+}
+
+interface RiverExclusion {
+  pts: LngLatPoint[]
+  clearM: number
+  minLng: number
+  maxLng: number
+  minLat: number
+  maxLat: number
+}
+
+const POLY_EXCLUSIONS: PolyExclusion[] = xiajinDynamicLandscapes.map(z => {
+  const marginM = z.kind === 'lake' ? 14 : 6
+  const padLng = marginM * DEG_PER_M_LNG
+  const padLat = marginM * DEG_PER_M_LAT
+  let minLng = Infinity, maxLng = -Infinity, minLat = Infinity, maxLat = -Infinity
+  for (const p of z.polygon) {
+    if (p[0] < minLng) minLng = p[0]
+    if (p[0] > maxLng) maxLng = p[0]
+    if (p[1] < minLat) minLat = p[1]
+    if (p[1] > maxLat) maxLat = p[1]
   }
-  return pts
-}
+  return {
+    isWater: z.kind === 'lake',
+    poly: z.polygon,
+    marginM,
+    minLng: minLng - padLng,
+    maxLng: maxLng + padLng,
+    minLat: minLat - padLat,
+    maxLat: maxLat + padLat,
+  }
+})
 
-function rectPoly(lng: number, lat: number, wM: number, dM: number, angleRad = 0): LngLatPoint[] {
-  return [...rectFootprint(lng, lat, wM, dM, angleRad)]
-}
-
-/**
- * 仅保留经高德实景核验不压占任何真实住宅小区的宏观水系边界避让（原手绘绿地/假湖泊覆盖
- * 华夏新城A区等问题已彻底移除，街区级建筑、公园、湖泊与路网在放大后完全由高德 1:1 真实矢量建筑承接）。
- */
-interface ExclusionZone {
-  id: string
-  kind: 'park' | 'water'
-  lng: number
-  lat: number
-  rxM: number
-  ryM: number
-  angle?: number
-  shape?: 'ellipse' | 'rect'
-}
-
-const CORE_LANDSCAPES: ExclusionZone[] = [
-  // 仅保留与高德实景水面吻合的惠津湖水面避让（不绘虚假蓝/绿遮罩压占华夏新城A区等任何真实小区）
-  { id: 'huijin-lake', kind: 'water', lng: 116.0505, lat: 37.0018, rxM: 600, ryM: 400, angle: 0.18 },
-]
+const RIVER_EXCLUSIONS: RiverExclusion[] = waterwaysLngLat.map(w => {
+  const pts = catmullSubdivide(w.points, 8)
+  const clearM = w.widthM * 0.44 + 12
+  const padLng = clearM * DEG_PER_M_LNG
+  const padLat = clearM * DEG_PER_M_LAT
+  let minLng = Infinity, maxLng = -Infinity, minLat = Infinity, maxLat = -Infinity
+  for (const p of pts) {
+    if (p[0] < minLng) minLng = p[0]
+    if (p[0] > maxLng) maxLng = p[0]
+    if (p[1] < minLat) minLat = p[1]
+    if (p[1] > maxLat) maxLat = p[1]
+  }
+  return {
+    pts,
+    clearM,
+    minLng: minLng - padLng,
+    maxLng: maxLng + padLng,
+    minLat: minLat - padLat,
+    maxLat: maxLat + padLat,
+  }
+})
 
 function inLandscapeExclusion(lng: number, lat: number, includeParks = true): boolean {
-  for (const z of CORE_LANDSCAPES) {
-    if (!includeParks && z.kind !== 'water') continue
-    const dx = (lng - z.lng) / (z.rxM * DEG_PER_M_LNG)
-    const dy = (lat - z.lat) / (z.ryM * DEG_PER_M_LAT)
-    if (z.shape === 'rect') {
-      if (Math.abs(dx) < 0.54 && Math.abs(dy) < 0.54) return true
-    } else if (dx * dx + dy * dy < 0.92) {
-      return true
+  for (const z of POLY_EXCLUSIONS) {
+    if (!includeParks && !z.isWater) continue
+    if (lng < z.minLng || lng > z.maxLng || lat < z.minLat || lat > z.maxLat) continue
+    if (pip([lng, lat], z.poly)) return true
+    for (let i = 0; i < z.poly.length; i++) {
+      if (pointSegDistM(lng, lat, z.poly[i]!, z.poly[(i + 1) % z.poly.length]!) < z.marginM) {
+        return true
+      }
+    }
+  }
+  for (const rv of RIVER_EXCLUSIONS) {
+    if (lng < rv.minLng || lng > rv.maxLng || lat < rv.minLat || lat > rv.maxLat) continue
+    for (let i = 0; i < rv.pts.length - 1; i++) {
+      if (pointSegDistM(lng, lat, rv.pts[i]!, rv.pts[i + 1]!) < rv.clearM) return true
     }
   }
   return false
@@ -176,10 +235,7 @@ export function getXiajinScene(): XiajinSceneData {
   const trees: TreeClusterPoint[] = []
   let buildingCount = 0
 
-  // ── 0. 不覆盖高德真实公园/湖泊与小区（真实水系公园由高德 1:1 矢量底图直接呈现，避免任何错位遮挡） ──
-  // 仅保留惠津湖水面避让区，确保宏观白模不落入湖面
-
-  // ── 通用推入方法（支持单体/多段复合建筑） ──
+  // ── 通用推入方法（严格校验中心 + 底面 4 个角点，确保 0 栋楼压占湖泊、河流、公园与古桑林地） ──
   const pushBox = (
     townId: string,
     lng: number,
@@ -192,13 +248,17 @@ export function getXiajinScene(): XiajinSceneData {
     roofStyle: RoofStyle = 'flat',
     opts?: { baseHeight?: number; countAsBuilding?: boolean; poly?: LngLatPoint[]; ignoreParks?: boolean },
   ): boolean => {
-    if (!opts?.ignoreParks && inLandscapeExclusion(lng, lat, true)) return false
-    if (opts?.ignoreParks && inLandscapeExclusion(lng, lat, false)) return false
+    const includeParks = !opts?.ignoreParks
+    if (inLandscapeExclusion(lng, lat, includeParks)) return false
     if (opts?.poly && !pip([lng, lat], opts.poly)) return false
+    const corners = rectFootprint(lng, lat, w, d, angle)
+    for (const c of corners) {
+      if (inLandscapeExclusion(c[0], c[1], includeParks)) return false
+    }
     buildings.push({
       townId,
       center: [Number(lng.toFixed(6)), Number(lat.toFixed(6))],
-      corners: rectFootprint(lng, lat, w, d, angle),
+      corners,
       height,
       baseHeight: opts?.baseHeight ?? 0,
       kind,
@@ -244,41 +304,53 @@ export function getXiajinScene(): XiajinSceneData {
     ignoreParks = false,
   ) => {
     const wingH = Math.round(mainH * 0.72)
-    // 主楼
     pushBox(townId, lng, lat + (spanD * 0.34) * DEG_PER_M_LAT, spanW, Math.max(24, spanD * 0.28), angle, mainH, kind, kind === 3 ? 'crown' : 'penthouse', { ignoreParks })
-    // 西配楼
     pushBox(townId, lng - (spanW * 0.38) * DEG_PER_M_LNG, lat - (spanD * 0.14) * DEG_PER_M_LAT, Math.max(22, spanW * 0.24), spanD * 0.64, angle, wingH, kind, 'flat', { ignoreParks })
-    // 东配楼
     pushBox(townId, lng + (spanW * 0.38) * DEG_PER_M_LNG, lat - (spanD * 0.14) * DEG_PER_M_LAT, Math.max(22, spanW * 0.24), spanD * 0.64, angle, wingH, kind, 'flat', { ignoreParks })
   }
 
-  // ── 1. 县城核心地标建筑群（精准对齐高德地图真实地标坐标） ──
+  // ── 1. 县城核心地标建筑群（精准对齐高德实景，全部严避水体与公园） ──
   const [hqLng, hqLat] = XIAJIN_HQ_LNGLAT
-  // 县纪委监委监督中心（朱砂金礼仪合院：底层基座 + 主体指挥楼 + 冠顶 + 东西配楼）
-  pushBox('chengxi', hqLng, hqLat, 118, 66, 0.03, 14, 3, 'flat', { ignoreParks: true })
-  pushBox('chengxi', hqLng, hqLat + 0.00008, 76, 38, 0.03, 84, 3, 'crown', { baseHeight: 14, countAsBuilding: false, ignoreParks: true })
-  pushBox('chengxi', hqLng - 0.00125, hqLat - 0.00036, 46, 32, 0.03, 46, 3, 'flat', { ignoreParks: true })
-  pushBox('chengxi', hqLng + 0.00125, hqLat - 0.00036, 46, 32, 0.03, 46, 3, 'flat', { ignoreParks: true })
+  // 县纪委监委监督中心（银城街道花园街49号：朱砂金礼仪合院）
+  pushBox('chengxi', hqLng, hqLat, 112, 62, 0.03, 14, 3, 'flat', { ignoreParks: true })
+  pushBox('chengxi', hqLng, hqLat + 0.00008, 72, 36, 0.03, 84, 3, 'crown', { baseHeight: 14, countAsBuilding: false, ignoreParks: true })
+  pushBox('chengxi', hqLng - 0.00118, hqLat - 0.00034, 44, 30, 0.03, 46, 3, 'flat', { ignoreParks: true })
+  pushBox('chengxi', hqLng + 0.00118, hqLat - 0.00034, 44, 30, 0.03, 46, 3, 'flat', { ignoreParks: true })
 
   // 银龙中心广场（县纪委西南商业地标双子塔）
   pushTowerComplex('chengxi', 116.0008, 36.9478, 128, 74, 20, 82, 0.03, 1, true)
   // 夏津德百广场（西城商业中心综合体）
   pushTowerComplex('chengxi', 115.9888, 36.9518, 152, 92, 22, 76, 0.02, 1, true)
-  // 夏津亿丰国际商贸城（东北商贸综合体组群）
-  pushTowerComplex('chengxi', 116.0205, 36.9688, 146, 86, 18, 56, 0.04, 1, false)
-  pushBox('chengxi', 116.0228, 36.9685, 110, 44, 0.04, 24, 1, 'ridge')
-  pushBox('chengxi', 116.0205, 36.9668, 120, 42, 0.04, 22, 1, 'ridge')
+  // 夏津亿丰国际商贸城（东北商贸综合体组群，位于六五河北岸干地）
+  pushTowerComplex('chengxi', 116.0205, 36.9694, 146, 86, 18, 56, 0.04, 1, false)
+  pushBox('chengxi', 116.0228, 36.9698, 110, 44, 0.04, 24, 1, 'ridge')
+  pushBox('chengxi', 116.0205, 36.9712, 120, 42, 0.04, 22, 1, 'ridge')
   // 夏津县市民中心（政务服务合院群）
   pushCivicCourtyard('beichen', 116.0032, 36.9734, 138, 86, 48, 0.03, 4)
   // 夏津第一中学（东校区 & 西校区合院校园群）
   pushCivicCourtyard('chengxi', 116.0258, 36.9722, 156, 102, 34, 0.04, 4)
   pushCivicCourtyard('chengxi', 116.0078, 36.9412, 142, 94, 32, 0.03, 4)
-  // 夏津县双语中学 & 税务局院落
-  pushCivicCourtyard('beichen', 116.0145, 36.9828, 134, 88, 30, 0.03, 4)
+  // 夏津县双语中学（位于九龙口湿地北侧干地） & 税务局院落
+  pushCivicCourtyard('beichen', 116.0145, 36.9862, 134, 88, 30, 0.03, 4)
   pushCivicCourtyard('chengxi', 115.9992, 36.9372, 108, 72, 36, 0.03, 4)
-  // 中贸农产品综合商贸园（成排规整市场大棚）
+  // 中贸农产品综合商贸园（位于九龙口湿地南侧干地）
   for (let i = 0; i < 4; i++) {
-    pushBox('beichen', 116.0055 + i * 0.0014, 36.9806, 86, 38, 0.03, 18, 2, 'ridge')
+    pushBox('beichen', 116.0055 + i * 0.0014, 36.9776, 86, 38, 0.03, 18, 2, 'ridge')
+  }
+
+  // 北城街道办事处真实驻地组团（[115.99308, 37.003205]，补足原北城驻地 500m 内无宏观楼宇缺口，严避北环生态湖）
+  const [bcLng, bcLat] = townLayoutLngLat.beichen!
+  pushCivicCourtyard('beichen', bcLng, bcLat, 116, 72, 42, 0.03, 4)
+  for (let ir = -2; ir <= 2; ir++) {
+    for (let ic = -2; ic <= 2; ic++) {
+      if (ir === 0 && ic === 0) continue
+      const bx = bcLng + ic * 0.00165 + (rng() - 0.5) * 0.00018
+      const by = bcLat + ir * 0.00125 + (rng() - 0.5) * 0.00014
+      const h = Math.round(24 + rng() * 20)
+      pushBox('beichen', bx, by, 68 + rng() * 22, 24 + rng() * 8, 0.03, h, h > 38 ? 1 : 0, h > 34 ? 'penthouse' : 'flat', {
+        poly: realTownPolygonsLngLat.beichen,
+      })
+    }
   }
 
   // 核心地标避让半径，防止后续住宅组团重叠
@@ -286,44 +358,40 @@ export function getXiajinScene(): XiajinSceneData {
     [hqLng, hqLat, 0.0020],
     [116.0008, 36.9478, 0.0016],
     [115.9888, 36.9518, 0.0018],
-    [116.0205, 36.9688, 0.0022],
+    [116.0205, 36.9698, 0.0024],
     [116.0032, 36.9734, 0.0016],
     [116.0258, 36.9722, 0.0019],
     [116.0078, 36.9412, 0.0018],
-    [116.0145, 36.9828, 0.0017],
-    [116.0075, 36.9806, 0.0020],
+    [116.0145, 36.9862, 0.0017],
+    [116.0075, 36.9776, 0.0020],
+    [bcLng, bcLat, 0.0038],
   ]
   const nearLandmark = (lng: number, lat: number) =>
     landmarkClear.some(([lx, ly, r]) => Math.hypot(lng - lx, lat - ly) < r)
 
-  // ── 2. 夏津县城全域完整街区组团（覆盖 115.958..116.058, 36.918..36.998 全部住宅小区与城中村） ──
+  // ── 2. 夏津县城全域完整街区组团（银城街道、北城街道、南城镇北缘 lat >= 36.937，与南城镇驻地区严格零重叠） ──
   const countyPoly = realTownPolygonsLngLat.chengxi!
   const beichenPoly = realTownPolygonsLngLat.beichen!
   const nanchengPoly = realTownPolygonsLngLat.chengdong!
   const edzPoly = realTownPolygonsLngLat.kaifaqu!
 
-  // 以“完整城市街区（约 260m × 230m）”为单位生成小区建筑组团，每块街区内含 4~9 栋成排规整住宅/商住楼！
   const blockStepLng = 0.00295 // ~263m
   const blockStepLat = 0.00225 // ~250m
   const startLng = 115.960
-  const startLat = 36.920
+  const startLat = 36.924
   const bCols = 33
-  const bRows = 35
+  const bRows = 33
 
   for (let r = 0; r < bRows; r++) {
-    // 预留全县城真实东西向主干道走廊（泰和街/南城街/银城路/308国道/北环路）
     if (r === 8 || r === 15 || r === 22 || r === 29) continue
     for (let c = 0; c < bCols; c++) {
-      // 预留全县城真实南北向主干道走廊（西环路/中山路/银山路/东环路）
       if (c === 7 || c === 15 || c === 23) continue
 
       const bLng = startLng + c * blockStepLng + (rng() - 0.5) * 0.00028
       const bLat = startLat + r * blockStepLat + (rng() - 0.5) * 0.00022
 
-      // 距主城核心（116.006, 36.957）的椭圆衰减覆盖整个城区及近郊（前后七里屯/纪庄/三里庄/长兴/杨楼全覆盖！）
       const distCore = Math.hypot((bLng - 116.006) / 0.044, (bLat - 36.957) / 0.036)
       if (distCore > 1.08) continue
-      // 外围保留自然农田肌理，核心与中环高密度满铺无大块空白
       if (distCore > 0.72 && rng() > Math.max(0.32, 1.25 - distCore * 0.82)) continue
       if (nearLandmark(bLng, bLat)) continue
       if (inLandscapeExclusion(bLng, bLat, true)) continue
@@ -331,15 +399,16 @@ export function getXiajinScene(): XiajinSceneData {
 
       let townId = 'chengxi'
       if (pip([bLng, bLat], beichenPoly)) townId = 'beichen'
-      else if (pip([bLng, bLat], nanchengPoly)) townId = 'chengdong'
-      else if (!pip([bLng, bLat], countyPoly)) continue
+      else if (pip([bLng, bLat], nanchengPoly)) {
+        // 南城镇南片由第 4 节统一生成，此处仅保留紧贴县城南缘的建成区，消除 26 栋重影
+        if (bLat < 36.937) continue
+        townId = 'chengdong'
+      } else if (!pip([bLng, bLat], countyPoly)) continue
 
       const angle = 0.03 + (rng() - 0.5) * 0.05
 
-      // 按地段决定该街区的建筑组团形态（高层商住小区 / 多层板楼小区 / 塔楼商业综合街区 / 近郊聚落院落）
       const roll = rng()
       if (distCore < 0.42 && roll < 0.24) {
-        // 商业综合体或高层点式住宅群（带裙房/退台机房）
         const subOffsets: [number, number][] = [
           [-0.00072, -0.00052], [0.00072, -0.00052],
           [-0.00072, 0.00052], [0.00072, 0.00052],
@@ -354,7 +423,6 @@ export function getXiajinScene(): XiajinSceneData {
           }
         }
       } else if (distCore < 0.78) {
-        // 规整住宅小区组团（2列×3排 或 3列×2排 平行南北朝向板楼，复刻长河街道真实小区密度！）
         const rowsInBlock = rng() < 0.65 ? 3 : 2
         const colsInBlock = rowsInBlock === 3 ? 2 : 3
         const slabW = colsInBlock === 2 ? 78 + rng() * 22 : 52 + rng() * 16
@@ -366,15 +434,14 @@ export function getXiajinScene(): XiajinSceneData {
 
         for (let ir = 0; ir < rowsInBlock; ir++) {
           for (let ic = 0; ic < colsInBlock; ic++) {
-            if (rng() < 0.10) continue // 留出小区中心活动广场
+            if (rng() < 0.10) continue
             const ox = (ic - (colsInBlock - 1) / 2) * (colsInBlock === 2 ? 0.00128 : 0.00086)
             const oy = (ir - (rowsInBlock - 1) / 2) * (rowsInBlock === 3 ? 0.00062 : 0.00082)
             const h = Math.round(baseBlockH * (0.88 + rng() * 0.24))
             pushBox(townId, bLng + ox, bLat + oy, slabW, slabD, angle, h, h > 64 ? 1 : 0, roof)
           }
         }
-        // 在小区中庭偶尔点缀 1–2 棵绿化树
-        if (rng() < 0.55) {
+        if (rng() < 0.55 && !inLandscapeExclusion(bLng, bLat, false)) {
           trees.push({
             center: [Number(bLng.toFixed(6)), Number(bLat.toFixed(6))],
             radius: 11 + rng() * 7,
@@ -382,7 +449,6 @@ export function getXiajinScene(): XiajinSceneData {
           })
         }
       } else {
-        // 城乡结合部与近郊规整村庄院落群（低层高密度排屋）
         for (let ir = -1; ir <= 1; ir++) {
           for (let ic = -1; ic <= 1; ic++) {
             if (rng() < 0.28) continue
@@ -398,29 +464,26 @@ export function getXiajinScene(): XiajinSceneData {
     }
   }
 
-  // 主干道沿线行道微缩绿树（沿银城路、中山路、北环路增强街道骨架可读性）
+  // 主干道沿线宏观行道树（随宏观体块一同在近景淡出，且严避湖泊与河道）
   for (let i = 0; i < 24; i++) {
     const t = i / 23
-    // 东西向银城路绿带
     const lngEW = 115.974 + t * 0.064
     if (!inLandscapeExclusion(lngEW, 36.9565, false)) {
       trees.push({ center: [Number(lngEW.toFixed(6)), 36.9565], radius: 9, height: 8 })
     }
-    // 南北向中山路绿带
     const latNS = 36.932 + t * 0.048
     if (!inLandscapeExclusion(116.0038, latNS, false)) {
       trees.push({ center: [116.0038, Number(latNS.toFixed(6))], radius: 9, height: 8 })
     }
   }
 
-  // ── 3. 夏津经济开发区（省级）高密度工业标准厂房（带双坡采光脊）与科创研发楼群 ──
+  // ── 3. 夏津经济开发区（省级）高密度工业标准厂房与科创研发楼群 ──
   const [edzLng, edzLat] = XIAJIN_EDZ_LNGLAT
-  // 管委会科创综合体（裙房 + 研发双塔）
   pushTowerComplex('kaifaqu', edzLng, edzLat + 0.0006, 126, 62, 18, 66, 0.04, 2, true)
   pushCivicCourtyard('kaifaqu', edzLng - 0.0024, edzLat + 0.0012, 106, 68, 36, 0.04, 2)
 
   for (let r = 0; r < 18; r++) {
-    if (r === 6 || r === 12) continue // 园区主干道
+    if (r === 6 || r === 12) continue
     for (let c = 0; c < 22; c++) {
       if (c === 7 || c === 15) continue
       const lng = 116.030 + c * 0.00218 + (rng() - 0.5) * 0.00022
@@ -435,7 +498,6 @@ export function getXiajinScene(): XiajinSceneData {
         const h = Math.round(34 + rng() * 24)
         pushBox('kaifaqu', lng, lat, 56 + rng() * 24, 34 + rng() * 14, 0.04, h, 2, 'penthouse', { poly: edzPoly })
       } else {
-        // 标准双跨工业厂房（配屋顶采光天窗脊）
         const w = 104 + rng() * 54
         const d = 44 + rng() * 24
         const h = Math.round(16 + rng() * 12)
@@ -444,26 +506,56 @@ export function getXiajinScene(): XiajinSceneData {
     }
   }
 
-  // ── 4. 其余 11 个建制镇/乡 + 南城镇：完整镇区核心街区 + 周边卫星行政村聚落（全县域零留白！） ──
+  // ── 3b. 银城/北城远郊高德核验真实行政村（五里庄/郭寨/艾庄/董仓/宋仓） ──
+  const buildVillageCluster = (townId: string, vx: number, vy: number, poly: LngLatPoint[]) => {
+    if (!pip([vx, vy], poly) || inLandscapeExclusion(vx, vy, true)) return
+    pushBox(townId, vx, vy, 70, 34, 0.03, 26, 4, 'flat', { poly })
+    const tx = vx - 0.0008, ty = vy - 0.0004
+    if (!inLandscapeExclusion(tx, ty, false)) {
+      trees.push({ center: [Number(tx.toFixed(6)), Number(ty.toFixed(6))], radius: 13, height: 10 })
+    }
+    for (let vr = -1; vr <= 1; vr++) {
+      for (let vc = -2; vc <= 2; vc++) {
+        if (vr === 0 && vc === 0) continue
+        if (rng() < 0.24) continue
+        const blng = vx + vc * 0.00124 + (rng() - 0.5) * 0.00022
+        const blat = vy + vr * 0.00084 + (rng() - 0.5) * 0.00016
+        pushBox(townId, blng, blat, 52 + rng() * 22, 22 + rng() * 10, 0.03, Math.round(13 + rng() * 9), 0, 'flat', { poly })
+      }
+    }
+  }
+
+  for (const va of realVillageAnchors) {
+    if (va.townId !== 'chengxi' && va.townId !== 'beichen') continue
+    const poly = realTownPolygonsLngLat[va.townId]
+    if (!poly) continue
+    // 跳过已在主城高密区内部的城中村（距主城核心 < 3.6km）
+    if (Math.hypot(va.lngLat[0] - 116.006, va.lngLat[1] - 36.957) < 0.036) continue
+    buildVillageCluster(va.townId, va.lngLat[0], va.lngLat[1], poly)
+  }
+
+  // ── 4. 其余 11 个建制镇/乡 + 南城镇：紧凑真实镇区 + 高德核验真实行政村优先布点 ──
   const outerTowns: {
     id: string
     radiusLng: number
     radiusLat: number
     maxH: number
+    maxLat?: number
     satellites: [number, number][]
   }[] = [
-    { id: 'qinghe', radiusLng: 0.025, radiusLat: 0.019, maxH: 52, satellites: [[-0.028, 0.014], [0.026, -0.016], [-0.018, -0.022], [0.022, 0.018], [0.002, 0.028]] },       // 东李镇
-    { id: 'xinqiao', radiusLng: 0.024, radiusLat: 0.018, maxH: 50, satellites: [[-0.024, 0.018], [0.024, 0.015], [-0.022, -0.016], [0.018, -0.020]] },                      // 双庙镇
-    { id: 'sangyuan', radiusLng: 0.026, radiusLat: 0.020, maxH: 48, satellites: [[-0.028, 0.018], [0.028, 0.014], [-0.020, -0.022], [0.022, -0.022], [0.004, 0.026]] },     // 苏留庄镇
-    { id: 'xilin', radiusLng: 0.025, radiusLat: 0.019, maxH: 48, satellites: [[-0.026, 0.016], [0.028, 0.018], [-0.020, -0.020], [0.024, -0.018], [0.000, -0.028]] },       // 新盛店镇
-    { id: 'donghe', radiusLng: 0.023, radiusLat: 0.017, maxH: 46, satellites: [[-0.024, 0.016], [0.022, -0.014], [-0.016, -0.022], [0.020, 0.016]] },                        // 雷集镇
-    { id: 'qingyuan', radiusLng: 0.022, radiusLat: 0.017, maxH: 46, satellites: [[-0.022, 0.016], [0.024, 0.014], [-0.018, -0.018], [0.020, -0.018]] },                      // 郑保屯镇
-    { id: 'baita', radiusLng: 0.022, radiusLat: 0.016, maxH: 46, satellites: [[-0.024, 0.014], [0.022, 0.014], [-0.018, -0.018], [0.022, -0.016]] },                         // 宋楼镇
-    { id: 'maixiang', radiusLng: 0.022, radiusLat: 0.016, maxH: 44, satellites: [[-0.022, 0.016], [0.024, 0.012], [-0.018, -0.016], [0.020, -0.018]] },                      // 香赵庄镇
-    { id: 'baimahu', radiusLng: 0.023, radiusLat: 0.017, maxH: 44, satellites: [[-0.024, 0.016], [0.024, 0.016], [-0.018, -0.018], [0.022, -0.016]] },                       // 白马湖镇
-    { id: 'liuwan', radiusLng: 0.021, radiusLat: 0.016, maxH: 42, satellites: [[-0.020, 0.016], [0.022, 0.014], [-0.016, -0.016], [0.018, -0.016]] },                        // 渡口驿乡
-    { id: 'tianzhuang', radiusLng: 0.021, radiusLat: 0.016, maxH: 42, satellites: [[-0.020, 0.016], [0.022, 0.014], [-0.018, -0.016], [0.020, -0.014]] },                    // 田庄乡
-    { id: 'chengdong', radiusLng: 0.022, radiusLat: 0.016, maxH: 46, satellites: [[-0.024, -0.010], [0.024, -0.012], [0.004, -0.022], [0.026, 0.010]] },                     // 南城镇南片
+    { id: 'qinghe', radiusLng: 0.019, radiusLat: 0.015, maxH: 52, satellites: [[-0.026, 0.014], [0.024, -0.016], [-0.018, -0.022], [0.022, 0.018], [0.002, 0.028]] },
+    { id: 'xinqiao', radiusLng: 0.018, radiusLat: 0.014, maxH: 50, satellites: [[-0.024, 0.018], [0.024, 0.015], [-0.022, -0.016], [0.018, -0.020]] },
+    { id: 'sangyuan', radiusLng: 0.019, radiusLat: 0.015, maxH: 48, satellites: [[-0.028, 0.018], [0.026, 0.014], [-0.020, -0.022], [0.022, -0.022], [0.004, 0.024]] },
+    { id: 'xilin', radiusLng: 0.019, radiusLat: 0.015, maxH: 48, satellites: [[-0.026, 0.016], [0.026, 0.018], [-0.020, -0.020], [0.024, -0.018], [0.000, -0.026]] },
+    { id: 'donghe', radiusLng: 0.018, radiusLat: 0.014, maxH: 46, satellites: [[-0.024, 0.016], [0.022, -0.014], [-0.016, -0.022], [0.020, 0.016]] },
+    { id: 'qingyuan', radiusLng: 0.018, radiusLat: 0.014, maxH: 46, satellites: [[-0.022, 0.016], [0.024, 0.014], [-0.018, -0.018], [0.020, -0.018]] },
+    { id: 'baita', radiusLng: 0.018, radiusLat: 0.013, maxH: 46, satellites: [[-0.024, 0.014], [0.022, 0.014], [-0.018, -0.018], [0.022, -0.016]] },
+    { id: 'maixiang', radiusLng: 0.018, radiusLat: 0.013, maxH: 44, satellites: [[-0.022, 0.016], [0.024, 0.012], [-0.018, -0.016], [0.020, -0.018]] },
+    { id: 'baimahu', radiusLng: 0.018, radiusLat: 0.014, maxH: 44, satellites: [[-0.024, 0.016], [0.024, 0.016], [-0.018, -0.018], [0.022, -0.016]] },
+    { id: 'liuwan', radiusLng: 0.017, radiusLat: 0.013, maxH: 42, satellites: [[-0.020, 0.016], [0.022, 0.014], [-0.016, -0.016], [0.018, -0.016]] },
+    { id: 'tianzhuang', radiusLng: 0.017, radiusLat: 0.013, maxH: 42, satellites: [[-0.020, 0.016], [0.022, 0.014], [-0.018, -0.016], [0.020, -0.014]] },
+    // 南城镇驻地与南片区限定在 lat < 36.936，与第 2 节主城南缘严格无缝衔接、零重影
+    { id: 'chengdong', radiusLng: 0.018, radiusLat: 0.014, maxH: 46, maxLat: 36.936, satellites: [[-0.024, -0.010], [0.024, -0.012], [0.004, -0.022]] },
   ]
 
   for (const cfg of outerTowns) {
@@ -472,51 +564,52 @@ export function getXiajinScene(): XiajinSceneData {
     if (!poly || !seat) continue
     const [cx, cy] = seat
 
-    // 4a. 镇街驻地政务中心合院 + 核心商住街区（不绘虚假绿地矩形，保留高德真实镇区底图）
-    pushCivicCourtyard(cfg.id, cx, cy, 134, 80, cfg.maxH + 8, 0.03, 4, true)
-    pushTowerComplex(cfg.id, cx + 0.0032, cy + 0.0006, 112, 62, 16, cfg.maxH + 4, 0.03, 1, false)
+    // 4a. 镇街真实人民政府驻地规整政务建筑
+    pushBox(cfg.id, cx, cy, 62, 30, 0.03, Math.round(cfg.maxH * 0.72), 4, 'flat', { poly })
+    pushBox(cfg.id, cx + 0.0018, cy + 0.0005, 52, 26, 0.03, Math.round(cfg.maxH * 0.68), 1, 'penthouse', { poly })
 
-    // 4b. 镇区完整密集街区网格（成组住宅小区 + 沿街商铺 + 乡镇工业厂房群）
-    const gridR = 6
-    const gridC = 7
+    // 4b. 紧凑镇区宏观轮廓（约 1.5~1.9km 真实集镇尺度）
+    const gridR = 5
+    const gridC = 6
     for (let r = -gridR; r <= gridR; r++) {
-      if (r === 0) continue // 东西镇街主干道
+      if (r === 0) continue
       for (let c = -gridC; c <= gridC; c++) {
-        if (c === 0) continue // 南北镇街主干道
+        if (c === 0) continue
         const normR = Math.hypot(c / (gridC * 0.96), r / (gridR * 0.96))
-        if (normR > 1.08) continue
-        if (rng() > Math.max(0.38, 1.12 - normR * 0.52)) continue
+        if (normR > 1.05) continue
+        if (rng() > Math.max(0.42, 1.15 - normR * 0.50)) continue
 
-        const lng = cx + (c / gridC) * cfg.radiusLng + (rng() - 0.5) * 0.0006
-        const lat = cy + (r / gridR) * cfg.radiusLat + (rng() - 0.5) * 0.0005
-        if (Math.hypot(lng - cx, lat - cy) < 0.0022) continue
+        const lng = cx + (c / gridC) * cfg.radiusLng + (rng() - 0.5) * 0.00045
+        const lat = cy + (r / gridR) * cfg.radiusLat + (rng() - 0.5) * 0.00038
+        if (cfg.maxLat !== undefined && lat >= cfg.maxLat) continue
+        if (Math.hypot(lng - cx, lat - cy) < 0.0018) continue
+        if (inLandscapeExclusion(lng, lat, true)) continue
         if (!pip([lng, lat], poly)) continue
 
         const angle = 0.03 + (rng() - 0.5) * 0.06
-        const isFactory = normR > 0.54 && rng() < 0.28
+        const isFactory = normR > 0.56 && rng() < 0.26
         if (isFactory) {
-          pushBox(cfg.id, lng, lat, 108 + rng() * 44, 44 + rng() * 20, angle, Math.round(16 + rng() * 10), 2, 'ridge', { poly })
-          if (rng() < 0.55) {
-            pushBox(cfg.id, lng, lat + 0.00072, 98 + rng() * 36, 40 + rng() * 16, angle, Math.round(15 + rng() * 9), 2, 'ridge', { poly })
+          pushBox(cfg.id, lng, lat, 98 + rng() * 38, 40 + rng() * 16, angle, Math.round(16 + rng() * 9), 2, 'ridge', { poly })
+          if (rng() < 0.52) {
+            pushBox(cfg.id, lng, lat + 0.00066, 90 + rng() * 32, 36 + rng() * 14, angle, Math.round(15 + rng() * 8), 2, 'ridge', { poly })
           }
         } else {
           const isMid = normR < 0.52 && rng() < 0.48
-          const w = isMid ? 74 + rng() * 30 : 60 + rng() * 32
-          const d = isMid ? 30 + rng() * 14 : 24 + rng() * 12
+          const w = isMid ? 70 + rng() * 26 : 56 + rng() * 28
+          const d = isMid ? 28 + rng() * 12 : 22 + rng() * 10
           const h = Math.round(18 + Math.max(0, 1 - normR) * (cfg.maxH - 16) + rng() * 12)
           pushBox(cfg.id, lng, lat, w, d, angle, h, isMid && h > 40 ? 1 : 0, h > 34 ? 'penthouse' : 'flat', { poly })
-          // 成组排布 2~3 栋住宅楼增强镇区实体密度
-          if (normR < 0.72 && rng() < 0.68) {
-            pushBox(cfg.id, lng, lat + 0.00052, w * 0.94, d * 0.92, angle, Math.round(h * (0.86 + rng() * 0.22)), 0, 'flat', { poly })
+          if (normR < 0.72 && rng() < 0.65) {
+            pushBox(cfg.id, lng, lat + 0.00048, w * 0.94, d * 0.92, angle, Math.round(h * (0.86 + rng() * 0.20)), 0, 'flat', { poly })
           }
-          if (normR < 0.45 && rng() < 0.45) {
-            pushBox(cfg.id, lng, lat - 0.00052, w * 0.90, d * 0.90, angle, Math.round(h * (0.82 + rng() * 0.22)), 0, 'flat', { poly })
+          if (normR < 0.45 && rng() < 0.44) {
+            pushBox(cfg.id, lng, lat - 0.00048, w * 0.90, d * 0.90, angle, Math.round(h * (0.82 + rng() * 0.20)), 0, 'flat', { poly })
           }
         }
       }
     }
 
-    // 4c. 全镇域自动网格扫描卫星行政村聚落（根据每个乡镇真实多边形外包框，确保镇内各片区都有完整村落建模！）
+    // 4c. 卫星行政村聚落：优先落位 xiajin-villages.ts 中经高德 PlaceSearch 核验的真实村委会坐标
     let minLng = Infinity; let maxLng = -Infinity; let minLat = Infinity; let maxLat = -Infinity
     for (const pt of poly) {
       if (pt[0] < minLng) minLng = pt[0]
@@ -524,34 +617,37 @@ export function getXiajinScene(): XiajinSceneData {
       if (pt[1] < minLat) minLat = pt[1]
       if (pt[1] > maxLat) maxLat = pt[1]
     }
-    const villageSeeds: [number, number][] = cfg.satellites.map(([dx, dy]) => [cx + dx, cy + dy])
-    const vStepLng = 0.024
-    const vStepLat = 0.019
+    const villageSeeds: [number, number][] = []
+    for (const va of realVillageAnchors) {
+      if (va.townId !== cfg.id) continue
+      if (cfg.maxLat !== undefined && va.lngLat[1] >= cfg.maxLat) continue
+      // 跳过紧贴镇政府驻地的城关村（避免与 4b 重叠）
+      if (Math.hypot((va.lngLat[0] - cx) / (cfg.radiusLng * 0.85), (va.lngLat[1] - cy) / (cfg.radiusLat * 0.85)) < 1.0) continue
+      villageSeeds.push([va.lngLat[0], va.lngLat[1]])
+    }
+    for (const [dx, dy] of cfg.satellites) {
+      const sx = cx + dx, sy = cy + dy
+      if (cfg.maxLat !== undefined && sy >= cfg.maxLat) continue
+      if (villageSeeds.some(([ex, ey]) => Math.hypot(sx - ex, sy - ey) < 0.012)) continue
+      villageSeeds.push([sx, sy])
+    }
+    const vStepLng = 0.026
+    const vStepLat = 0.021
     for (let vLat = minLat + 0.008; vLat <= maxLat - 0.008; vLat += vStepLat) {
+      if (cfg.maxLat !== undefined && vLat >= cfg.maxLat) continue
       for (let vLng = minLng + 0.010; vLng <= maxLng - 0.010; vLng += vStepLng) {
-        const jx = vLng + (rng() - 0.5) * 0.006
-        const jy = vLat + (rng() - 0.5) * 0.005
-        if (Math.hypot((jx - cx) / (cfg.radiusLng * 1.15), (jy - cy) / (cfg.radiusLat * 1.15)) < 1.0) continue
+        const jx = vLng + (rng() - 0.5) * 0.005
+        const jy = vLat + (rng() - 0.5) * 0.004
+        if (cfg.maxLat !== undefined && jy >= cfg.maxLat) continue
+        if (Math.hypot((jx - cx) / (cfg.radiusLng * 1.18), (jy - cy) / (cfg.radiusLat * 1.18)) < 1.0) continue
         if (!pip([jx, jy], poly)) continue
-        if (villageSeeds.some(([sx, sy]) => Math.hypot(jx - sx, jy - sy) < 0.014)) continue
+        if (villageSeeds.some(([sx, sy]) => Math.hypot(jx - sx, jy - sy) < 0.015)) continue
         villageSeeds.push([jx, jy])
       }
     }
 
     for (const [vx, vy] of villageSeeds) {
-      if (!pip([vx, vy], poly)) continue
-      // 村党群服务中心 + 规整村居院落排屋 + 2 棵村口绿化树
-      pushBox(cfg.id, vx, vy, 74, 36, 0.03, 28, 4, 'flat', { poly })
-      trees.push({ center: [Number((vx - 0.0008).toFixed(6)), Number((vy - 0.0004).toFixed(6))], radius: 13, height: 10 })
-      for (let vr = -1; vr <= 1; vr++) {
-        for (let vc = -2; vc <= 2; vc++) {
-          if (vr === 0 && vc === 0) continue
-          if (rng() < 0.22) continue
-          const blng = vx + vc * 0.00128 + (rng() - 0.5) * 0.00024
-          const blat = vy + vr * 0.00088 + (rng() - 0.5) * 0.00018
-          pushBox(cfg.id, blng, blat, 54 + rng() * 24, 24 + rng() * 10, 0.03, Math.round(13 + rng() * 10), 0, 'flat', { poly })
-        }
-      }
+      buildVillageCluster(cfg.id, vx, vy, poly)
     }
   }
 

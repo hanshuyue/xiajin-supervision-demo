@@ -5,7 +5,7 @@ const mouseRotate = defineModel<boolean>('mouseRotate', { default: false })
 </script>
 
 <template>
-  <div class="map-pan-controls" role="group" aria-label="地图方向平移" :title="mouseRotate ? '左键拖动旋转，右键拖动平移；滚轮缩放' : '左键拖动平移，右键拖动旋转；滚轮缩放'">
+  <div class="map-pan-controls" role="group" aria-label="地图方向平移" title="W/A/S/D 移动地图 · 鼠标拖动旋转视角 · 滚轮缩放">
     <button type="button" aria-label="向上平移地图" title="向上微移（W）" @click.stop="emit('pan', 0, -32)"><ArrowUp :size="14" /></button>
     <button type="button" aria-label="向下平移地图" title="向下微移（S）" @click.stop="emit('pan', 0, 32)"><ArrowDown :size="14" /></button>
     <button type="button" aria-label="向左平移地图" title="向左微移（A）" @click.stop="emit('pan', -40, 0)"><ArrowLeft :size="14" /></button>

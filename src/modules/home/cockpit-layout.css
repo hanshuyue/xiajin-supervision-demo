@@ -23,9 +23,9 @@ html:has(.cockpit),body:has(.cockpit){overflow:hidden;max-width:100%;scrollbar-g
 .cockpit.cockpit .issue-panel .ip-head p{margin-top:4px;font-size:11px;line-height:1.45}
 .cockpit.cockpit .issue-panel .ip-note{font-size:11px;line-height:1.45;padding:7px 12px}
 
-.cockpit.cockpit .amap-crumb.fullbleed,.cockpit.cockpit .map-arrival.fullbleed{top:var(--ck-map-top)}
+.cockpit.cockpit .amap-crumb.fullbleed{left:var(--ck-map-left);top:var(--ck-map-top);transform:none;max-width:calc(100% - var(--ck-map-left) - var(--ck-map-right) - 66px)}
 .cockpit.cockpit .offline-status{left:var(--ck-map-left);right:auto;transform:none;top:calc(var(--ck-map-top) + 36px)}
-.cockpit.cockpit .map-arrival.fullbleed{top:calc(var(--ck-map-top) + 34px)}
+.cockpit.cockpit .map-arrival.fullbleed{top:calc(var(--ck-map-top) + 36px)}
 .cockpit.cockpit .mini-donut{align-items:center;min-height:80px}
 .cockpit.cockpit .mini-donut ul{gap:2px}
 .cockpit.cockpit .mini-donut li{line-height:1.4}

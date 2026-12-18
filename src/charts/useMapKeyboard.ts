@@ -5,6 +5,7 @@ export function useMapKeyboard(root: () => HTMLElement | null, pan: (x: number, 
   let active = true
   const directions: Record<string, [number, number]> = {
     KeyW: [0, -32], KeyA: [-40, 0], KeyS: [0, 32], KeyD: [40, 0],
+    ArrowUp: [0, -32], ArrowLeft: [-40, 0], ArrowDown: [0, 32], ArrowRight: [40, 0],
   }
   function keydown(event: KeyboardEvent) {
     const element = root()
@@ -18,8 +19,8 @@ export function useMapKeyboard(root: () => HTMLElement | null, pan: (x: number, 
     event.preventDefault()
     pan(...direction)
   }
-  onMounted(() => window.addEventListener('keydown', keydown))
+  onMounted(() => window.addEventListener('keydown', keydown, true))
   onActivated(() => { active = true })
   onDeactivated(() => { active = false })
-  onBeforeUnmount(() => window.removeEventListener('keydown', keydown))
+  onBeforeUnmount(() => window.removeEventListener('keydown', keydown, true))
 }

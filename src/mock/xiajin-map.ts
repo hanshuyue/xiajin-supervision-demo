@@ -11,6 +11,7 @@ import {
   realTownPolygonsLngLat,
   realTownCentersLngLat,
 } from './xiajin-boundaries'
+import { AMAP_TRUTH_RIVERS } from './xiajin-amap-truth'
 
 export type MapPoint = [number, number]
 export const MAP_W = 480
@@ -52,10 +53,24 @@ export const townPolygonsSvg: Record<string, MapPoint[]> = Object.fromEntries(
   Object.entries(realTownPolygonsLngLat).map(([k, poly]) => [k, poly.map(lngLatToSvg)]),
 )
 
-/** 夏津县 10 镇 2 乡 2 个街道 + 1 个省级经济开发区真实多边形几何质心（GCJ-02） */
+/** 夏津县 10 镇 2 乡 2 个街道真实人民政府/街道办驻地坐标（高德 PlaceSearch GCJ-02 逐点核验） + 省级经开区核心 */
 export const townLayoutLngLat: Record<string, MapPoint> = {
   ...realTownCentersLngLat,
-  chengxi: [116.031, 36.956], // 银城街道城区核心（避免与东北侧省级经开区重合）
+  chengxi: [116.012074, 36.95993],      // 银城街道办事处（河津街北临）
+  beichen: [115.99308, 37.003205],      // 北城街道办事处
+  chengdong: [116.008038, 36.92121],    // 南城镇人民政府
+  kaifaqu: XIAJIN_EDZ_LNGLAT,           // 夏津经济开发区（省级）
+  qinghe: [116.149552, 36.981794],      // 东李官屯镇人民政府
+  xinqiao: [115.897963, 36.979366],     // 双庙镇人民政府
+  sangyuan: [116.141363, 37.092537],    // 苏留庄镇人民政府
+  xilin: [116.031045, 37.08039],        // 新盛店镇人民政府
+  donghe: [116.204057, 37.067939],      // 雷集镇人民政府
+  qingyuan: [115.827229, 36.988281],    // 郑保屯镇人民政府
+  baita: [115.944854, 36.907645],       // 宋楼镇人民政府
+  maixiang: [116.108748, 36.915936],    // 香赵庄镇人民政府
+  baimahu: [115.829277, 36.953263],     // 白马湖镇人民政府（邻真实白马湖生态水塘与干渠）
+  liuwan: [115.852164, 37.045288],      // 渡口驿乡人民政府
+  tianzhuang: [115.971346, 37.031591],  // 田庄乡人民政府
 }
 
 /** 15 个属地单元在 480×350 离线画布上的投影中心点 */
@@ -65,26 +80,21 @@ export const townLayout: Record<string, MapPoint> = Object.fromEntries(
 
 /** 县城与经开区微防重叠标牌落点（其余 13 镇街直接使用真实多边形几何中心） */
 export const townLabelOffsetLngLat: Partial<Record<string, MapPoint>> = {
-  chengxi: [116.033, 36.954],   // 银城城区偏东微调，与县纪委小印点保持自然呼吸感
+  chengxi: [116.019, 36.960],   // 银城城区偏东北微调，紧邻城中心且与花园街49号县纪委标牌自然分隔
   kaifaqu: [116.060, 36.980],   // 经开区落于省级园区片区核心
 }
 
 /** 县纪委监委监督中心画布坐标（银城街道县城核心） */
 export const hqPoint: MapPoint = lngLatToSvg(XIAJIN_HQ_LNGLAT)
 
-/** 示意水系廊道（离线政务沙盘使用：卫运河与马颊河脉络） */
-export const waterways: { id: string; name: string; d: string }[] = [
-  { id: 'canal-w', name: '卫运河示意带', d: 'M188,82 C164,120 124,148 88,176 C62,202 44,236 34,274' },
-  { id: 'river-c', name: '古运河中轴水系', d: 'M324,26 C306,82 274,148 242,216 C224,254 220,286 226,316' },
-  { id: 'river-e', name: '马颊河东侧水系', d: 'M430,118 C404,154 374,192 350,236 C332,268 318,294 308,316' },
-]
-
-/** 夏津县真实五大水系 GCJ-02 动效河道（高德 3D WebGL 实时流光水波渲染） */
+/** 夏津县真实主干河道与城区水渠 GCJ-02 动效水系（严格遵循西南高、东北低自然流向，按高德实景底图核验描点） */
 export interface WaterwayGeo {
   id: string
   name: string
   widthM: number
   speed: number
+  /** true 表示城区/灌区渠道（不额外绘制宽草岸，避免覆盖街道与湿地湖泊）；false 为乡野骨干干流 */
+  urban?: boolean
   points: MapPoint[]
 }
 
@@ -92,62 +102,135 @@ export const waterwaysLngLat: WaterwayGeo[] = [
   {
     id: 'weiyun-canal',
     name: '卫运河（西界运河主干）',
-    widthM: 185,
+    widthM: 88,
     speed: 1.0,
-    points: [
-      [115.932, 37.078], [115.902, 37.048], [115.868, 37.018],
-      [115.838, 36.990], [115.812, 36.960], [115.792, 36.925],
-    ],
+    urban: false,
+    points: AMAP_TRUTH_RIVERS['weiyun-canal']!,
   },
   {
-    id: 'qingnian-urban',
-    name: '青年河（穿城清风生态水轴）',
-    widthM: 76,
-    speed: 1.25,
-    points: [
-      [115.984, 36.992], [115.993, 36.976], [116.001, 36.962],
-      [116.008, 36.952], [116.013, 36.943], [116.011, 36.930], [116.005, 36.908],
-    ],
-  },
-  {
-    id: 'huijin-channel',
-    name: '惠津渠（城区东西活水廊道）',
-    widthM: 58,
-    speed: 1.35,
-    points: [
-      [115.966, 36.946], [115.985, 36.947], [116.003, 36.948],
-      [116.019, 36.954], [116.038, 36.964], [116.062, 36.979],
-    ],
+    id: 'majia-river',
+    name: '马颊河（东翼干流水系）',
+    widthM: 84,
+    speed: 1.05,
+    urban: false,
+    points: AMAP_TRUTH_RIVERS['majia-river']!,
   },
   {
     id: 'liuwu-river',
-    name: '六五河（县域东北主干水系）',
-    widthM: 135,
-    speed: 0.95,
-    points: [
-      [115.920, 36.915], [115.958, 36.952], [115.998, 36.988],
-      [116.042, 37.022], [116.092, 37.054], [116.156, 37.078],
-    ],
+    name: '六五河（穿城东北骨干水系）',
+    widthM: 25,
+    speed: 1.0,
+    urban: true,
+    points: AMAP_TRUTH_RIVERS['liuwu-river']!,
   },
   {
-    id: 'qingliang-east',
-    name: '清凉江（东翼生态水系）',
-    widthM: 122,
+    id: 'liuwu-new',
+    name: '六五新河（城西穿城水系）',
+    widthM: 22,
+    speed: 1.15,
+    urban: true,
+    points: AMAP_TRUTH_RIVERS['liuwu-new']!,
+  },
+  {
+    id: 'qingnian-urban',
+    name: '青年河（城北生态水系）',
+    widthM: 18,
+    speed: 1.15,
+    urban: true,
+    points: AMAP_TRUTH_RIVERS['qingnian-urban']!,
+  },
+  {
+    id: 'qingnian-sw',
+    name: '青年河南支（城西南支渠）',
+    widthM: 18,
+    speed: 1.1,
+    urban: true,
+    points: AMAP_TRUTH_RIVERS['qingnian-sw']!,
+  },
+  {
+    id: 'shahe-river',
+    name: '沙河（双庙—田庄水系）',
+    widthM: 24,
     speed: 1.05,
-    points: [
-      [116.192, 37.045], [116.165, 37.008], [116.135, 36.972],
-      [116.102, 36.938], [116.074, 36.906],
-    ],
+    urban: false,
+    points: AMAP_TRUTH_RIVERS['shahe-river']!,
+  },
+  {
+    id: 'jiulongkou-feeder',
+    name: '九龙口西引水渠（湿地西廊）',
+    widthM: 10,
+    speed: 1.2,
+    urban: true,
+    points: AMAP_TRUTH_RIVERS['jiulongkou-feeder']!,
+  },
+  {
+    id: 'jiulongkou-outfall',
+    name: '九龙口东退水渠（湿地东廊）',
+    widthM: 9,
+    speed: 1.2,
+    urban: true,
+    points: AMAP_TRUTH_RIVERS['jiulongkou-outfall']!,
+  },
+  {
+    id: 'yincheng-south-canal',
+    name: '银城南支渠（城区生态河渠）',
+    widthM: 15,
+    speed: 1.2,
+    urban: true,
+    points: AMAP_TRUTH_RIVERS['yincheng-south-canal']!,
+  },
+  {
+    id: 'chengzhong-moat',
+    name: '城中护城渠（花园街西侧河道）',
+    widthM: 18,
+    speed: 1.2,
+    urban: true,
+    points: AMAP_TRUTH_RIVERS['chengzhong-moat']!,
+  },
+  {
+    id: 'downtown-south-canal',
+    name: '城南排水渠（西城南北河渠）',
+    widthM: 18,
+    speed: 1.15,
+    urban: true,
+    points: AMAP_TRUTH_RIVERS['downtown-south-canal']!,
+  },
+  {
+    id: 'baimahu-canal',
+    name: '白马湖干渠（白马湖镇水系）',
+    widthM: 14,
+    speed: 1.1,
+    urban: true,
+    points: AMAP_TRUTH_RIVERS['baimahu-canal']!,
+  },
+  {
+    id: 'gudao-east-canal',
+    name: '故道东干渠（东北灌区主渠）',
+    widthM: 22,
+    speed: 1.0,
+    urban: true,
+    points: AMAP_TRUTH_RIVERS['gudao-east-canal']!,
   },
 ]
 
-/** 县域核心监督数据流光干道（沿干线流向县纪委中枢） */
+/** 离线沙盘与登录页同步使用同一套真实 GCJ-02 水系投影，按河宽比例分级渲染线宽 */
+export const waterways: { id: string; name: string; d: string; widthPx: number }[] = waterwaysLngLat.map(w => ({
+  id: w.id,
+  name: w.name,
+  widthPx: Number(Math.max(1.5, Math.min(4.8, 1.1 + w.widthM * 0.030)).toFixed(2)),
+  d: 'M' + w.points.map(pt => {
+    const [x, y] = lngLatToSvg(pt)
+    return `${x.toFixed(1)},${y.toFixed(1)}`
+  }).join('L'),
+}))
+
+/** 县域核心监督数据流光干道（沿干线汇聚至花园街49号县纪委中枢） */
 export const trunkRoadsLngLat: MapPoint[][] = [
-  [[116.168, 36.988], [116.112, 36.976], [116.058, 36.968], [116.0038, 36.9505]],
-  [[115.845, 36.985], [115.905, 36.972], [115.955, 36.960], [116.0038, 36.9505]],
-  [[116.060, 37.072], [116.036, 37.032], [116.018, 36.992], [116.0038, 36.9505]],
-  [[116.152, 37.062], [116.098, 37.022], [116.048, 36.984], [116.0038, 36.9505]],
-  [[115.935, 36.912], [115.965, 36.928], [115.986, 36.940], [116.0038, 36.9505]],
+  [[116.168, 36.988], [116.112, 36.976], [116.058, 36.968], XIAJIN_HQ_LNGLAT],
+  [[115.845, 36.985], [115.905, 36.972], [115.955, 36.960], XIAJIN_HQ_LNGLAT],
+  [[116.060, 37.072], [116.036, 37.032], [116.018, 36.992], XIAJIN_HQ_LNGLAT],
+  [[116.152, 37.062], [116.098, 37.022], [116.048, 36.984], XIAJIN_HQ_LNGLAT],
+  [[115.935, 36.912], [115.965, 36.928], [115.986, 36.940], XIAJIN_HQ_LNGLAT],
 ]
 
 /** 示意县域干道骨架（离线政务沙盘使用：连通县城与各乡镇） */
@@ -158,15 +241,15 @@ export const trunkRoads: { id: string; d: string }[] = [
 ]
 
 /** 示意聚落与城区白模体块（离线三维沙盘使用，围绕县城、省级经开区与 14 镇街真实质心布置） */
-export interface BuildingBlock { x: number; y: number; w: number; h: number; elev: number; core?: boolean; edz?: boolean }
+export interface BuildingBlock { x: number; y: number; w: number; h: number; elev: number; core?: boolean; edz?: boolean; hq?: boolean }
 
 export const sandtableBlocks: BuildingBlock[] = [
-  // 县城核心区高密度建筑群（银城/北城/南城全片区）
+  // 县城核心区高密度建筑群（银城/北城/南城全片区，含花园街49号县纪委中枢主楼）
   { x: 204, y: 230, w: 8, h: 5, elev: 11, core: true }, { x: 213, y: 229, w: 10, h: 5, elev: 14, core: true },
   { x: 224, y: 228, w: 11, h: 6, elev: 17, core: true }, { x: 237, y: 231, w: 12, h: 6, elev: 19, core: true },
   { x: 250, y: 234, w: 9, h: 5, elev: 12, core: true }, { x: 206, y: 239, w: 9, h: 5, elev: 13, core: true },
-  { x: 217, y: 240, w: 10, h: 6, elev: 16, core: true }, { x: 229, y: 241, w: 12, h: 6, elev: 21, core: true },
-  { x: 243, y: 243, w: 10, h: 5, elev: 15, core: true }, { x: 255, y: 242, w: 8, h: 5, elev: 11, core: true },
+  { x: 217, y: 240, w: 10, h: 6, elev: 16, core: true }, { x: 233, y: 243, w: 9, h: 5, elev: 23, core: true, hq: true },
+  { x: 244, y: 243, w: 9, h: 5, elev: 15, core: true }, { x: 255, y: 242, w: 8, h: 5, elev: 11, core: true },
   { x: 210, y: 249, w: 9, h: 5, elev: 12, core: true }, { x: 221, y: 251, w: 10, h: 6, elev: 15, core: true },
   { x: 234, y: 252, w: 10, h: 5, elev: 14, core: true }, { x: 246, y: 253, w: 9, h: 5, elev: 11, core: true },
   { x: 215, y: 220, w: 9, h: 5, elev: 12, core: true }, { x: 227, y: 219, w: 10, h: 5, elev: 15, core: true },
@@ -188,7 +271,7 @@ export const sandtableBlocks: BuildingBlock[] = [
   { x: 265, y: 283, w: 10, h: 5, elev: 10 }, { x: 247, y: 288, w: 9, h: 5, elev: 9 },
   { x: 276, y: 279, w: 8, h: 4, elev: 8 },
   // 新盛店镇
-  { x: 240, y: 98, w: 9, h: 5, elev: 10 }, { x: 251, y: 102, w: 10, h: 5, elev: 11 },
+  { x: 244, y: 105, w: 9, h: 5, elev: 10 }, { x: 251, y: 102, w: 10, h: 5, elev: 11 },
   { x: 263, y: 99, w: 9, h: 5, elev: 9 }, { x: 246, y: 110, w: 9, h: 5, elev: 9 },
   { x: 258, y: 111, w: 8, h: 4, elev: 8 }, { x: 232, y: 108, w: 7, h: 4, elev: 7 },
   // 苏留庄镇
@@ -259,8 +342,8 @@ export interface AmapCameraPreset {
 /** 高德真实地图镜头预设（县城3D 与 经开区直达高德 1:1 真实 3D 矢量建筑层，全景俯瞰全域立体沙盘） */
 export const amapCameraPresets: AmapCameraPreset[] = [
   { key: 'overview', label: '全景', center: XIAJIN_CENTER, zoom: 10.95, pitch: 44, rotation: -6 },
-  { key: 'core', label: '县城3D', center: [116.0048, 36.9565], zoom: 16.0, pitch: 58, rotation: -18 },
-  { key: 'edz', label: '经开区', center: XIAJIN_EDZ_LNGLAT, zoom: 15.8, pitch: 56, rotation: -12 },
+  { key: 'core', label: '县城3D', center: [116.0130, 36.9555], zoom: 17.1, pitch: 58, rotation: -18 },
+  { key: 'edz', label: '经开区', center: XIAJIN_EDZ_LNGLAT, zoom: 17.0, pitch: 56, rotation: -12 },
   { key: 'top', label: '俯瞰', center: XIAJIN_CENTER, zoom: 10.75, pitch: 0, rotation: 0 },
 ]
 

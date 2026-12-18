@@ -128,7 +128,6 @@ watch(topOverlayRef, element => {
   topObserver.observe(element)
 }, { flush: 'post' })
 
-const rightTab = ref<'linkage' | 'opinion'>('linkage')
 const isFs = ref(false)
 
 function setCockpitMode(m: 'brief' | 'dispatch') {
@@ -163,24 +162,19 @@ function stepChapter(delta: number) {
   tourTick.value++
 }
 
-// 角色视角联动：不同业务室自动高亮本室关注领域与叙事章节
-const roleFocusHints: Record<RoleKey, { short: string; chapter: number; domain: string; note: string }> = {
-  leader: { short: '委领导', chapter: 0, domain: '', note: '全域监督与执纪办案统筹视角' },
-  xinfang: { short: '信访室', chapter: 4, domain: '信访线索', note: '聚焦待处置信访线索与县乡联动督办' },
-  jiandu: { short: '监督检查室', chapter: 2, domain: '', note: '聚焦集中整治“三资”与惠民资金穿透' },
-  xuncha: { short: '巡察办', chapter: 3, domain: '巡察问题', note: '聚焦巡察问题台账与整改销号闭环' },
-  shenli: { short: '审理室', chapter: 0, domain: '', note: '聚焦在办案卷、证据链与办结闭环' },
+// 角色身份说明（独立于下方五大业务专题模块，切角色不强制跳转专题或覆盖筛选）
+const roleMeta: Record<RoleKey, { short: string; scope: string }> = {
+  leader: { short: '委领导', scope: '全县统筹与执纪审批权限' },
+  xinfang: { short: '信访室', scope: '信访受理、初筛与县乡交办权限' },
+  jiandu: { short: '监督检查室', scope: '专项监督、资金穿透与核查权限' },
+  xuncha: { short: '巡察办', scope: '巡察阅卷、反馈与整改销号权限' },
+  shenli: { short: '审理室', scope: '案卷审理、证据链核验与复核权限' },
 }
 
 function switchRole(key: RoleKey) {
   system.setRole(key)
   roleOpen.value = false
-  const hint = roleFocusHints[key]
-  if (cockpitMode.value === 'brief') {
-    chapter.value = hint.chapter
-    selectedDomain.value = hint.domain
-  }
-  toast(`已切换至「${roles[key].name}」视角：${hint.note}`, 'info')
+  toast(`已切换当前身份为「${roles[key].name}」（${roleMeta[key].scope}）`, 'info')
 }
 
 // 实时时钟
@@ -250,17 +244,14 @@ watch(touring, on => {
   }, 6000)
 })
 
-watch(chapter, idx => {
+watch(chapter, () => {
   selectedDomain.value = ''
   deptScope.value = false
+  showTownList.value = false
   mapScopeMode.value = 'county'
-  if (idx === 1 && !selectedTown.value && topTowns.value[0]) {
-    selectTown(topTowns.value[0].id)
-  } else if (idx !== 1 && !touring.value && !focusedRiskId.value) {
+  if (!touring.value && !focusedRiskId.value) {
     selectTown('')
   }
-  if (idx === 4) rightTab.value = 'opinion'
-  else if (idx === 0) rightTab.value = 'linkage'
 })
 
 watch(dispatchFilter, f => {
@@ -556,43 +547,6 @@ const overdueQueue = computed<DispatchItem[]>(() => {
 })
 
 const urgentBriefList = computed<DispatchItem[]>(() => {
-  // 按角色视角智能优先排序急办事项
-  const r = system.role
-  if (r === 'shenli') {
-    const caseItems: DispatchItem[] = cs.cases.map(c => ({
-      id: c.id,
-      kind: 'task',
-      title: `${c.id} · ${c.title}`,
-      sub: `审理阶段：${c.stage} · 被审查人 ${c.accused}`,
-      tag: c.stage,
-      overdue: false,
-      assignee: '案件审理室',
-      to: `/cases/evidence?case=${encodeURIComponent(c.id)}`,
-      module: 'cases',
-    }))
-    return [...caseItems, ...overdueQueue.value].slice(0, 3)
-  }
-  if (r === 'xuncha') {
-    const inspItems: DispatchItem[] = insp.issues.slice(0, 3).map(x => {
-      const isOver = x.deadline < today()
-      return {
-        id: x.id,
-        kind: 'task',
-        title: x.title,
-        sub: `巡察整改 · ${x.owner} · 限 ${x.deadline.slice(5)}`,
-        tag: isOver ? '整改超期' : '整改跟踪',
-        overdue: isOver,
-        assignee: x.owner,
-        to: `/inspection/rectify?id=${encodeURIComponent(x.id)}`,
-        module: 'inspection',
-      }
-    })
-    if (inspItems.length) return inspItems
-  }
-  if (r === 'xinfang') {
-    const clueOnly = overdueQueue.value.filter(x => x.kind === 'clue')
-    if (clueOnly.length) return clueOnly.slice(0, 3)
-  }
   if (overdueQueue.value.length >= 3) return overdueQueue.value.slice(0, 3)
   const extra: DispatchItem[] = doingTasks.value
     .filter(t => !system.overdue.some(o => o.id === t.id))
@@ -611,6 +565,184 @@ const urgentBriefList = computed<DispatchItem[]>(() => {
   return [...overdueQueue.value, ...extra].slice(0, 3)
 })
 
+// ── 五大专题模块独立计算数据（互不混用，各具业务重心） ──────────────────
+// 模块②：镇街全域体检（15 属地全景分级 + 首因领域 + 属地超期）
+const townHealthList = computed(() => towns
+  .map(t => {
+    const heat = mapHeat.value[t.id] || { count: 0, level: null }
+    const meta = townMeta.value[t.id]
+    return {
+      id: t.id,
+      name: t.kind === '开发区' ? '夏津经开区' : t.name,
+      kind: t.kind,
+      count: heat.count,
+      level: heat.level,
+      overdue: meta?.overdue || 0,
+      pending: meta?.pending || 0,
+      topDomain: meta?.topDomain || '运行平稳',
+    }
+  })
+  .sort((a, b) => b.count - a.count || b.overdue - a.overdue))
+
+const townHealthSummary = computed(() => {
+  const list = townHealthList.value
+  const high = list.filter(x => x.level === 'high').length
+  const mid = list.filter(x => x.level === 'mid').length
+  const low = list.filter(x => x.level === 'low').length
+  const normal = list.filter(x => !x.level).length
+  const avg = list.length ? (townScopedCount.value / list.length).toFixed(1) : '0.0'
+  const cleanNames = list.filter(x => !x.level || x.level === 'low').slice(-3).map(x => x.name)
+  return { high, mid, low, normal, avg, cleanNames, topTown: list[0] }
+})
+
+const townTopDomainDist = computed(() => {
+  const map: Record<string, number> = {}
+  for (const t of townHealthList.value) {
+    if (t.count > 0 && t.topDomain && t.topDomain !== '运行平稳') {
+      map[t.topDomain] = (map[t.topDomain] || 0) + 1
+    }
+  }
+  return Object.entries(map)
+    .map(([domain, townsCount]) => ({ domain, townsCount, color: domainColors[domain] || '#C91519' }))
+    .sort((a, b) => b.townsCount - a.townsCount)
+    .slice(0, 5)
+})
+
+const townOverdueList = computed(() => townHealthList.value
+  .filter(t => t.overdue > 0 || t.pending >= 3)
+  .sort((a, b) => b.overdue - a.overdue || b.pending - a.pending)
+  .slice(0, 4))
+
+// 模块③：集中整治穿透（三资 + 惠民 + 群众信访）
+const campaignItemsAll = computed(() => risk.active.filter(i => ['三资管理', '惠民资金', '信访线索'].includes(i.domain)))
+const campaignSummary = computed(() => {
+  const list = campaignItemsAll.value
+  const total = list.length
+  const high = list.filter(i => i.level === 'high').length
+  const open = list.filter(i => i.status === 'open').length
+  const confirmed = total - open
+  const amountWan = (list.reduce((s, i) => s + (i.amount || 0), 0) / 10000).toFixed(1)
+  const pct = total ? Math.round((confirmed / total) * 100) : 0
+  return { total, high, open, confirmed, amountWan, pct }
+})
+
+const campaignRuleDist = computed(() => {
+  const findings = [...sup.byFeature('assets'), ...sup.byFeature('subsidy')]
+  const map: Record<string, { rule: string; count: number; feature: string; color: string }> = {}
+  for (const f of findings) {
+    const key = f.rule
+    if (!map[key]) map[key] = { rule: key, count: 0, feature: f.feature, color: f.feature === 'assets' ? '#C91519' : '#DF792B' }
+    map[key]!.count++
+  }
+  return Object.values(map).sort((a, b) => b.count - a.count).slice(0, 5)
+})
+
+const campaignTopAmountItems = computed(() => campaignItemsAll.value
+  .slice()
+  .sort((a, b) => (b.amount || 0) - (a.amount || 0) || ({ high: 0, mid: 1, low: 2 }[a.level] - { high: 0, mid: 1, low: 2 }[b.level]))
+  .slice(0, 5))
+
+// 模块④：招投公务巡察（工程招投标 + 公务支出 + 巡察阅卷整改）
+const inspectOverview = computed(() => {
+  const proc = sup.byFeature('procurement')
+  const exp = sup.byFeature('expense')
+  const docTotal = Math.max(1, insp.docs.length)
+  const readCount = insp.readIds.length
+  const rectified = insp.issues.filter(i => insp.stateOf(i.id).status === '已销号').length
+  const overdueInsp = insp.issues.filter(i => insp.stateOf(i.id).status !== '已销号' && i.deadline < today()).length
+  return {
+    procCount: proc.length,
+    expCount: exp.length,
+    inspFound: insp.kept.length,
+    inspIssues: insp.issues.length,
+    readCount,
+    docTotal,
+    readPct: Math.round((readCount / docTotal) * 100),
+    rectified,
+    overdueInsp,
+  }
+})
+
+const procExpRuleDist = computed(() => {
+  const findings = [...sup.byFeature('procurement'), ...sup.byFeature('expense')]
+  const map: Record<string, { rule: string; count: number; feature: string; color: string }> = {}
+  for (const f of findings) {
+    const key = f.rule
+    if (!map[key]) map[key] = { rule: key, count: 0, feature: f.feature, color: f.feature === 'procurement' ? '#2563EB' : '#7C3AED' }
+    map[key]!.count++
+  }
+  return Object.values(map).sort((a, b) => b.count - a.count).slice(0, 5)
+})
+
+const inspectRectifyList = computed(() => insp.issues.map(i => {
+  const st = insp.stateOf(i.id)
+  const isOver = st.status !== '已销号' && i.deadline < today()
+  return { ...i, status: st.status, isOver }
+}).slice(0, 4))
+
+const inspectHighSignals = computed(() => risk.active
+  .filter(i => ['工程招投标', '公务支出', '巡察问题'].includes(i.domain))
+  .sort((a, b) => ({ high: 0, mid: 1, low: 2 }[a.level] - { high: 0, mid: 1, low: 2 }[b.level]) || (b.amount || 0) - (a.amount || 0))
+  .slice(0, 4))
+
+// 模块⑤：县乡联动舆情（信访交办督办 + 涉纪舆情监测与交叉比对）
+const linkageOverview = computed(() => ({
+  activeClues: clues.list.filter(c => !c.state.done && !c.state.invalid && !c.state.mergedInto).length,
+  overdueClues: overdueClues.value.length,
+  highValueClues: clues.list.filter(c => !c.state.done && !c.state.invalid && c.grading.highValue).length,
+  urgedTotal: urgedCount.value,
+  pendingTopics: opinion.pendingTopics.length,
+  activeTopics: opinion.activeTopics.length,
+  crossHitCount: opinion.crossMatchedTopics.length,
+  totalPosts: opinion.posts.length,
+}))
+
+const linkageTownLoad = computed(() => {
+  const byTown: Record<string, { id: string; name: string; active: number; overdue: number }> = {}
+  for (const c of clues.list) {
+    if (c.state.done || c.state.invalid || c.state.mergedInto || !c.town) continue
+    if (!byTown[c.town]) byTown[c.town] = { id: c.town, name: c.townName, active: 0, overdue: 0 }
+    byTown[c.town]!.active++
+    if (c.dl.state === '已超期') byTown[c.town]!.overdue++
+  }
+  return Object.values(byTown).sort((a, b) => b.overdue - a.overdue || b.active - a.active).slice(0, 5)
+})
+
+const linkageTrackList = computed(() => clues.list
+  .filter(c => !c.state.done && !c.state.invalid && !c.state.mergedInto)
+  .sort((a, b) => a.dl.left - b.dl.left)
+  .slice(0, 4))
+
+const opinionAlertList = computed(() => {
+  const list = opinion.activeTopics.slice().sort((a, b) => {
+    const pDiff = (a.statusBucket === 'pending' ? 0 : 1) - (b.statusBucket === 'pending' ? 0 : 1)
+    if (pDiff !== 0) return pDiff
+    const lvMap = { high: 0, mid: 1, low: 2, info: 3 }
+    return (lvMap[a.level] ?? 3) - (lvMap[b.level] ?? 3) || b.postCount - a.postCount
+  })
+  return list.slice(0, 4)
+})
+
+function urgeTownCcdi(t: { id: string; name: string; overdue: number }) {
+  const rec = system.urgeTarget(`TOWN-${t.id}`, {
+    module: 'clues',
+    targetLabel: `${t.name}属地超期督办件`,
+    assignee: `${t.name}纪委`,
+    overdueDays: Math.max(1, t.overdue * 3),
+  })
+  toast(`已第 ${rec.count} 次督办「${t.name}纪委」限时清零超期件`, 'ok')
+}
+
+function urgeInspIssue(item: { id: string; title: string; owner: string; isOver: boolean }) {
+  const rec = system.urgeTarget(item.id, {
+    module: 'inspection',
+    targetLabel: `巡察整改：${item.title}`,
+    assignee: item.owner,
+    overdueDays: item.isOver ? 5 : 0,
+  })
+  toast(`已第 ${rec.count} 次催办「${item.owner}」报送巡察整改进展`, 'ok')
+}
+
 const highPendingQueue = computed<RiskItem[]>(() => {
   return chapterItems.value
     .filter(i => i.status === 'open')
@@ -618,12 +750,6 @@ const highPendingQueue = computed<RiskItem[]>(() => {
     .slice(0, 5)
 })
 
-const linkagePreview = computed(() => clues.list
-  .filter(c => !c.state.done && !c.state.invalid && !c.state.mergedInto && (!selectedTown.value || c.town === selectedTown.value))
-  .sort((a, b) => a.dl.left - b.dl.left)
-  .slice(0, 2))
-
-const opinionPreview = computed(() => opinion.pendingTopics.length ? opinion.pendingTopics.slice(0, 2) : opinion.activeTopics.slice(0, 2))
 const urgedCount = computed(() => Object.keys(system.urges).length)
 
 // ── 原地闭环动作：持久化催办、批量催办、直飞点位、智能研判、态势简报 ────
@@ -777,17 +903,17 @@ const showingRightDrill = computed(() => Boolean(selectedTown.value || deptScope
         </div>
 
         <div class="ck-role-wrap">
-          <button type="button" class="ck-btn role-btn" :title="`当前视角：${roles[system.role].name}（点击切换五类业务视角）`" @click="roleOpen = !roleOpen">
+          <button type="button" class="ck-btn role-btn" :title="`当前身份：${roles[system.role].name}（仅切换角色权限，不联动下方专题模块）`" @click="roleOpen = !roleOpen">
             <UserCheck :size="13" />
-            <span>{{ roleFocusHints[system.role].short }}</span>
+            <span>{{ roleMeta[system.role].short }}</span>
             <ChevronDown :size="12" />
           </button>
           <div v-if="roleOpen" class="ck-pop role-pop">
-            <p><UserCheck :size="12" />切换纪检业务视角</p>
+            <p><UserCheck :size="12" />切换当前登录角色</p>
             <button v-for="(r, key) in roles" :key="key" type="button" :class="{ on: system.role === key }" @click="switchRole(key as RoleKey)">
               <div>
                 <strong>{{ r.name }}</strong>
-                <small>{{ roleFocusHints[key as RoleKey].note }}</small>
+                <small>{{ roleMeta[key as RoleKey].scope }}</small>
               </div>
               <Check v-if="system.role === key" :size="13" class="ck-ok" />
             </button>
@@ -1002,92 +1128,246 @@ const showingRightDrill = computed(() => Boolean(selectedTown.value || deptScope
         </div>
       </section>
 
-      <!-- 左侧悬浮栏：随双态切换（汇报态看全域家底+风险穿透；调度态看超期负荷+镇街攻坚） -->
+      <!-- 左侧悬浮栏：汇报态按五大专题独立呈现各自专属内容；调度态呈现超期负荷与镇街攻坚 -->
       <aside class="ck-rail ck-left scroll-thin">
         <template v-if="cockpitMode === 'brief'">
-          <div class="rail-head">
-            <span class="rh-ribbon">全域家底与风险穿透</span>
-            <RouterLink :to="selectedTown ? `/supervision/riskmap?town=${selectedTown}` : '/supervision/riskmap'" class="rh-more">{{ selectedTown ? townName(selectedTown) : '全县' }} · 明细 <ChevronRight :size="12" /></RouterLink>
-          </div>
-
-          <div class="r-block profile-box" :title="`${xiajinProfile.source}：${xiajinProfile.divisionSummary}，耕地 ${xiajinProfile.farmlandWanMu} 万亩`">
-            <div class="pf-grid">
-              <div><strong class="num">10镇2乡2街</strong><span>+1省级经开区</span></div>
-              <div><strong class="num">{{ xiajinProfile.villagesCount }}/{{ xiajinProfile.communitiesCount }}</strong><span>行政村/社区</span></div>
-              <div><strong class="num">{{ xiajinProfile.residentPopWan }}万</strong><span>常住 · {{ xiajinProfile.areaKm2 }}km²</span></div>
-              <div><strong class="num">{{ xiajinProfile.partyMembers.toLocaleString() }}</strong><span>党员 · {{ xiajinProfile.partyOrgs }}组织</span></div>
+          <!-- 模块①：全域监督总览 -->
+          <template v-if="chapter === 0">
+            <div class="rail-head">
+              <span class="rh-ribbon">全域家底与风险总览</span>
+              <RouterLink :to="selectedTown ? `/supervision/riskmap?town=${selectedTown}` : '/supervision/riskmap'" class="rh-more">{{ selectedTown ? townName(selectedTown) : '全县' }} · 明细 <ChevronRight :size="12" /></RouterLink>
             </div>
-          </div>
 
-          <div class="r-block">
-            <div class="rb-title">
-              <span>监督领域构成</span>
-              <small>{{ selectedDomain ? '点击取消筛选' : '点击联动地图' }}</small>
+            <div class="r-block profile-box" :title="`${xiajinProfile.source}：${xiajinProfile.divisionSummary}，耕地 ${xiajinProfile.farmlandWanMu} 万亩`">
+              <div class="pf-grid">
+                <div><strong class="num">10镇2乡2街</strong><span>+1省级经开区</span></div>
+                <div><strong class="num">{{ xiajinProfile.villagesCount }}/{{ xiajinProfile.communitiesCount }}</strong><span>行政村/社区</span></div>
+                <div><strong class="num">{{ xiajinProfile.residentPopWan }}万</strong><span>常住 · {{ xiajinProfile.areaKm2 }}km²</span></div>
+                <div><strong class="num">{{ xiajinProfile.partyMembers.toLocaleString() }}</strong><span>党员 · {{ xiajinProfile.partyOrgs }}组织</span></div>
+              </div>
             </div>
-            <div class="mini-donut">
-              <svg width="80" height="80" viewBox="0 0 80 80" aria-hidden="true">
-                <path
-                  v-for="a in donutArcs"
-                  :key="a.label"
-                  :d="a.d"
-                  :fill="a.color"
-                  :opacity="!selectedDomain || selectedDomain === a.label ? 1 : .28"
-                  class="arc-btn"
-                  @click="toggleDomain(a.label)"
-                />
-                <text x="40" y="38" text-anchor="middle" class="md-val num">{{ scopedItems.length }}</text>
-                <text x="40" y="50" text-anchor="middle" class="md-lbl">{{ selectedDomain ? selectedDomain.slice(0, 4) : '疑点' }}</text>
-              </svg>
-              <ul>
-                <li
-                  v-for="d in domainList"
-                  :key="d.label"
-                  :class="{ on: selectedDomain === d.label, dim: selectedDomain && selectedDomain !== d.label }"
-                  @click="toggleDomain(d.label)"
-                >
-                  <i :style="{ background: d.color }" /><span>{{ d.label }}</span><b class="num">{{ d.value }}</b><small class="num">{{ d.pct }}%</small>
+
+            <div class="r-block">
+              <div class="rb-title">
+                <span>监督领域构成</span>
+                <small>{{ selectedDomain ? '点击取消筛选' : '点击联动地图' }}</small>
+              </div>
+              <div class="mini-donut">
+                <svg width="80" height="80" viewBox="0 0 80 80" aria-hidden="true">
+                  <path
+                    v-for="a in donutArcs"
+                    :key="a.label"
+                    :d="a.d"
+                    :fill="a.color"
+                    :opacity="!selectedDomain || selectedDomain === a.label ? 1 : .28"
+                    class="arc-btn"
+                    @click="toggleDomain(a.label)"
+                  />
+                  <text x="40" y="38" text-anchor="middle" class="md-val num">{{ scopedItems.length }}</text>
+                  <text x="40" y="50" text-anchor="middle" class="md-lbl">{{ selectedDomain ? selectedDomain.slice(0, 4) : '疑点' }}</text>
+                </svg>
+                <ul>
+                  <li
+                    v-for="d in domainList"
+                    :key="d.label"
+                    :class="{ on: selectedDomain === d.label, dim: selectedDomain && selectedDomain !== d.label }"
+                    @click="toggleDomain(d.label)"
+                  >
+                    <i :style="{ background: d.color }" /><span>{{ d.label }}</span><b class="num">{{ d.value }}</b><small class="num">{{ d.pct }}%</small>
+                  </li>
+                </ul>
+              </div>
+            </div>
+
+            <div class="r-block">
+              <div class="rb-title"><span>重点预警镇街 TOP5<em v-if="selectedTown" class="scope-tag">全县</em></span><small>点击地图飞转</small></div>
+              <ol class="t-rank">
+                <li v-for="(t, i) in topTowns" :key="t.id" :class="{ on: selectedTown === t.id }" @click="selectTown(selectedTown === t.id ? '' : t.id)">
+                  <span class="tr-no num">{{ i + 1 }}</span>
+                  <span class="tr-nm">{{ t.name }}</span>
+                  <span class="tr-bar"><i :style="{ width: `${(t.count / (topTowns[0]?.count || 1)) * 100}%` }" :class="t.level || ''" /></span>
+                  <b class="num">{{ t.count }} 条</b>
                 </li>
-              </ul>
+              </ol>
             </div>
-          </div>
 
-          <div class="r-block">
-            <div class="rb-title"><span>集中整治三大领域<em v-if="selectedTown" class="scope-tag">全县</em></span><RouterLink to="/supervision/campaign">专题 ›</RouterLink></div>
-            <div class="camp-list">
-              <RouterLink v-for="c in campaignBars" :key="c.label" :to="c.to" class="camp-item">
-                <div class="ci-top"><span>{{ c.label }}</span><b class="num">{{ c.done }}/{{ c.total }} · {{ c.pct }}%</b></div>
-                <div class="ci-bar"><i :style="{ width: `${c.pct}%`, background: c.color }" /></div>
-              </RouterLink>
+            <div class="r-block ai-box">
+              <div class="rb-title"><span><Coins :size="12" />涉案金额与智能减负</span><b class="num save">涉 {{ (totalRiskAmount / 10000).toFixed(1) }} 万 · 省 {{ aiWork.hours }}h</b></div>
+              <div class="ai-grid">
+                <div><strong class="num">{{ aiWork.parsed }}</strong><span>线索解析</span></div>
+                <div><strong class="num">{{ aiWork.findings }}</strong><span>疑点识别</span></div>
+                <div><strong class="num">{{ aiWork.read }}</strong><span>台账阅卷</span></div>
+                <div><strong class="num">{{ aiWork.generated }}</strong><span>初稿摘要</span></div>
+              </div>
+              <div v-if="repeatedSubjects.length" class="key-people">
+                <span class="kp-lbl"><Users :size="11" />高频叠加对象：</span>
+                <button v-for="p in repeatedSubjects" :key="p.id" type="button" class="kp-chip" :title="`关联 ${p.weight} 条线索 · 点击一键发起智能全景研判`" @click="openAiWithSubject(p.label)">
+                  {{ p.label }}<em class="num">{{ p.weight }}</em>
+                </button>
+              </div>
             </div>
-          </div>
+          </template>
 
-          <div class="r-block">
-            <div class="rb-title"><span>重点预警镇街 TOP5<em v-if="selectedTown" class="scope-tag">全县</em></span><small>点击地图飞转</small></div>
-            <ol class="t-rank">
-              <li v-for="(t, i) in topTowns" :key="t.id" :class="{ on: selectedTown === t.id }" @click="selectTown(selectedTown === t.id ? '' : t.id)">
-                <span class="tr-no num">{{ i + 1 }}</span>
-                <span class="tr-nm">{{ t.name }}</span>
-                <span class="tr-bar"><i :style="{ width: `${(t.count / (topTowns[0]?.count || 1)) * 100}%` }" :class="t.level || ''" /></span>
-                <b class="num">{{ t.count }} 条</b>
-              </li>
-            </ol>
-          </div>
+          <!-- 模块②：镇街全域体检 -->
+          <template v-else-if="chapter === 1">
+            <div class="rail-head">
+              <span class="rh-ribbon">镇街风险体检评估</span>
+              <RouterLink to="/supervision/riskmap" class="rh-more">风险一张图 <ChevronRight :size="12" /></RouterLink>
+            </div>
 
-          <div class="r-block ai-box">
-            <div class="rb-title"><span><Coins :size="12" />涉案金额与智能减负</span><b class="num save">涉 {{ (totalRiskAmount / 10000).toFixed(1) }} 万 · 省 {{ aiWork.hours }}h</b></div>
-            <div class="ai-grid">
-              <div><strong class="num">{{ aiWork.parsed }}</strong><span>线索解析</span></div>
-              <div><strong class="num">{{ aiWork.findings }}</strong><span>疑点识别</span></div>
-              <div><strong class="num">{{ aiWork.read }}</strong><span>台账阅卷</span></div>
-              <div><strong class="num">{{ aiWork.generated }}</strong><span>初稿摘要</span></div>
+            <div class="r-block">
+              <div class="disp-quad">
+                <div class="dq-cell red"><b class="num">{{ townHealthSummary.high }}</b><span>红警镇街</span></div>
+                <div class="dq-cell warn"><b class="num">{{ townHealthSummary.mid }}</b><span>橙警镇街</span></div>
+                <div class="dq-cell"><b class="num">{{ townHealthSummary.low }}</b><span>黄色关注</span></div>
+                <div class="dq-cell ok"><b class="num">{{ townHealthSummary.normal }}</b><span>运行平稳</span></div>
+              </div>
             </div>
-            <div v-if="repeatedSubjects.length" class="key-people">
-              <span class="kp-lbl"><Users :size="11" />高频叠加对象：</span>
-              <button v-for="p in repeatedSubjects" :key="p.id" type="button" class="kp-chip" :title="`关联 ${p.weight} 条线索 · 点击一键发起智能全景研判`" @click="openAiWithSubject(p.label)">
-                {{ p.label }}<em class="num">{{ p.weight }}</em>
-              </button>
+
+            <div class="r-block">
+              <div class="rb-title"><span>15 镇街全域体检全景榜</span><small>点击飞转聚焦</small></div>
+              <ol class="t-rank town-health-list scroll-thin">
+                <li v-for="(t, i) in townHealthList" :key="t.id" :class="{ on: selectedTown === t.id }" @click="selectTown(selectedTown === t.id ? '' : t.id)">
+                  <span class="tr-no num">{{ i + 1 }}</span>
+                  <span class="tr-nm" :title="`${t.name} · 高发：${t.topDomain}`">{{ t.name }}<small class="th-dom">{{ t.topDomain }}</small></span>
+                  <span class="dr-tags">
+                    <em v-if="t.overdue" class="dr-ov num">超{{ t.overdue }}</em>
+                    <em class="th-cnt num" :class="t.level || 'none'">{{ t.count }}条</em>
+                  </span>
+                </li>
+              </ol>
             </div>
-          </div>
+          </template>
+
+          <!-- 模块③：集中整治穿透 -->
+          <template v-else-if="chapter === 2">
+            <div class="rail-head">
+              <span class="rh-ribbon">群众身边集中整治穿透</span>
+              <RouterLink to="/supervision/campaign" class="rh-more">整治专题 <ChevronRight :size="12" /></RouterLink>
+            </div>
+
+            <div class="r-block">
+              <div class="disp-quad">
+                <div class="dq-cell"><b class="num">{{ campaignSummary.total }}</b><span>整治疑点</span></div>
+                <div class="dq-cell red"><b class="num">{{ campaignSummary.high }}</b><span>红色高危</span></div>
+                <div class="dq-cell warn"><b class="num">{{ campaignSummary.amountWan }}万</b><span>涉案金额</span></div>
+                <div class="dq-cell ok"><b class="num">{{ campaignSummary.pct }}%</b><span>确认推进率</span></div>
+              </div>
+            </div>
+
+            <div class="r-block">
+              <div class="rb-title"><span>集中整治三大攻坚领域</span><small>点击筛选地图</small></div>
+              <div class="camp-list">
+                <button v-for="c in campaignBars" :key="c.label" type="button" class="camp-item btn-reset" :class="{ on: selectedDomain === c.domain }" @click="toggleDomain(c.domain)">
+                  <div class="ci-top"><span>{{ c.label }}</span><b class="num">{{ c.done }}/{{ c.total }} · {{ c.pct }}%</b></div>
+                  <div class="ci-bar"><i :style="{ width: `${c.pct}%`, background: c.color }" /></div>
+                </button>
+              </div>
+            </div>
+
+            <div class="r-block">
+              <div class="rb-title"><span>“三资”与惠民规则检出分布</span><RouterLink to="/supervision/assets">核查台账 ›</RouterLink></div>
+              <div class="camp-list">
+                <RouterLink v-for="r in campaignRuleDist" :key="r.rule" :to="`/supervision/${r.feature}`" class="camp-item">
+                  <div class="ci-top"><span>{{ r.rule }}</span><b class="num">{{ r.count }} 条</b></div>
+                  <div class="ci-bar"><i :style="{ width: `${Math.round((r.count / (campaignRuleDist[0]?.count || 1)) * 100)}%`, background: r.color }" /></div>
+                </RouterLink>
+              </div>
+            </div>
+          </template>
+
+          <!-- 模块④：招投公务巡察 -->
+          <template v-else-if="chapter === 3">
+            <div class="rail-head">
+              <span class="rh-ribbon">招投公务与巡察阅卷</span>
+              <RouterLink to="/inspection/reading" class="rh-more">智能阅卷 <ChevronRight :size="12" /></RouterLink>
+            </div>
+
+            <div class="r-block">
+              <div class="disp-quad">
+                <div class="dq-cell"><b class="num">{{ inspectOverview.procCount }}</b><span>招投标疑点</span></div>
+                <div class="dq-cell warn"><b class="num">{{ inspectOverview.expCount }}</b><span>公务支出异常</span></div>
+                <div class="dq-cell red"><b class="num">{{ inspectOverview.inspFound }}</b><span>阅卷纸面疑点</span></div>
+                <div class="dq-cell ok"><b class="num">{{ inspectOverview.inspIssues }}</b><span>整改台账项</span></div>
+              </div>
+            </div>
+
+            <div class="r-block">
+              <div class="rb-title"><span>招投标与公务异常规则</span><RouterLink to="/supervision/procurement">招投核查 ›</RouterLink></div>
+              <div class="camp-list">
+                <RouterLink v-for="r in procExpRuleDist" :key="r.rule" :to="`/supervision/${r.feature}`" class="camp-item">
+                  <div class="ci-top"><span>{{ r.rule }}</span><b class="num">{{ r.count }} 条</b></div>
+                  <div class="ci-bar"><i :style="{ width: `${Math.round((r.count / (procExpRuleDist[0]?.count || 1)) * 100)}%`, background: r.color }" /></div>
+                </RouterLink>
+              </div>
+            </div>
+
+            <div class="r-block">
+              <div class="rb-title"><span>本轮巡察智能阅卷覆盖</span><b class="num save">{{ inspectOverview.readPct }}%</b></div>
+              <div class="insp-cov-card">
+                <div class="ic-head">
+                  <strong>{{ insp.target.name }}</strong>
+                  <span class="num">{{ inspectOverview.readCount }}/{{ inspectOverview.docTotal }} 份台账</span>
+                </div>
+                <div class="ci-bar"><i :style="{ width: `${inspectOverview.readPct}%`, background: '#B81C28' }" /></div>
+                <div class="ic-foot">
+                  <span>{{ insp.target.team }} · 已归集 {{ insp.groups.length }} 类问题</span>
+                  <RouterLink to="/inspection/reading">去阅卷 ›</RouterLink>
+                </div>
+              </div>
+            </div>
+          </template>
+
+          <!-- 模块⑤：县乡联动舆情 -->
+          <template v-else>
+            <div class="rail-head">
+              <span class="rh-ribbon">县乡联动交办与督办</span>
+              <RouterLink to="/clues/linkage" class="rh-more">联动台账 <ChevronRight :size="12" /></RouterLink>
+            </div>
+
+            <div class="r-block">
+              <div class="disp-quad">
+                <div class="dq-cell"><b class="num">{{ linkageOverview.activeClues }}</b><span>在办交办件</span></div>
+                <div class="dq-cell red"><b class="num">{{ linkageOverview.overdueClues }}</b><span>超期未结</span></div>
+                <div class="dq-cell warn"><b class="num">{{ linkageOverview.highValueClues }}</b><span>高价值线索</span></div>
+                <div class="dq-cell ok"><b class="num">{{ linkageOverview.urgedTotal }}</b><span>本轮已催办</span></div>
+              </div>
+            </div>
+
+            <div class="r-block">
+              <div class="rb-title"><span>镇街交办承接与超期排行</span><small>点击地图飞转</small></div>
+              <ol class="t-rank disp-rank">
+                <li v-for="(t, i) in linkageTownLoad" :key="t.id" :class="{ on: selectedTown === t.id }" @click="selectTown(selectedTown === t.id ? '' : t.id)">
+                  <span class="tr-no num">{{ i + 1 }}</span>
+                  <span class="tr-nm">{{ t.name }}</span>
+                  <span class="dr-tags">
+                    <em v-if="t.overdue" class="dr-ov num">超{{ t.overdue }}</em>
+                    <em class="dr-pd num">办{{ t.active }}</em>
+                  </span>
+                </li>
+              </ol>
+            </div>
+
+            <div class="r-block">
+              <div class="rb-title"><span>紧迫交办件实时跟踪</span><button type="button" class="rb-act" @click="urgeAllOverdue">一键催办</button></div>
+              <div class="urg-list">
+                <div v-for="c in linkageTrackList" :key="c.id" class="ul-row" @click="selectTown(c.town)">
+                  <div class="ul-m">
+                    <strong>{{ c.townName }} · {{ c.parsed.fields.accused.value || c.village }}</strong>
+                    <small>{{ c.parsed.fields.issue.value }} · {{ c.dl.state === '已超期' ? `超期${Math.abs(c.dl.left)}天` : `余${c.dl.left}天` }}</small>
+                  </div>
+                  <button
+                    type="button"
+                    class="ul-urge"
+                    :class="{ done: Boolean(system.urgeOf(c.id)) }"
+                    @click.stop="urgeItem({ id: c.id, kind: 'clue', title: `${c.townName} · ${c.parsed.fields.issue.value}`, sub: c.village, tag: c.dl.state === '已超期' ? `超期${Math.abs(c.dl.left)}天` : `余${c.dl.left}天`, overdue: c.dl.state === '已超期', assignee: `${c.townName}纪委`, town: c.town, to: `/clues/ledger?id=${c.id}`, module: 'clues' })"
+                  >
+                    {{ system.urgeOf(c.id) ? `已催${system.urgeOf(c.id)!.count}` : '催办' }}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </template>
         </template>
 
         <!-- 日常调度态左栏：督办负荷 + 镇街超期红黑榜 + 待研判领域队列 -->
@@ -1169,109 +1449,271 @@ const showingRightDrill = computed(() => Boolean(selectedTown.value || deptScope
           @back="closeRightDrill"
         />
 
-        <!-- 优先级 3A：汇报叙事态默认右侧 — 监督闭环与动态态势 -->
+        <!-- 优先级 3A：汇报叙事态默认右侧 — 按五大专题各自呈现专属业务右侧栏 -->
         <template v-else-if="cockpitMode === 'brief'">
-          <div class="rail-head">
-            <span class="rh-ribbon">监督闭环与动态态势</span>
-            <button type="button" class="rh-more" @click="showTownList = true">15镇街清单 <ChevronRight :size="12" /></button>
-          </div>
+          <!-- 模块① 右侧：全域闭环与动态态势 -->
+          <template v-if="chapter === 0">
+            <div class="rail-head">
+              <span class="rh-ribbon">监督闭环与全县态势</span>
+              <button type="button" class="rh-more" @click="showTownList = true">15镇街清单 <ChevronRight :size="12" /></button>
+            </div>
 
-          <div class="r-block">
-            <div class="rb-title"><span>核查闭环与处置效率</span><RouterLink to="/home/tasks">台账 ›</RouterLink></div>
-            <div class="gauge-row">
-              <svg width="74" height="44" viewBox="0 0 74 44" aria-hidden="true">
-                <path d="M7,38 A30,30 0 0 1 67,38" fill="none" stroke-width="6.5" stroke-linecap="round" class="g-bg" />
-                <path d="M7,38 A30,30 0 0 1 67,38" fill="none" stroke-width="6.5" stroke-linecap="round" class="g-fg" :stroke-dasharray="gaugeArc.dash" />
-                <text x="37" y="34" text-anchor="middle" class="g-val num">{{ closureRate }}%</text>
-              </svg>
-              <div class="g-info">
-                <strong>人工确认闭环办结率</strong>
-                <span>已办结 <b class="num">{{ doneTasks.length }}</b> 项 · 在办 <b class="num">{{ doingTasks.length }}</b> 项</span>
-                <small>在办案卷 {{ cs.cases.length }} 件 · 全程审计留痕</small>
-              </div>
-            </div>
-            <div class="tri-stat">
-              <RouterLink to="/home/tasks"><b class="num c-ok">{{ doneTasks.length }}</b><span>已办结任务</span></RouterLink>
-              <button type="button" @click="openOverdueDispatch"><b class="num c-red">{{ overdueTotal }}</b><span>超期督办项</span></button>
-              <button type="button" @click="openDeptScope"><b class="num c-mid">{{ deptScopedCount }}</b><span>县直疑点 ›</span></button>
-            </div>
-          </div>
-
-          <div class="r-block">
-            <div class="rb-title">
-              <span>近 8 周线索与核查趋势</span>
-              <small class="num">本周 {{ sparkData.latestClues }}/{{ sparkData.latestTasks }}</small>
-            </div>
-            <div class="spark-wrap">
-              <div class="sp-h">
-                <span>近 8 周走势</span>
-                <span><i class="s1" />新增线索 <i class="s2" />核查任务</span>
-              </div>
-              <svg viewBox="0 0 250 48" class="spark" aria-hidden="true">
-                <path :d="sparkData.a1" class="sp-area" />
-                <path :d="sparkData.l1" class="sp-l1" />
-                <path :d="sparkData.l2" class="sp-l2" />
-              </svg>
-            </div>
-          </div>
-
-          <div class="r-block">
-            <div class="rb-title">
-              <span>
-                <Scale v-if="system.role === 'shenli'" :size="12" />
-                {{ system.role === 'shenli' ? '审理案卷与督办重点' : system.role === 'xuncha' ? '巡察整改跟踪重点' : '超期督办与急办提醒' }}
-              </span>
-              <button type="button" class="rb-act" @click="openOverdueDispatch">全部调度 ›</button>
-            </div>
-            <div class="urg-list">
-              <div v-for="u in urgentBriefList" :key="u.id" class="ul-row" @click="u.town ? selectTown(u.town) : router.push(u.to)">
-                <div class="ul-m">
-                  <strong>{{ u.title }}</strong>
-                  <small>{{ u.sub }}</small>
+            <div class="r-block">
+              <div class="rb-title"><span>核查闭环与处置效率</span><RouterLink to="/home/tasks">台账 ›</RouterLink></div>
+              <div class="gauge-row">
+                <svg width="74" height="44" viewBox="0 0 74 44" aria-hidden="true">
+                  <path d="M7,38 A30,30 0 0 1 67,38" fill="none" stroke-width="6.5" stroke-linecap="round" class="g-bg" />
+                  <path d="M7,38 A30,30 0 0 1 67,38" fill="none" stroke-width="6.5" stroke-linecap="round" class="g-fg" :stroke-dasharray="gaugeArc.dash" />
+                  <text x="37" y="34" text-anchor="middle" class="g-val num">{{ closureRate }}%</text>
+                </svg>
+                <div class="g-info">
+                  <strong>人工确认闭环办结率</strong>
+                  <span>已办结 <b class="num">{{ doneTasks.length }}</b> 项 · 在办 <b class="num">{{ doingTasks.length }}</b> 项</span>
+                  <small>在办案卷 {{ cs.cases.length }} 件 · 全程审计留痕</small>
                 </div>
-                <button
-                  v-if="u.module !== 'cases'"
-                  type="button"
-                  class="ul-urge"
-                  :class="{ done: Boolean(system.urgeOf(u.id)) }"
-                  @click.stop="urgeItem(u)"
-                >
-                  {{ system.urgeOf(u.id) ? `已催${system.urgeOf(u.id)!.count}` : '催办' }}
+              </div>
+              <div class="tri-stat">
+                <RouterLink to="/home/tasks"><b class="num c-ok">{{ doneTasks.length }}</b><span>已办结任务</span></RouterLink>
+                <button type="button" @click="openOverdueDispatch"><b class="num c-red">{{ overdueTotal }}</b><span>超期督办项</span></button>
+                <button type="button" @click="openDeptScope"><b class="num c-mid">{{ deptScopedCount }}</b><span>县直疑点 ›</span></button>
+              </div>
+            </div>
+
+            <div class="r-block">
+              <div class="rb-title">
+                <span>近 8 周线索与核查趋势</span>
+                <small class="num">本周 {{ sparkData.latestClues }}/{{ sparkData.latestTasks }}</small>
+              </div>
+              <div class="spark-wrap">
+                <div class="sp-h">
+                  <span>近 8 周走势</span>
+                  <span><i class="s1" />新增线索 <i class="s2" />核查任务</span>
+                </div>
+                <svg viewBox="0 0 250 48" class="spark" aria-hidden="true">
+                  <path :d="sparkData.a1" class="sp-area" />
+                  <path :d="sparkData.l1" class="sp-l1" />
+                  <path :d="sparkData.l2" class="sp-l2" />
+                </svg>
+              </div>
+            </div>
+
+            <div class="r-block">
+              <div class="rb-title">
+                <span>全域急办与超期提醒</span>
+                <button type="button" class="rb-act" @click="openOverdueDispatch">全部调度 ›</button>
+              </div>
+              <div class="urg-list">
+                <div v-for="u in urgentBriefList" :key="u.id" class="ul-row" @click="u.town ? selectTown(u.town) : router.push(u.to)">
+                  <div class="ul-m">
+                    <strong>{{ u.title }}</strong>
+                    <small>{{ u.sub }}</small>
+                  </div>
+                  <button
+                    type="button"
+                    class="ul-urge"
+                    :class="{ done: Boolean(system.urgeOf(u.id)) }"
+                    @click.stop="urgeItem(u)"
+                  >
+                    {{ system.urgeOf(u.id) ? `已催${system.urgeOf(u.id)!.count}` : '催办' }}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="r-block">
+              <div class="rb-title">
+                <span><Scale :size="12" />在办审查调查案卷</span>
+                <RouterLink to="/cases/evidence">案卷中心 ›</RouterLink>
+              </div>
+              <div class="dual-list">
+                <div v-for="c in cs.cases.slice(0, 2)" :key="c.id" class="dl-item" @click="router.push(`/cases/evidence?case=${encodeURIComponent(c.id)}`)">
+                  <div class="dli-h">
+                    <span>{{ c.id }} · {{ c.accused }}</span>
+                    <b class="ok">{{ c.stage }}</b>
+                  </div>
+                  <p>{{ c.title }}</p>
+                </div>
+              </div>
+            </div>
+          </template>
+
+          <!-- 模块② 右侧：镇街薄弱环节与横向画像 -->
+          <template v-else-if="chapter === 1">
+            <div class="rail-head">
+              <span class="rh-ribbon">属地薄弱环节与画像</span>
+              <button type="button" class="rh-more" @click="openDeptScope">县直单位({{ deptScopedCount }}) <ChevronRight :size="12" /></button>
+            </div>
+
+            <div class="r-block">
+              <div class="rb-title"><span>镇街 vs 县直疑点结构</span><small class="num">镇均 {{ townHealthSummary.avg }} 条</small></div>
+              <div class="tri-stat">
+                <button type="button" @click="showTownList = true"><b class="num c-red">{{ townScopedCount }}</b><span>镇街归集</span></button>
+                <button type="button" @click="openDeptScope"><b class="num c-mid">{{ deptScopedCount }}</b><span>县直归集</span></button>
+                <div><b class="num c-ok">{{ townHealthSummary.avg }}</b><span>镇均疑点</span></div>
+              </div>
+              <div class="split-meter">
+                <i class="sm-town" :style="{ width: `${Math.round((townScopedCount / Math.max(1, chapterItems.length)) * 100)}%` }" />
+              </div>
+              <div class="split-note">
+                <span>峰值：<b>{{ townHealthSummary.topTown?.name || '—' }}</b> ({{ townHealthSummary.topTown?.count || 0 }}条)</span>
+                <span>较平稳：{{ townHealthSummary.cleanNames.join('、') || '—' }}</span>
+              </div>
+            </div>
+
+            <div class="r-block">
+              <div class="rb-title"><span>镇街首因高发领域分布</span><small>按镇街第一痛点统计</small></div>
+              <div class="camp-list">
+                <button v-for="d in townTopDomainDist" :key="d.domain" type="button" class="camp-item btn-reset" :class="{ on: selectedDomain === d.domain }" @click="toggleDomain(d.domain)">
+                  <div class="ci-top"><span>{{ d.domain }}</span><b class="num">{{ d.townsCount }} 个镇街首发</b></div>
+                  <div class="ci-bar"><i :style="{ width: `${Math.round((d.townsCount / Math.max(1, townTopDomainDist[0]?.townsCount || 1)) * 100)}%`, background: d.color }" /></div>
                 </button>
-                <span v-else class="ul-tag mid">{{ u.tag }}</span>
               </div>
             </div>
-          </div>
 
-          <div class="r-block">
-            <div class="dual-head">
-              <div class="dh-tabs">
-                <button type="button" :class="{ on: rightTab === 'linkage' }" @click="rightTab = 'linkage'">县乡联动</button>
-                <button type="button" :class="{ on: rightTab === 'opinion' }" @click="rightTab = 'opinion'">涉纪舆情</button>
-              </div>
-              <RouterLink :to="rightTab === 'linkage' ? '/clues/linkage' : '/opinion/alerts'">更多 ›</RouterLink>
-            </div>
-
-            <div v-if="rightTab === 'linkage'" class="dual-list">
-              <div v-for="c in linkagePreview" :key="c.id" class="dl-item" @click="selectTown(c.town)">
-                <div class="dli-h">
-                  <span><Building2 :size="11" />{{ c.townName }} · {{ c.village }}</span>
-                  <b class="num" :class="c.dl.state === '已超期' ? 'red' : 'ok'">{{ c.dl.state === '已超期' ? `超期${Math.abs(c.dl.left)}天` : `余${c.dl.left}天` }}</b>
+            <div class="r-block">
+              <div class="rb-title"><span>属地超期滞办预警</span><small>支持原地催办镇纪委</small></div>
+              <div class="urg-list">
+                <div v-for="t in townOverdueList" :key="t.id" class="ul-row" @click="selectTown(t.id)">
+                  <div class="ul-m">
+                    <strong>{{ t.name }} · 高发「{{ t.topDomain }}」</strong>
+                    <small>待研判 {{ t.pending }} 条 · 超期滞办 {{ t.overdue }} 件</small>
+                  </div>
+                  <button
+                    type="button"
+                    class="ul-urge"
+                    :class="{ done: Boolean(system.urgeOf(`TOWN-${t.id}`)) }"
+                    @click.stop="urgeTownCcdi(t)"
+                  >
+                    {{ system.urgeOf(`TOWN-${t.id}`) ? `已催${system.urgeOf(`TOWN-${t.id}`)!.count}` : '督办' }}
+                  </button>
                 </div>
-                <p>{{ c.parsed.fields.accused.value || c.village }}：{{ c.parsed.fields.issue.value }}</p>
+              </div>
+            </div>
+          </template>
+
+          <!-- 模块③ 右侧：涉案资金穿透与反复举报 -->
+          <template v-else-if="chapter === 2">
+            <div class="rail-head">
+              <span class="rh-ribbon">涉案资金与高频叠加</span>
+              <RouterLink to="/supervision/subsidy" class="rh-more">惠民穿透 <ChevronRight :size="12" /></RouterLink>
+            </div>
+
+            <div class="r-block">
+              <div class="rb-title"><span>集中整治高危疑点直飞榜</span><small>点击定位到村社</small></div>
+              <div class="urg-list">
+                <div v-for="item in campaignTopAmountItems" :key="item.id" class="ul-row" @click="flyToRiskFromQueue(item)">
+                  <div class="ul-m">
+                    <strong>{{ item.title }}</strong>
+                    <small>{{ item.town ? townName(item.town) : '县直' }}{{ item.village ? ` · ${item.village}` : '' }} · {{ item.domain }}</small>
+                  </div>
+                  <span v-if="item.amount" class="ul-tag high num">{{ (item.amount / 10000).toFixed(1) }}万</span>
+                  <span v-else class="ul-tag" :class="item.level === 'high' ? 'high' : 'mid'">{{ item.level === 'high' ? '红警' : '橙警' }}</span>
+                </div>
               </div>
             </div>
 
-            <div v-else class="dual-list">
-              <div v-for="o in opinionPreview" :key="o.id" class="dl-item" @click="router.push(`/opinion/alerts?id=${o.id}`)">
-                <div class="dli-h">
-                  <span><Radio :size="11" />{{ o.townName }} · {{ o.category }}</span>
-                  <b class="num" :class="o.level === 'high' ? 'red' : 'ok'">{{ o.postCount }} 条</b>
-                </div>
-                <p>{{ o.title }}</p>
+            <div class="r-block">
+              <div class="rb-title"><span><Users :size="12" />反复举报与高频叠加对象</span><small>点击智能研判</small></div>
+              <div class="key-people no-border">
+                <button v-for="p in clues.graph.repeated.slice(0, 5)" :key="p.id" type="button" class="kp-chip" @click="openAiWithSubject(p.label)">
+                  {{ p.label }}<em class="num">{{ p.weight }}条</em>
+                </button>
               </div>
             </div>
-          </div>
+
+            <div class="r-block">
+              <div class="rb-title"><span>整治销号进展与快速入口</span><b class="num save">{{ campaignSummary.confirmed }}/{{ campaignSummary.total }}</b></div>
+              <div class="ch-foot-links">
+                <RouterLink to="/supervision/assets">农村“三资”台账 ›</RouterLink>
+                <RouterLink to="/supervision/subsidy">惠民惠农资金 ›</RouterLink>
+                <RouterLink to="/clues/grading">群众信访初筛 ›</RouterLink>
+              </div>
+            </div>
+          </template>
+
+          <!-- 模块④ 右侧：巡察整改销号与招投高危信号 -->
+          <template v-else-if="chapter === 3">
+            <div class="rail-head">
+              <span class="rh-ribbon">巡察整改与招投高危</span>
+              <RouterLink to="/inspection/rectify" class="rh-more">整改台账 <ChevronRight :size="12" /></RouterLink>
+            </div>
+
+            <div class="r-block">
+              <div class="rb-title"><span>巡察反馈问题整改销号</span><small>已销号 {{ inspectOverview.rectified }}/{{ inspectOverview.inspIssues }}</small></div>
+              <div class="urg-list">
+                <div v-for="item in inspectRectifyList" :key="item.id" class="ul-row" @click="router.push(`/inspection/rectify?id=${encodeURIComponent(item.id)}`)">
+                  <div class="ul-m">
+                    <strong>{{ item.title }}</strong>
+                    <small>{{ item.owner }} · 限 {{ item.deadline.slice(5) }} · {{ item.status }}</small>
+                  </div>
+                  <button
+                    v-if="item.status !== '已销号'"
+                    type="button"
+                    class="ul-urge"
+                    :class="{ done: Boolean(system.urgeOf(item.id)) }"
+                    @click.stop="urgeInspIssue(item)"
+                  >
+                    {{ system.urgeOf(item.id) ? `已催${system.urgeOf(item.id)!.count}` : '催办' }}
+                  </button>
+                  <span v-else class="ul-tag ok">已销号</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="r-block">
+              <div class="rb-title"><span>招投标与公务支出高危线索</span><RouterLink to="/supervision/expense">公务核查 ›</RouterLink></div>
+              <div class="dual-list">
+                <div v-for="sig in inspectHighSignals" :key="sig.id" class="dl-item" @click="sig.town ? flyToRiskFromQueue(sig) : router.push(sig.to)">
+                  <div class="dli-h">
+                    <span>{{ sig.domain }} · {{ sig.town ? townName(sig.town) : sig.dept }}</span>
+                    <b class="num" :class="sig.level === 'high' ? 'red' : 'ok'">{{ sig.amount ? `${(sig.amount / 10000).toFixed(1)}万` : (sig.level === 'high' ? '高危' : '关注') }}</b>
+                  </div>
+                  <p>{{ sig.title }}</p>
+                </div>
+              </div>
+            </div>
+          </template>
+
+          <!-- 模块⑤ 右侧：涉纪舆情监测与交叉碰撞 -->
+          <template v-else>
+            <div class="rail-head">
+              <span class="rh-ribbon">涉纪舆情与交叉碰撞</span>
+              <RouterLink to="/opinion/alerts" class="rh-more">舆情大厅 <ChevronRight :size="12" /></RouterLink>
+            </div>
+
+            <div class="r-block">
+              <div class="disp-quad">
+                <div class="dq-cell red"><b class="num">{{ linkageOverview.pendingTopics }}</b><span>待研判专题</span></div>
+                <div class="dq-cell warn"><b class="num">{{ linkageOverview.crossHitCount }}</b><span>跨库碰撞命中</span></div>
+                <div class="dq-cell"><b class="num">{{ linkageOverview.activeTopics }}</b><span>活跃涉纪专题</span></div>
+                <div class="dq-cell ok"><b class="num">{{ linkageOverview.totalPosts }}</b><span>纳管公开帖文</span></div>
+              </div>
+            </div>
+
+            <div class="r-block">
+              <div class="rb-title"><span>涉纪舆情实时预警专题</span><small>点击进入研判</small></div>
+              <div class="dual-list">
+                <div v-for="o in opinionAlertList" :key="o.id" class="dl-item" @click="router.push(`/opinion/alerts?id=${o.id}`)">
+                  <div class="dli-h">
+                    <span><Radio :size="11" />{{ o.townName }} · {{ o.category }}</span>
+                    <span class="op-badges">
+                      <em v-if="o.crossMatches.length" class="op-cross">碰撞{{ o.crossMatches.length }}</em>
+                      <b class="num" :class="o.level === 'high' ? 'red' : 'ok'">{{ o.postCount }}帖</b>
+                    </span>
+                  </div>
+                  <p>{{ o.title }}</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="r-block">
+              <div class="ch-foot-links">
+                <RouterLink to="/opinion/alerts">涉纪舆情研判 ›</RouterLink>
+                <RouterLink to="/clues/linkage">县乡联动调度 ›</RouterLink>
+                <RouterLink to="/opinion/reports">舆情专报归档 ›</RouterLink>
+              </div>
+            </div>
+          </template>
         </template>
 
         <!-- 优先级 3B：日常调度态默认右侧 — 今日督办调度工作台 -->
@@ -1323,7 +1765,7 @@ const showingRightDrill = computed(() => Boolean(selectedTown.value || deptScope
               <RouterLink to="/opinion/alerts">进入舆情 ›</RouterLink>
             </div>
             <div class="dual-list">
-              <div v-for="o in opinionPreview" :key="o.id" class="dl-item" @click="openAiWithSubject(o.entities.villages[0] || o.townName)">
+              <div v-for="o in opinionAlertList.slice(0, 2)" :key="o.id" class="dl-item" @click="openAiWithSubject(o.entities.villages[0] || o.townName)">
                 <div class="dli-h">
                   <span><Radio :size="11" />{{ o.townName }} · {{ o.statusText }}</span>
                   <b class="red">智能研判 ›</b>
@@ -1492,10 +1934,10 @@ const showingRightDrill = computed(() => Boolean(selectedTown.value || deptScope
 .ck-dark .ck-kpi{background:linear-gradient(165deg,rgba(19,27,43,.90),rgba(12,18,30,.86));border-color:rgba(232,204,154,.20);box-shadow:inset 0 1px 0 rgba(255,255,255,.07),0 8px 20px rgba(0,0,0,.34)}
 .ck-kpi::before{content:"";position:absolute;left:10px;right:10px;top:0;height:2px;border-radius:0 0 999px 999px;background:linear-gradient(90deg,color-mix(in srgb,var(--kpi-tone) 85%,transparent),color-mix(in srgb,var(--kpi-tone) 24%,transparent))}
 .ck-kpi:hover{transform:translateY(-2px);border-color:color-mix(in srgb,var(--kpi-tone) 55%,transparent);box-shadow:inset 0 1px 0 rgba(255,255,255,.95),0 10px 24px rgba(32,18,14,.13)}
-.ck-kpi.is-alert-red{background:radial-gradient(circle at 92% 10%,rgba(220,38,38,.09),transparent 58%),linear-gradient(165deg,rgba(255,254,251,.94),rgba(252,245,243,.90));border-color:rgba(208,58,58,.26)}
-.ck-kpi.is-alert-warn{background:radial-gradient(circle at 92% 10%,rgba(200,96,26,.09),transparent 58%),linear-gradient(165deg,rgba(255,254,251,.94),rgba(252,247,240,.90));border-color:rgba(204,116,42,.26)}
-.ck-dark .ck-kpi.is-alert-red{background:radial-gradient(circle at 92% 10%,rgba(239,68,68,.18),transparent 58%),linear-gradient(165deg,rgba(20,26,40,.92),rgba(13,18,30,.88));border-color:rgba(248,113,113,.34)}
-.ck-dark .ck-kpi.is-alert-warn{background:radial-gradient(circle at 92% 10%,rgba(245,158,11,.16),transparent 58%),linear-gradient(165deg,rgba(20,26,40,.92),rgba(13,18,30,.88));border-color:rgba(251,191,36,.32)}
+.ck-kpi.is-alert-red,
+.ck-kpi.is-alert-warn{background:linear-gradient(160deg,rgba(224,235,248,.68),rgba(241,246,253,.80));border-color:rgba(176,198,226,.38)}
+.ck-dark .ck-kpi.is-alert-red,
+.ck-dark .ck-kpi.is-alert-warn{background:linear-gradient(160deg,rgba(26,42,72,.84),rgba(14,23,42,.88));border-color:rgba(116,156,218,.34)}
 
 .k-head{display:flex;align-items:center;gap:5px;font-size:11.5px;color:var(--text-2);font-weight:600;white-space:nowrap}
 .k-ic{width:18px;height:18px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;background:color-mix(in srgb,var(--kpi-tone) 13%,transparent);color:var(--kpi-tone);flex:none}
@@ -1553,9 +1995,9 @@ const showingRightDrill = computed(() => Boolean(selectedTown.value || deptScope
 .cb-tour-nav button{width:20px;height:20px;border-radius:4px;display:inline-flex;align-items:center;justify-content:center;background:var(--surface-3);color:var(--text-2);cursor:pointer}
 .cb-tour-nav button:hover{background:var(--red);color:#fff}
 
-/* 左右悬浮毛玻璃面板 */
-.ck-rail{position:absolute;top:10px;bottom:10px;z-index:12;display:flex;flex-direction:column;gap:7px;padding:9px 11px;border-radius:11px;background:color-mix(in srgb,var(--ck-panel-solid) 92%,transparent);border:1px solid var(--ck-border);box-shadow:0 10px 30px rgba(24,14,12,.14);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);overflow-y:auto;transition:transform 320ms var(--ease),opacity 260ms}
-.cockpit.ck-dark .ck-rail{background:var(--ck-panel)}
+/* 左右悬浮宣瓷面板（移除覆盖整幅 WebGL 画布的 14px 高耗能实时毛玻璃，以通透宣纸微渐层保丝滑 60fps） */
+.ck-rail{position:absolute;top:10px;bottom:10px;z-index:12;display:flex;flex-direction:column;gap:7px;padding:9px 11px;border-radius:11px;background:linear-gradient(180deg,rgba(255,253,249,.97),rgba(251,247,240,.95));border:1px solid var(--ck-border);box-shadow:0 10px 28px rgba(24,14,12,.14);overflow-y:auto;transition:transform 320ms var(--ease),opacity 260ms}
+.cockpit.ck-dark .ck-rail{background:linear-gradient(180deg,rgba(14,21,36,.96),rgba(11,17,30,.95))}
 .ck-left{left:14px;width:288px}
 .ck-right{right:14px;width:304px}
 
@@ -1683,6 +2125,34 @@ const showingRightDrill = computed(() => Boolean(selectedTown.value || deptScope
 .ul-tag{font-size:10.5px;font-weight:700;padding:1px 5px;border-radius:4px;flex:none;white-space:nowrap}
 .ul-tag.high{background:rgba(220,38,38,.14);color:var(--risk-high)}
 .ul-tag.mid{background:rgba(234,88,12,.14);color:var(--risk-mid)}
+.ul-tag.ok{background:rgba(35,120,83,.14);color:var(--ok)}
+.town-health-list{max-height:390px;overflow-y:auto;padding-right:2px}
+.town-health-list li{grid-template-columns:16px 1fr auto}
+.th-dom{display:block;font-size:10.5px;font-weight:500;color:var(--text-3)}
+.th-cnt{font-style:normal;padding:1px 6px;border-radius:4px;font-size:11px;font-weight:700;background:var(--surface-3);color:var(--text-2)}
+.th-cnt.high{background:rgba(220,38,38,.14);color:var(--risk-high)}
+.th-cnt.mid{background:rgba(234,88,12,.14);color:var(--risk-mid)}
+.th-cnt.low{background:rgba(202,138,4,.14);color:#A16207}
+.th-cnt.none{background:rgba(35,120,83,.12);color:var(--ok)}
+.tri-stat>div{padding:5px 4px;border-radius:7px;background:var(--surface-2);border:1px solid var(--line);text-align:center}
+.split-meter{height:6px;border-radius:999px;background:rgba(217,119,6,.24);overflow:hidden;margin-top:2px}
+.split-meter .sm-town{display:block;height:100%;background:linear-gradient(90deg,#C91519,#DF792B);border-radius:999px}
+.split-note{display:flex;justify-content:space-between;gap:6px;font-size:11px;color:var(--text-3)}
+.split-note b{color:var(--text)}
+.insp-cov-card{padding:8px 9px;border-radius:8px;background:var(--surface-2);border:1px solid var(--line);display:flex;flex-direction:column;gap:6px}
+.ic-head,.ic-foot{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11.5px;color:var(--text-2)}
+.ic-head strong{color:var(--text);font-size:12px}
+.ic-foot{font-size:11px;color:var(--text-3)}
+.ic-foot a{color:var(--red);font-weight:600}
+.ck-dark .ic-foot a{color:#F2CF8D}
+.key-people.no-border{margin-top:0;padding-top:0;border-top:0}
+.ch-foot-links{display:flex;flex-wrap:wrap;gap:5px}
+.ch-foot-links a{flex:1 0 auto;text-align:center;padding:5px 7px;border-radius:6px;background:var(--surface-2);border:1px solid var(--line);font-size:11px;font-weight:600;color:var(--red);transition:all 140ms}
+.ch-foot-links a:hover{background:var(--red);border-color:var(--red);color:#FFF8EB}
+.ck-dark .ch-foot-links a{color:#F2CF8D}
+.ck-dark .ch-foot-links a:hover{background:#F2CF8D;color:#121826}
+.op-badges{display:inline-flex;align-items:center;gap:4px}
+.op-cross{font-style:normal;padding:0 5px;border-radius:4px;background:rgba(220,38,38,.14);color:var(--risk-high);font-size:10px;font-weight:700}
 .ul-urge{height:22px;padding:0 7px;border-radius:5px;background:rgba(217,119,6,.15);border:1px solid rgba(217,119,6,.36);color:#B45309;font-size:11px;font-weight:700;flex:none;cursor:pointer;transition:all 140ms}
 .ul-urge:hover{background:#D97706;color:#fff}
 .ul-urge.done{background:rgba(35,120,83,.14);border-color:rgba(35,120,83,.32);color:#15803D}

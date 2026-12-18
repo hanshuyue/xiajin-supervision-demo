@@ -20,8 +20,10 @@ describe('地图键盘平移', () => {
     }
     for (const code of ['KeyW', 'KeyA', 'KeyS', 'KeyD']) expect(press(code).defaultPrevented).toBe(true)
     expect(pan.mock.calls).toEqual([[0, -32], [-40, 0], [0, 32], [40, 0]])
+    for (const code of ['ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight']) expect(press(code).defaultPrevented).toBe(true)
+    expect(pan).toHaveBeenCalledTimes(8)
     press('KeyD', window, { repeat: true })
-    expect(pan).toHaveBeenCalledTimes(5)
+    expect(pan).toHaveBeenCalledTimes(9)
     for (const tag of ['input', 'textarea', 'select']) {
       const input = document.createElement(tag)
       document.body.append(input)
@@ -42,9 +44,9 @@ describe('地图键盘平移', () => {
     document.body.append(modal)
     press('KeyW')
     modal.remove()
-    expect(pan).toHaveBeenCalledTimes(5)
+    expect(pan).toHaveBeenCalledTimes(9)
     wrapper.unmount()
     press('KeyW')
-    expect(pan).toHaveBeenCalledTimes(5)
+    expect(pan).toHaveBeenCalledTimes(9)
   })
 })

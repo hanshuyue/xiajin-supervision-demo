@@ -8,7 +8,7 @@ watch(() => props.settingsOpen, open => { if (open) expanded.value = false })
 function togglePanel() { expanded.value = !expanded.value; if (expanded.value) emit('open') }
 </script>
 <template>
-  <div class="camera-area" :title="mouseRotate ? '左键旋转 · 右键平移 · 滚轮缩放' : '左键平移 · 右键旋转 · 滚轮缩放'">
+  <div class="camera-area" title="鼠标拖动旋转/俯仰视角 · 滚轮缩放 · W/A/S/D 移动">
     <strong class="camera-section-label">视角操作</strong>
     <div class="camera-navigation">
       <div class="pan-tools" role="group" aria-label="地图上下左右平移">
@@ -21,8 +21,8 @@ function togglePanel() { expanded.value = !expanded.value; if (expanded.value) e
     </div>
   <div class="camera-tools" role="group" aria-label="地图自由视角">
     <div v-if="expanded" class="camera-panel">
-      <strong>自由调整视角</strong><small>旋转浏览：左键旋转和倾斜、右键平移。平移浏览：左键平移、右键旋转。中键或 Shift＋左键始终平移，Ctrl＋左键始终旋转。</small>
-      <label>倾斜 {{ Math.round(tilt) }}°<input type="range" min="0" max="60" :value="tilt" aria-label="地图倾斜角度" @input="emit('tilt', Number(($event.target as HTMLInputElement).value))" /></label>
+      <strong>自由调整视角</strong><small>鼠标拖动调整旋转与俯仰视角，滚轮放大缩小；使用键盘 W/A/S/D 或方向键移动地图。</small>
+      <label>倾斜 {{ Math.round(tilt) }}°<input type="range" min="0" max="80" :value="tilt" aria-label="地图倾斜角度" @input="emit('tilt', Number(($event.target as HTMLInputElement).value))" /></label>
       <label>方向 {{ Math.round(bearing) }}°<input type="range" min="-180" max="180" :value="bearing" aria-label="地图旋转方向" @input="emit('bearing', Number(($event.target as HTMLInputElement).value))" /></label>
     </div>
     <button class="mouse-mode" :class="{ active: mouseRotate }" :aria-pressed="mouseRotate" aria-label="切换鼠标旋转模式" @click="emit('update:mouseRotate', true)">旋转浏览</button>

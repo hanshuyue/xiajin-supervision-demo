@@ -8,26 +8,24 @@ interface Camera {
   setStatus(value: { dragEnable: boolean; rotateEnable: boolean; pitchEnable: boolean }): void
 }
 
-/** Capture rotation gestures before the SDK handles them as a pan. Ordinary clicks remain native. */
+/** Capture mouse drag gestures to adjust 3D view (rotate & pitch) only — no mouse panning. Ordinary clicks remain native. */
 export function bindMapMouseCamera(element: HTMLElement, camera: Camera, options: {
   rotateWithLeft: () => boolean
   onStart: () => void
   onChange: (tilt: number, bearing: number) => void
   onDragging: (dragging: boolean) => void
 }) {
-  let gesture: { id: number; x: number; y: number; lastX: number; lastY: number; rotate: boolean; tilt: number; bearing: number; moved: boolean } | null = null
+  let gesture: { id: number; x: number; y: number; tilt: number; bearing: number; moved: boolean } | null = null
   let suppressClick = false
   let savedStatus: ReturnType<Camera['getStatus']> | null = null
-  const isRotation = (event: MouseEvent) => event.button !== 1 && !event.shiftKey && (event.ctrlKey || (event.button === 0 ? options.rotateWithLeft() : !options.rotateWithLeft()))
   const stop = (event: Event) => { event.preventDefault(); event.stopImmediatePropagation() }
   function down(event: PointerEvent) {
-    if (event.pointerType === 'touch' || gesture || ![0, 1, 2].includes(event.button)) return
+    if (event.pointerType === 'touch' || gesture || ![0, 2].includes(event.button)) return
     suppressClick = false
     options.onStart()
-    if (event.button === 1) event.preventDefault()
-    gesture = { id: event.pointerId, x: event.clientX, y: event.clientY, lastX: event.clientX, lastY: event.clientY, rotate: isRotation(event), tilt: camera.getPitch(), bearing: camera.getRotation(), moved: false }
+    gesture = { id: event.pointerId, x: event.clientX, y: event.clientY, tilt: camera.getPitch(), bearing: camera.getRotation(), moved: false }
     const status = camera.getStatus()
-    savedStatus = { dragEnable: status.dragEnable, rotateEnable: status.rotateEnable, pitchEnable: status.pitchEnable }
+    savedStatus = { dragEnable: false, rotateEnable: status.rotateEnable, pitchEnable: status.pitchEnable }
     // Keep native click events, but prevent native pan/rotation from fighting this gesture.
     camera.setStatus({ dragEnable: false, rotateEnable: false, pitchEnable: false })
   }
@@ -41,11 +39,8 @@ export function bindMapMouseCamera(element: HTMLElement, camera: Camera, options
     suppressClick = true
     options.onDragging(true)
     stop(event)
-    if (gesture.rotate) {
-      camera.setRotation(((gesture.bearing + dx * .35) % 360 + 360) % 360, true)
-      camera.setPitch(Math.max(0, Math.min(60, gesture.tilt - dy * .2)), true)
-    } else camera.panBy(event.clientX - gesture.lastX, event.clientY - gesture.lastY)
-    gesture.lastX = event.clientX; gesture.lastY = event.clientY
+    camera.setRotation(((gesture.bearing + dx * .42) % 360 + 360) % 360, true)
+    camera.setPitch(Math.max(0, Math.min(80, gesture.tilt - dy * .28)), true)
     options.onChange(camera.getPitch(), camera.getRotation())
   }
   function end(event?: Event) {
