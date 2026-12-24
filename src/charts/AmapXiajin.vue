@@ -11,7 +11,7 @@ import {
   type MapPoint,
 } from '@/mock/xiajin-map'
 import { xiajinDynamicLandscapes } from '@/mock/xiajin-landscapes'
-import { REAL_BLD_BOUNDS, REAL_BLD_FLOOR_BADGES } from '@/mock/xiajin-real-buildings'
+import { REAL_BLD_BOUNDS } from '@/mock/xiajin-real-buildings'
 import {
   createAmapBuildingLayer,
   type AmapBuildingLayerHandle,
@@ -221,7 +221,6 @@ const heatPolygonMap = new Map<string, { poly: any; baseOpts: any; styleKey: str
 const townMarkerMap = new Map<string, { mk: any; lastHtml: string; lastZ: number; visible: boolean }>()
 const riverLabelMap = new Map<string, { mk: any; isUrban: boolean; lastHtml: string; visible: boolean }>()
 const parkLabelMap = new Map<string, { mk: any; urbanOnly: boolean; name: string; lastHtml: string; visible: boolean }>()
-const floorLabelMap = new Map<string, { mk: any; label: string; kind: number; lastHtml: string; visible: boolean }>()
 let riskPointMarkers: any[] = []
 let focusRing: any = null
 let hqMarker: any = null
@@ -339,25 +338,6 @@ function updateRiverLabelVisibility(zoomVal = currentZoom.value) {
     const shouldShow = allowBase && (entry.urbanOnly ? zoomVal >= 13.6 : zoomVal >= 11.8)
     if (shouldShow) {
       const html = `<span class="amap-park-lbl ${dark ? 'dark' : ''}">${escapeHtml(entry.name)}</span>`
-      if (entry.lastHtml !== html) {
-        entry.mk.setContent(html)
-        entry.lastHtml = html
-      }
-      if (!entry.visible) {
-        entry.mk.show?.()
-        entry.visible = true
-      }
-    } else if (entry.visible) {
-      entry.mk.hide?.()
-      entry.visible = false
-    }
-  }
-  // 近景（zoom >= 16.5）在 1:1 真实地标与高层楼宇顶部呈现雅致楼层数微标（如 23F、18F、县纪委 · 6F）
-  const allowFloorBadges = layers.value.buildings && props.mode !== 'amap-sat' && props.mode !== 'amap-road' && !focusedRisk.value && zoomVal >= 16.5
-  for (const entry of floorLabelMap.values()) {
-    if (allowFloorBadges) {
-      const cls = entry.kind === 3 ? 'is-hq' : entry.kind === 2 ? 'is-edz' : ''
-      const html = `<span class="amap-floor-lbl ${cls} ${dark ? 'dark' : ''}">${escapeHtml(entry.label)}</span>`
       if (entry.lastHtml !== html) {
         entry.mk.setContent(html)
         entry.lastHtml = html
@@ -1160,25 +1140,6 @@ function redrawOverlays() {
     }
     if (newParkMarkers.length) map.add(newParkMarkers)
   }
-  if (!floorLabelMap.size) {
-    const newFloorMarkers: any[] = []
-    for (let i = 0; i < REAL_BLD_FLOOR_BADGES.length; i++) {
-      const fb = REAL_BLD_FLOOR_BADGES[i]!
-      const cls = fb.kind === 3 ? 'is-hq' : fb.kind === 2 ? 'is-edz' : ''
-      const html = `<span class="amap-floor-lbl ${cls} ${dark ? 'dark' : ''}">${escapeHtml(fb.label)}</span>`
-      const mk = new AMapRef.Marker({
-        position: fb.center,
-        content: html,
-        anchor: 'bottom-center',
-        offset: new AMapRef.Pixel(0, -10),
-        zIndex: 74,
-        bubble: true,
-      })
-      floorLabelMap.set(`fb_${i}`, { mk, label: fb.label, kind: fb.kind, lastHtml: html, visible: true })
-      newFloorMarkers.push(mk)
-    }
-    if (newFloorMarkers.length) map.add(newFloorMarkers)
-  }
   updateRiverLabelVisibility()
 
   // 6. 县纪委监委监督中心印点（真实地址：银城街道花园街49号，点击丝滑飞回聚焦）
@@ -1382,7 +1343,6 @@ onBeforeUnmount(() => {
   townMarkerMap.clear()
   riverLabelMap.clear()
   parkLabelMap.clear()
-  floorLabelMap.clear()
   internalBordersBuilt = false
   internalBorderDark = null
   lastFeaturesKey = ''
@@ -1646,11 +1606,6 @@ onBeforeUnmount(() => {
 :deep(.amap-river-lbl.dark){color:#7DD3FC;opacity:.90;text-shadow:0 0 3px rgba(6,12,24,.96),0 1px 3px rgba(0,0,0,.95)}
 :deep(.amap-park-lbl){display:inline-block;font-family:var(--font);font-style:normal;font-size:11.5px;font-weight:600;letter-spacing:.04em;line-height:1.25;color:#246A3E;opacity:.92;pointer-events:none;white-space:nowrap;-webkit-font-smoothing:antialiased;text-shadow:0 0 3px rgba(255,253,249,.98),1px 0 2px rgba(255,253,249,.95),-1px 0 2px rgba(255,253,249,.95),0 1px 2px rgba(255,253,249,.95),0 -1px 2px rgba(255,253,249,.95)}
 :deep(.amap-park-lbl.dark){color:#6EE7B7;opacity:.90;text-shadow:0 0 3px rgba(6,12,24,.96),0 1px 3px rgba(0,0,0,.95)}
-:deep(.amap-floor-lbl){display:inline-flex;align-items:center;padding:1px 5px;border-radius:4px;background:rgba(255,253,249,.86);border:1px solid rgba(92,126,158,.36);color:#2D4B66;font-family:var(--font-num,var(--font));font-size:10px;font-weight:700;letter-spacing:.02em;line-height:1.35;white-space:nowrap;pointer-events:none;box-shadow:0 1px 4px rgba(24,42,64,.14);backdrop-filter:blur(4px)}
-:deep(.amap-floor-lbl.is-edz){border-color:rgba(15,118,110,.38);color:#0F5E57}
-:deep(.amap-floor-lbl.is-hq){background:rgba(168,24,32,.90);border-color:rgba(247,217,152,.78);color:#FFF8EB}
-:deep(.amap-floor-lbl.dark){background:rgba(14,22,38,.86);border-color:rgba(147,197,253,.35);color:#DCEBFA;box-shadow:0 2px 6px rgba(0,0,0,.42)}
-:deep(.amap-floor-lbl.dark.is-hq){background:rgba(176,26,34,.92);border-color:rgba(247,217,152,.82);color:#FFF8EB}
 
 /* 原创数字孪生景框 + 实时方位罗盘与姿态微码 */
 .dt-reticle{position:absolute;left:var(--ck-map-left,20px);right:var(--ck-map-right,20px);top:var(--ck-map-top,156px);bottom:var(--ck-attribution-bottom,106px);z-index:5;pointer-events:none}

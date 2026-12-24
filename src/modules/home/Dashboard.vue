@@ -143,7 +143,7 @@ const greet = hour < 11 ? '上午好' : hour < 14 ? '中午好' : hour < 18 ? '�
           </div>
           <h2>{{ greet }}，{{ system.user }}</h2>
           <p class="bb-line">
-            当前待处置线索 <b class="num gold">{{ pendingClues.length }}</b> 条，穿透监督待研判 <b class="num gold">{{ openFindings.length }}</b> 条（红色 <b class="num hot">{{ highOpen }}</b> 条），超期督办 <b class="num hot">{{ overdueCount }}</b> 项<template v-if="opinion.pendingTopics.length">，涉纪舆情苗头 <b class="num gold">{{ opinion.pendingTopics.length }}</b> 项</template>。
+            当前待处置线索 <b class="num gold">{{ pendingClues.length }}</b> 条，穿透监督待研判 <b class="num gold">{{ openFindings.length }}</b> 条（红色 <b class="num hot">{{ highOpen }}</b> 条），超期督办 <b class="num hot">{{ overdueCount }}</b> 项<template v-if="opinion.pendingTopics.length">，涉纪舆情 <b class="num gold">{{ opinion.pendingTopics.length }}</b> 项</template>。
           </p>
           <div class="bb-quick">
             <button type="button" class="qa" @click="router.push('/clues/intake')"><FilePlus2 :size="15" />登记新线索</button>
@@ -322,6 +322,9 @@ const greet = hour < 11 ? '上午好' : hour < 14 ? '中午好' : hour < 18 ? '�
 .qa:hover{background:rgba(255,255,255,.17);border-color:rgba(242,207,141,.42)}
 
 .bb-cta{display:flex;flex-direction:column;align-items:flex-end;gap:7px;flex:none}
+.bb-cta-row{display:flex;align-items:center;gap:8px}
+.demo2-cta{display:inline-flex;align-items:center;gap:6px;height:46px;padding:0 16px;border-radius:10px;background:linear-gradient(135deg,#163C3D,#1E4D4E);color:#F0D395;font-size:14px;font-weight:700;border:1px solid rgba(223,192,125,.65);box-shadow:0 8px 22px rgba(16,44,45,.28);transition:transform var(--dur),filter var(--dur);text-decoration:none}
+.demo2-cta:hover{transform:translateY(-1px);filter:brightness(1.08)}
 .cockpit-btn{display:inline-flex;align-items:center;gap:9px;height:46px;padding:0 22px;border-radius:10px;background:var(--brand-grad);color:#fff;font-size:15px;font-weight:700;letter-spacing:.04em;border:1px solid rgba(242,207,141,.48);box-shadow:0 8px 22px rgba(184,28,40,.36);transition:transform var(--dur),filter var(--dur)}
 .cockpit-btn:hover{transform:translateY(-1px);filter:brightness(1.08)}
 .bb-cta small{font-size:11.5px;color:var(--cta-muted)}

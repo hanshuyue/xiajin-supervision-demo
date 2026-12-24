@@ -7,9 +7,37 @@
     <meta name="theme-color" content="#C91519" />
     <meta name="description" content="夏津县纪检监察智能监督与执纪办案一体化平台 · 演示版，全部数据为虚构样例，AI 结果需人工审核。" />
     <title>夏津县纪检监察智能监督平台</title>
+    <style>
+      #app-startup { box-sizing: border-box; min-height: 100vh; min-height: 100dvh; display: grid; place-content: center; padding: 24px; text-align: center; color: #392728; background: #fcf7f1; font: 16px/1.6 system-ui, sans-serif; }
+      #app-startup h1 { margin: 0 0 8px; font-size: 22px; }
+      #app-startup p { margin: 0 0 12px; }
+      #app-startup button { justify-self: center; padding: 8px 18px; border: 0; border-radius: 6px; color: white; background: #962029; font: inherit; cursor: pointer; }
+    </style>
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app">
+      <section id="app-startup" aria-labelledby="startup-title">
+        <h1 id="startup-title">夏津县纪检监察智能监督平台</h1>
+        <p id="startup-status" role="status">正在加载平台，请稍候。</p>
+        <button id="startup-retry" type="button" hidden>重新加载</button>
+        <noscript><p>请启用浏览器的 JavaScript 后重新打开页面。</p></noscript>
+      </section>
+    </div>
+    <script>
+      const startupStatus = document.getElementById('startup-status')
+      const startupRetry = document.getElementById('startup-retry')
+      window.addEventListener('app-startup-error', () => {
+        if (!startupStatus.isConnected) return
+        startupStatus.textContent = '页面加载失败，请重新加载。'
+        startupRetry.hidden = false
+      })
+      window.setTimeout(() => {
+        if (!startupStatus.isConnected || !startupRetry.hidden) return
+        startupStatus.textContent = '页面加载时间较长。请确认设备仍连接同一 Wi‑Fi，可继续等待或重新加载。'
+        startupRetry.hidden = false
+      }, 12000)
+      startupRetry.addEventListener('click', () => window.location.reload())
+    </script>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

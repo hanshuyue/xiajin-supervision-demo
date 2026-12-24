@@ -25,7 +25,7 @@ export function useMapScope() {
   function selectTown(id: string) { town.value = id; focus.value = ''; village.value = '' }
   function selectVillage(name: string) { village.value = name; focus.value = '' }
   onBeforeRouteLeave(to => {
-    if (to.path === '/login' || to.path === '/cockpit' || to.path === '/supervision/riskmap') return
+    if (to.path === '/login' || to.path === '/cockpit' || to.path === '/solemn' || to.path === '/supervision/riskmap') return
     try { sessionStorage.setItem(MAP_RETURN_KEY, JSON.stringify({ to: route.fullPath, label: town.value ? `${townName(town.value)}${village.value ? ` · ${village.value}` : ''}问题地图` : '镇街总览' })) } catch { /* 浏览器未允许持久化时仍可正常导航 */ }
   })
   return { town, focus, village, selectTown, selectVillage }

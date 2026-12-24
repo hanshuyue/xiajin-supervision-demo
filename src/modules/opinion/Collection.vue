@@ -66,7 +66,7 @@ const unlimitedComments = computed({
   },
 })
 
-const platformOrder: CollectionPlatform[] = ['tieba', 'wb', 'dy', 'xhs']
+const platformOrder: CollectionPlatform[] = ['tieba', 'wb', 'dy']
 const orderedPlatforms = (list: CollectionPlatform[]) => [...new Set(list)].sort((a, b) => platformOrder.indexOf(a) - platformOrder.indexOf(b))
 const targetForumLabel = computed(() => `${(keywordRegion.value.trim() || '夏津').replace(/吧$/, '')}吧`)
 const keywordCount = computed(() => keywords.value.split(/[\n,，]/).map(k => k.trim()).filter(Boolean).length)
@@ -510,7 +510,6 @@ function exportResults() {
           <summary>
             <span class="adv-title"><ChevronDown :size="14" class="adv-arrow" />高级设置</span>
             <span class="adv-summary">{{ advancedSummary }}</span>
-            <span v-if="platforms.includes('xhs') && sleepSeconds < 8" class="adv-warn">小红书建议间隔 ≥ 8 秒</span>
           </summary>
 
           <div class="adv-body">
@@ -589,14 +588,14 @@ function exportResults() {
         <div v-if="collectionTasks.length" class="result-head-tools">
           <select aria-label="任务记录" class="task-select" :value="task?.id" @change="selectTask(($event.target as HTMLSelectElement).value)">
             <option v-for="item in collectionTasks" :key="item.id" :value="item.id">
-              {{ item.startedAt }} · {{ item.config.platforms.map(platformName).join('、') }} · {{ stateLabels[item.state] }} · {{ item.results.length }} 条
+              {{ item.startedAt }} · {{ item.config.platforms.filter(p => p !== 'xhs').map(platformName).join('、') || '公开平台' }} · {{ stateLabels[item.state] }} · {{ item.results.length }} 条
             </option>
           </select>
           <UiTag v-if="task" :tone="task.state === 'completed' ? 'green' : task.state === 'failed' ? 'red' : 'blue'">
             {{ stateLabels[task.state] }}
           </UiTag>
           <span v-if="task" class="count-meta">{{ totalResults }} 正文 / {{ taskComments }} 评论</span>
-          <UiButton v-if="task?.state === 'failed' && task.failedPlatform" size="sm" :icon="RotateCcw" :disabled="busy || Boolean(active)" @click="retryFailed">
+          <UiButton v-if="task?.state === 'failed' && task.failedPlatform && task.failedPlatform !== 'xhs'" size="sm" :icon="RotateCcw" :disabled="busy || Boolean(active)" @click="retryFailed">
             重试{{ platformName(task.failedPlatform) }}
           </UiButton>
           <UiButton size="sm" variant="ghost" :icon="FileText" @click="showLogs = !showLogs">

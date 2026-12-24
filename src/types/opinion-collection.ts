@@ -82,10 +82,9 @@ export const collectionPlatforms = [
   { key: 'dy' as const, name: '抖音', sourceId: 'douyin' as const },
   { key: 'wb' as const, name: '微博', sourceId: 'weibo' as const },
   { key: 'tieba' as const, name: '百度贴吧', sourceId: 'tieba' as const },
-  { key: 'xhs' as const, name: '小红书', sourceId: 'xhs' as const },
 ]
 export const defaultCollectionConfig: CollectionConfig = {
-  platforms: ['dy', 'wb', 'tieba', 'xhs'],
+  platforms: ['dy', 'wb', 'tieba'],
   keywords: ['夏津', '夏津 补贴', '夏津 村务公开'],
   maxNotes: 10,
   maxComments: 10,

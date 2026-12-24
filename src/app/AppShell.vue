@@ -113,6 +113,7 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); document.r
             </div>
           </div>
         </div>
+        <button type="button" class="demo2-btn" title="进入第二套独立工作台（清风鄃城 · 青黛玉瓷版）" @click="router.push('/solemn/workbench')">第二套工作台</button>
         <button class="ai-btn" :class="{ on: aiOpen || activeModule?.key === 'assistant' }" @click="aiOpen = !aiOpen"><Sparkles :size="15" />智能助手</button>
         <div class="pop-anchor">
           <button class="icon-btn" aria-label="提醒" @click="toggle('bell')"><Bell :size="17" /><i v-if="system.overdue.length" class="badge num">{{ system.overdue.length }}</i></button>
@@ -220,6 +221,8 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); document.r
 .theme-chip{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 10px 0 7px;border-radius:9px;background:var(--topbar-chip);border:1px solid var(--topbar-chip-line);color:var(--topbar-ink);font-size:12.5px;font-weight:500;transition:background var(--dur)}
 .theme-chip:hover{background:var(--topbar-chip-hover)}
 .tc-dot{width:16px;height:16px;border-radius:50%;box-shadow:0 0 0 1.5px rgba(255,255,255,.55);flex:none}
+.demo2-btn{display:flex;align-items:center;gap:5px;height:34px;padding:0 12px;white-space:nowrap;flex:none;border-radius:9px;background:linear-gradient(135deg,#163C3D,#1E4D4E);color:#F0D395;border:1px solid rgba(223,192,125,.65);font-weight:700;font-size:12.5px;box-shadow:0 2px 8px rgba(16,44,45,.22);cursor:pointer;transition:filter var(--dur),transform var(--dur)}
+.demo2-btn:hover{filter:brightness(1.08);transform:translateY(-1px)}
 .ai-btn{display:flex;align-items:center;gap:6px;height:34px;padding:0 13px;white-space:nowrap;flex:none;border-radius:9px;background:var(--ai-btn-bg);color:var(--ai-btn-ink);font-weight:600;font-size:13.5px;box-shadow:var(--ai-btn-shadow)}
 .ai-btn:hover,.ai-btn.on{filter:brightness(1.05);box-shadow:0 0 0 2px var(--topbar-chip-line)}
 .icon-btn{position:relative;width:34px;height:34px;border-radius:9px;display:flex;align-items:center;justify-content:center;color:var(--topbar-ink)}
@@ -259,7 +262,7 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); document.r
 
 .topnav{display:flex;align-items:center;gap:2px;min-width:0;overflow-x:auto;scrollbar-width:none;position:relative;z-index:1}
 .topnav::-webkit-scrollbar{display:none}
-.tn{position:relative;display:flex;align-items:center;gap:5px;height:36px;padding:0 10px;flex:none;border-radius:9px;font-size:13.5px;white-space:nowrap;color:var(--topbar-ink-2);transition:background var(--dur),color var(--dur)}
+.tn{position:relative;display:flex;align-items:center;gap:4px;height:36px;padding:0 8px;flex:none;border-radius:9px;font-size:13px;white-space:nowrap;color:var(--topbar-ink-2);transition:background var(--dur),color var(--dur)}
 .tn:hover{background:var(--topbar-chip);color:var(--topbar-ink)}
 .tn.on{background:var(--topbar-chip-hover);color:var(--topbar-ink);font-weight:600;box-shadow:inset 0 0 0 1px var(--topbar-chip-line)}
 .tn.on::after{content:"";position:absolute;left:12px;right:12px;bottom:-11px;height:3px;border-radius:3px 3px 0 0;background:var(--badge-bg)}

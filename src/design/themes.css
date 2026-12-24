@@ -3,6 +3,56 @@
  * 扩展：政务端庄（blue）、珍珠玻璃（pearl）、晴蓝云智（cloud）、翠松玉青（jade）、星曜深色（dark）
  * 业务语义红线：风险分级红/橙/黄（--risk-*）与公文红头在浅色主题下保持一致，深色主题保持高对比可读。 */
 
+/* ── 0. 青黛玉瓷 · 清风廉韵（与 #/solemn 执纪监督指挥中心同源高雅配色） ── */
+:root[data-theme="celadon"] {
+  --red:#163C3D;--red-600:#113031;--red-700:#0D2425;--red-50:#E7F0F0;--red-25:#F3F8F8;--red-line:rgba(22,60,61,.24);
+  --cream:#F2F6F6;--cream-2:#E6EFEF;--gold:#B68936;--gold-soft:#F7F0DF;--gold-line:rgba(182,137,54,.38);
+  --text:#1B2C2D;--text-2:#4B6162;--text-3:#6B8182;--text-4:#7D9293;
+  --bg:#EAEFF0;
+  --bg-image:radial-gradient(1100px 560px at 88% -8%,rgba(223,192,125,.14),transparent 58%),radial-gradient(880px 460px at -6% 106%,rgba(22,60,61,.06),transparent 58%);
+  --surface:#FAFCFC;--surface-2:#EEF4F4;--surface-3:#E4EDED;
+  --line:rgba(22,60,61,.13);--line-2:rgba(22,60,61,.22);
+  --card-bg:#FAFCFC;--card-border:rgba(22,60,61,.14);--card-edge:inset 0 1px 0 rgba(255,255,255,.92);
+  --accent-dot:#AE1922;--accent-dot-soft:rgba(174,25,34,.16);
+  --table-head-rule:1.5px solid #163C3D;--grain-opacity:.015;
+  --cta-bg:radial-gradient(circle at 14% 50%,rgba(223,192,125,.14) 0%,transparent 42%),linear-gradient(105deg,#163C3D 0%,#1E4D4E 56%,#163C3D 100%);
+  --cta-ink:#F2F7F6;--cta-muted:#A7C7C3;--cta-border:rgba(182,137,54,.55);
+  --ok:#187552;--ok-bg:#E8F5EF;--ok-line:rgba(24,117,82,.26);
+  --info:#163C3D;--info-bg:#E7F0F0;
+  --ai:#163C3D;--ai-bg:#E9F3F2;--ai-line:rgba(22,60,61,.26);
+  --shadow-1:0 2px 10px rgba(22,60,61,.06);
+  --shadow-2:0 10px 28px rgba(22,60,61,.14);
+  --shadow-red:0 4px 14px rgba(22,60,61,.22);
+  --r-xs:4px;--r-sm:6px;--r-md:8px;--r-lg:10px;
+  --focus:#163C3D;
+  --on-brand:#FFF8EB;--brand-accent-ink:#DFC07D;
+  --brand-grad:linear-gradient(135deg,#C41C26 0%,#94111A 100%);
+  --accent-ink:#163C3D;--accent-ink-2:#102D2E;--soft-hover:#E2ECEC;
+  --scrim:rgba(16,32,34,.46);--toast-bg:#163C3D;--stop-bg:#163C3D;
+  --topbar-bg:radial-gradient(circle at 14% 50%,rgba(223,192,125,.14) 0%,transparent 40%),repeating-linear-gradient(125deg,rgba(255,255,255,.022) 0 14px,transparent 14px 28px),linear-gradient(105deg,#163C3D 0%,#1E4D4E 55%,#163C3D 100%);
+  --topbar-glow:none;
+  --topbar-rim:linear-gradient(90deg,#B68936 0%,#DFC07D 50%,#B68936 100%);
+  --topbar-ink:#F2F7F6;--topbar-ink-2:#CDE0DE;
+  --topbar-shadow:0 3px 16px rgba(16,44,45,.18);
+  --topbar-chip:rgba(255,255,255,.10);--topbar-chip-hover:rgba(255,255,255,.18);--topbar-chip-line:rgba(223,192,125,.42);--topbar-kbd:rgba(255,255,255,.14);
+  --ai-btn-bg:linear-gradient(180deg,rgba(255,255,255,.16),rgba(255,255,255,.08));--ai-btn-ink:#F0D395;--ai-btn-shadow:inset 0 0 0 1px rgba(236,204,136,.52);
+  --badge-bg:#AE1922;--badge-ink:#FFF8EB;--avatar-bg:#F3EFE4;
+  --mark-fill:linear-gradient(145deg,#BD1822,#7E0C14);--mark-rim:rgba(240,211,149,.88);--mark-shield:#FFF6E0;
+  --nav-bg:linear-gradient(180deg,#FAFCFC 0%,#EEF4F4 100%);
+  --hero-bg:linear-gradient(110deg,#EEF4F4 0%,#FAFCFC 55%,#E8F1F1 100%);--hero-ring:rgba(22,60,61,.06);
+  --panel-head:linear-gradient(120deg,#EEF4F4,#E6EFEF);
+  --chart-1:#AE1922;--chart-2:#163C3D;
+  --map-stage-bg:radial-gradient(ellipse 72% 66% at 50% 48%,#F7FAFA 0%,#E8EFEF 60%,#DAE4E5 100%);
+  --map-grid-dot:rgba(22,60,61,.12);
+  --map-base:#163C3D;--map-edge:#1E4D4E;--map-dots:#CEDBDB;
+  --map-water:#5FA7C6;--map-road:#9BB4B5;
+  --map-none-1:#FAFCFC;--map-none-2:#E8F0F0;--map-none-side:#B8C9CA;--map-none-ink:#2E4546;
+  --map-hud-bg:rgba(250,252,252,.94);--map-hud-border:rgba(22,60,61,.18);--map-hud-ink:#1B2C2D;
+  --ck-frame:#EAEFF0;--ck-stage-bg:#E2E9EA;--ck-panel:linear-gradient(180deg,rgba(250,252,252,.96),rgba(238,244,244,.94));
+  --ck-panel-solid:#FAFCFC;--ck-border:rgba(22,60,61,.16);--ck-plaque-start:#163C3D;--ck-plaque-end:#1E4D4E;--ck-plaque-rim:rgba(223,192,125,.7);
+  --wm-ink:#284647;
+}
+
 /* ── 1. 政务端庄（政务蓝 civic-trust） ──────────────────────────────── */
 :root[data-theme="blue"] {
   --red:#1A56B8;--red-600:#154A9F;--red-700:#0F3D86;--red-50:#E8F0FB;--red-25:#F4F8FD;--red-line:#C3D5F0;

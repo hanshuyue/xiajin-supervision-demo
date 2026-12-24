@@ -3,6 +3,7 @@ import { defineStore } from 'pinia'
 import type { AuditEntry, DirectiveRecord, ModuleKey, RoleKey, UrgeRecord, VerifyTask } from '@/types'
 import { roles, canDo } from '@/app/permissions'
 import { nowText, persisted, resetAll, today, uid } from './persist'
+import { addDays } from '@/engines/deadline'
 import { seedTasks, seedAudit } from '@/mock/system'
 import { showCode } from '@/app/code'
 import { registerSearch } from '@/app/search'
@@ -109,6 +110,15 @@ export const useSystemStore = defineStore('system', () => {
     task.escalatedTo = target
     log(task.module, '流转', task.id, `核查任务后续处置流转至「${target}」`)
   }
+  function extendTaskDeadline(id: string, days = 7) {
+    const task = tasks.value.find(t => t.id === id)
+    if (!task || task.status === '已完成') return
+    const base = task.deadline < today() ? today() : task.deadline
+    const next = addDays(base, days)
+    task.deadline = next
+    log(task.module, '流转', task.id, `经审批同意核查期限延长 ${days} 日，新限期 ${next}`)
+    return next
+  }
   const overdue = computed(() => tasks.value.filter(t => t.status === '处理中' && t.deadline < today()))
   function setRole(next: RoleKey) {
     const prevName = roles[role.value].name
@@ -118,7 +128,7 @@ export const useSystemStore = defineStore('system', () => {
   function reset() { resetAll(); log('system', '重置', '业务数据', '恢复初始样例数据', '管理员') }
   return {
     role, audit, tasks, urges, directives, user, log, can,
-    taskFor, createTask, completeTask, escalateTask,
+    taskFor, createTask, completeTask, escalateTask, extendTaskDeadline,
     urgeTarget, addDirective, replyDirective, urgeOf, directivesFor,
     overdue, setRole, reset,
   }

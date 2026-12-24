@@ -7,7 +7,7 @@ export function validateLoginSettings(input: unknown): CollectionLoginSettings {
   const result = {} as CollectionLoginSettings
   for (const { key, name } of collectionPlatforms) {
     // Upgrade existing three-platform settings without losing their chosen methods/timeouts.
-    const value = key === 'xhs' && !Object.prototype.hasOwnProperty.call(settings, key) ? defaultLoginSettings.xhs : settings[key]
+    const value = settings[key] || defaultLoginSettings[key]
     if (!value || !['qrcode', 'manual'].includes(value.method) || ![300, 600, 900].includes(value.timeoutSeconds) || typeof value.reuseSession !== 'boolean') throw new Error(`${name}登录设置无效，请选择登录方式和 5、10 或 15 分钟等待时间`)
     result[key] = { method: value.method, timeoutSeconds: value.timeoutSeconds, reuseSession: value.reuseSession }
   }
@@ -17,7 +17,7 @@ export function validateLoginSettings(input: unknown): CollectionLoginSettings {
 export function validateCollectionConfig(input: unknown): CollectionConfig {
   const c = input as CollectionConfig | null
   if (!c || !Array.isArray(c.platforms) || !c.platforms.length || c.platforms.length > collectionPlatforms.length ||
-    c.platforms.some(p => !collectionPlatforms.some(x => x.key === p))) throw new Error('请选择抖音、微博、贴吧或小红书')
+    c.platforms.some(p => !collectionPlatforms.some(x => x.key === p))) throw new Error('请选择抖音、微博或贴吧')
   if (!Array.isArray(c.keywords) || !c.keywords.length || c.keywords.length > 100 ||
     c.keywords.some(k => typeof k !== 'string' || !k.trim() || k.trim().startsWith('-') || k.length > 60 || /[,，\r\n\x00]/.test(k))) throw new Error('请填写 1–100 个关键词，每个不超过 60 字，不能以短横线开头')
   if (!Number.isInteger(c.maxNotes) || c.maxNotes < 0 || c.maxNotes > 100000) throw new Error('每个关键词的正文上限须为 0（不限）或 1–100000 的整数')

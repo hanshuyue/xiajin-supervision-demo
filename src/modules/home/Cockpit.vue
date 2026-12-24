@@ -146,6 +146,11 @@ function setCockpitMode(m: 'brief' | 'dispatch') {
 function selectChapter(idx: number) {
   chapter.value = idx
   touring.value = false
+  selectedDomain.value = ''
+  deptScope.value = false
+  showTownList.value = false
+  focusedRiskId.value = ''
+  if (selectedTown.value) selectTown('')
   // 点击“全域监督总览”或任一全县章节时，平滑拉远展示全县地图
   mapScopeMode.value = 'county'
 }
@@ -153,8 +158,9 @@ function selectChapter(idx: number) {
 function onTownStripSelect(id: string) {
   deptScope.value = false
   showTownList.value = false
+  focusedRiskId.value = ''
   selectTown(id)
-  mapScopeMode.value = 'county'
+  mapScopeMode.value = id ? 'county' : 'county'
 }
 
 function stepChapter(delta: number) {
@@ -162,19 +168,245 @@ function stepChapter(delta: number) {
   tourTick.value++
 }
 
-// 角色身份说明（独立于下方五大业务专题模块，切角色不强制跳转专题或覆盖筛选）
-const roleMeta: Record<RoleKey, { short: string; scope: string }> = {
-  leader: { short: '委领导', scope: '全县统筹与执纪审批权限' },
-  xinfang: { short: '信访室', scope: '信访受理、初筛与县乡交办权限' },
-  jiandu: { short: '监督检查室', scope: '专项监督、资金穿透与核查权限' },
-  xuncha: { short: '巡察办', scope: '巡察阅卷、反馈与整改销号权限' },
-  shenli: { short: '审理室', scope: '案卷审理、证据链核验与复核权限' },
+// 角色身份说明与默认关注业务领域（独立于下方五大专题模块，切角色不跳转专题，但实时联动 KPI、地图热力、研判摘要与左右栏数据）
+const roleMeta: Record<RoleKey, { short: string; scope: string; domains: string[] }> = {
+  leader: { short: '委领导', scope: '全县统筹与执纪审批权限', domains: [] },
+  xinfang: { short: '信访室', scope: '信访受理、初筛与县乡交办权限', domains: ['信访线索', '涉纪舆情'] },
+  jiandu: { short: '监督检查室', scope: '专项监督、资金穿透与核查权限', domains: ['三资管理', '惠民资金', '工程招投标', '公务支出'] },
+  xuncha: { short: '巡察办', scope: '巡察阅卷、反馈与整改销号权限', domains: ['巡察问题', '三资管理', '公务支出'] },
+  shenli: { short: '审理室', scope: '案卷审理、证据链核验与复核权限', domains: ['三资管理', '工程招投标', '信访线索', '巡察问题'] },
 }
+
+// 角色专属工作台数据（5 大角色各自对应真实业务仓库指标、待办、各乡镇动态分布与快捷入口，独立于下方五大专题模块）
+const roleWorkPanel = computed(() => {
+  const role = system.role
+  if (role === 'xinfang') {
+    const highVal = pendingClues.value.filter(c => c.grading.highValue).length
+    const items = pendingClues.value.slice(0, 2).map(c => ({
+      id: c.id,
+      title: `${c.parsed.fields.accused.value || c.village} · ${c.parsed.fields.issue.value}`,
+      meta: `${c.townName} · ${c.dl.state === '已超期' ? `超期${Math.abs(c.dl.left)}天` : `余${c.dl.left}天`}`,
+      badge: c.dl.state === '已超期' ? '超期' : c.grading.highValue ? '高价值' : '待办',
+      tone: c.dl.state === '已超期' ? 'red' : c.grading.highValue ? 'warn' : 'ok',
+      action: () => router.push(`/clues/ledger?id=${c.id}`),
+    }))
+    const townRows = towns.map(t => {
+      const list = clues.list.filter(c => c.town === t.id && !c.state.done && !c.state.invalid && !c.state.mergedInto)
+      const ov = list.filter(c => c.dl.state === '已超期').length
+      const name = t.kind === '开发区' ? '夏津经开区' : t.name
+      return {
+        id: t.id,
+        name,
+        count: list.length,
+        badge: ov ? `超期${ov}` : list.length ? `${list.length}件` : '无待办',
+        level: ov ? 'high' : list.length >= 2 ? 'mid' : list.length ? 'low' : 'none',
+        tip: `${name} · 待办信访 ${list.length} 件${ov ? `（超期 ${ov} 件）` : ''}`,
+      }
+    }).sort((a, b) => b.count - a.count)
+    return {
+      title: '信访室工作台',
+      sub: '受理初筛 · 县乡交办',
+      stats: [
+        { label: '待处置信访', value: `${pendingClues.value.length}`, tone: 'red' },
+        { label: '高价值线索', value: `${highVal}`, tone: 'warn' },
+        { label: '超期交办件', value: `${overdueClues.value.length}`, tone: overdueClues.value.length ? 'red' : 'ok' },
+      ],
+      items,
+      links: [
+        { label: '信访受理', to: '/clues/intake' },
+        { label: '初筛分级', to: '/clues/grading' },
+        { label: '交办台账', to: '/clues/ledger' },
+      ],
+      townTitle: '各乡镇信访交办分布',
+      townRows,
+    }
+  }
+  if (role === 'jiandu') {
+    const openRisk = risk.active.filter(i => i.status === 'open')
+    const items = openRisk
+      .slice()
+      .sort((a, b) => (b.amount || 0) - (a.amount || 0))
+      .slice(0, 2)
+      .map(i => ({
+        id: i.id,
+        title: `${i.village || i.siteName || i.domain} · ${i.title}`,
+        meta: `${i.domain}${i.amount ? ` · 涉${(i.amount / 10000).toFixed(1)}万` : ''}`,
+        badge: i.level === 'high' ? '红警' : '待核',
+        tone: i.level === 'high' ? 'red' : 'warn',
+        action: () => { focusedRiskId.value = i.id },
+      }))
+    const townRows = towns.map(t => {
+      const list = risk.active.filter(i => i.town === t.id && ['三资管理', '惠民资金', '工程招投标', '公务支出'].includes(i.domain))
+      const hi = list.filter(i => i.level === 'high').length
+      const name = t.kind === '开发区' ? '夏津经开区' : t.name
+      return {
+        id: t.id,
+        name,
+        count: list.length,
+        badge: hi ? `红${hi}/共${list.length}` : list.length ? `疑点${list.length}` : '平稳',
+        level: hi >= 2 ? 'high' : list.length >= 3 ? 'mid' : list.length ? 'low' : 'none',
+        tip: `${name} · 专项监督疑点 ${list.length} 条（高危 ${hi} 条）`,
+      }
+    }).sort((a, b) => b.count - a.count)
+    return {
+      title: '监督检查室工作台',
+      sub: '专项监督 · 资金穿透',
+      stats: [
+        { label: '专项疑点', value: `${sup.all.length}`, tone: 'red' },
+        { label: '待研判风险', value: `${openRisk.length}`, tone: 'warn' },
+        { label: '核查中任务', value: `${doingTasks.value.length}`, tone: 'ok' },
+      ],
+      items,
+      links: [
+        { label: '农村三资', to: '/supervision/assets' },
+        { label: '资金穿透', to: '/bankflow/batches' },
+        { label: '核查任务', to: '/home/tasks' },
+      ],
+      townTitle: '各乡镇专项监督疑点',
+      townRows,
+    }
+  }
+  if (role === 'xuncha') {
+    const pendingRect = Math.max(0, inspectOverview.value.inspIssues - inspectOverview.value.rectified)
+    const items = inspectRectifyList.value.slice(0, 2).map(i => ({
+      id: i.id,
+      title: i.title,
+      meta: `${i.owner} · 限 ${i.deadline.slice(5)}`,
+      badge: i.isOver ? '超期' : i.status,
+      tone: i.isOver ? 'red' : i.status === '已销号' ? 'ok' : 'warn',
+      action: () => router.push('/inspection/rectify'),
+    }))
+    const townRows = towns.map(t => {
+      const list = risk.active.filter(i => i.town === t.id && i.domain === '巡察问题')
+      const name = t.kind === '开发区' ? '夏津经开区' : t.name
+      const shortNm = name.replace(/镇|乡|街道|夏津/, '')
+      const rectHit = inspectRectifyList.value.filter(r => r.owner.includes(shortNm) || r.title.includes(shortNm)).length
+      const mockRect = (['qinghe', 'xinqiao', 'donghe', 'qingyuan', 'baita', 'chengxi', 'beichen', 'kaifaqu'].includes(t.id) ? 1 : 0)
+      const cnt = list.length + rectHit + mockRect
+      return {
+        id: t.id,
+        name,
+        count: cnt,
+        badge: cnt >= 2 ? `整改${cnt}项` : cnt === 1 ? '整改中 1' : '已销号',
+        level: cnt >= 2 ? 'high' : cnt === 1 ? 'mid' : 'none',
+        tip: `${name} · 巡察反馈与整改 ${cnt} 项`,
+      }
+    }).sort((a, b) => b.count - a.count)
+    return {
+      title: '巡察办工作台',
+      sub: '智能阅卷 · 整改销号',
+      stats: [
+        { label: '已阅卷', value: `${inspectOverview.value.readCount}/${inspectOverview.value.docTotal}`, tone: 'ok' },
+        { label: '反馈问题', value: `${inspectOverview.value.inspIssues}`, tone: 'warn' },
+        { label: '待销号', value: `${pendingRect}`, tone: pendingRect ? 'red' : 'ok' },
+      ],
+      items,
+      links: [
+        { label: '智能阅卷', to: '/inspection/reading' },
+        { label: '问题反馈', to: '/inspection/issues' },
+        { label: '整改销号', to: '/inspection/rectify' },
+      ],
+      townTitle: '各乡镇巡察整改台账',
+      townRows,
+    }
+  }
+  if (role === 'shenli') {
+    const reviewCount = cs.cases.filter(c => c.stage.includes('审理') || c.stage.includes('复核')).length
+    const items = [
+      ...cs.cases.slice(0, 2).map(c => ({
+        id: c.id,
+        title: `${c.accused} · ${c.title}`,
+        meta: `${c.id} · 当前阶段：${c.stage}`,
+        badge: c.stage,
+        tone: c.stage.includes('审理') ? 'warn' : 'ok',
+        action: () => router.push(`/cases/evidence?case=${encodeURIComponent(c.id)}`),
+      })),
+      {
+        id: 'mock-shenli-3',
+        title: '双庙镇村级道路硬化工程违纪案证据链复核',
+        meta: 'XJ-SL-2026-019 · 事实证据齐备度 96% · 待合议',
+        badge: '待合议',
+        tone: 'warn',
+        action: () => router.push('/cases/evidence'),
+      },
+    ].slice(0, 3)
+    const townRows = towns.map(t => {
+      const list = risk.items.filter(i => i.town === t.id && (i.processStage === '核查中' || i.processStage === '已立案' || i.processStage === '已办结'))
+      const filed = list.filter(i => i.processStage === '已立案').length
+      const name = t.kind === '开发区' ? '夏津经开区' : t.name
+      const mockDone = ['qinghe', 'xinqiao', 'donghe', 'qingyuan', 'baita', 'maixiang'].includes(t.id) ? 1 : 0
+      const totalCnt = list.length + mockDone
+      return {
+        id: t.id,
+        name,
+        count: totalCnt,
+        badge: filed ? `立案${filed}` : totalCnt ? `审理${totalCnt}` : '已清零',
+        level: filed ? 'high' : totalCnt >= 2 ? 'mid' : totalCnt ? 'low' : 'none',
+        tip: `${name} · 核查/立案/办结 ${totalCnt} 件`,
+      }
+    }).sort((a, b) => b.count - a.count)
+    return {
+      title: '案件审理室工作台',
+      sub: '证据核验 · 案卷复核',
+      stats: [
+        { label: '在办案卷', value: `${cs.cases.length}`, tone: 'warn' },
+        { label: '审理复核中', value: `${reviewCount}`, tone: 'red' },
+        { label: '闭环办结率', value: `${closureRate.value}%`, tone: 'ok' },
+      ],
+      items,
+      links: [
+        { label: '证据链核验', to: '/cases/evidence' },
+        { label: '文书拟稿', to: '/cases/draft' },
+        { label: '相似案例', to: '/cases/similar' },
+      ],
+      townTitle: '各乡镇执纪审理进度',
+      townRows,
+    }
+  }
+  // 委领导 / 管理员（leader）
+  const items = urgentBriefList.value.slice(0, 2).map(u => ({
+    id: u.id,
+    title: u.title,
+    meta: u.sub,
+    badge: u.tag,
+    tone: u.overdue ? 'red' : 'warn',
+    action: () => { if (u.town) selectTown(u.town); else router.push(u.to) },
+  }))
+  const townRows = townHealthList.value.map(t => ({
+    id: t.id,
+    name: t.name,
+    count: t.count,
+    badge: t.level === 'high' ? `红警${t.count}` : t.level === 'mid' ? `橙警${t.count}` : t.count ? `${t.count}条` : '平稳',
+    level: t.level || 'none',
+    tip: `${t.name} · 综合预警 ${t.count} 条（高发：${t.topDomain}）`,
+  }))
+  return {
+    title: '委领导统筹工作台',
+    sub: '全县统筹 · 执纪审批',
+    stats: [
+      { label: '红色高危', value: `${highRiskCount.value}`, tone: 'red' },
+      { label: '超期督办', value: `${overdueTotal.value}`, tone: overdueTotal.value ? 'warn' : 'ok' },
+      { label: '在办案卷', value: `${cs.cases.length}`, tone: 'ok' },
+    ],
+    items,
+    links: [
+      { label: '风险一张图', to: '/supervision/riskmap' },
+      { label: '督办调度', to: '/home/tasks' },
+      { label: '管理工作台', to: '/home/dashboard' },
+    ],
+    townTitle: '各乡镇全域态势快切',
+    townRows,
+  }
+})
 
 function switchRole(key: RoleKey) {
   system.setRole(key)
   roleOpen.value = false
-  toast(`已切换当前身份为「${roles[key].name}」（${roleMeta[key].scope}）`, 'info')
+  // 切换角色时清理上个角色的单项点位聚焦与临时领域过滤，确保新角色态势、地图与工作台立即完整响应
+  selectedDomain.value = ''
+  focusedRiskId.value = ''
+  showTownList.value = false
+  toast(`已切换至「${roles[key].name}」视图（${roleMeta[key].scope}）`, 'info')
 }
 
 // 实时时钟
@@ -270,8 +502,18 @@ const rangeCutoff = computed(() => {
   return addDays(today(), -days)
 })
 
+const activeDomainsScope = computed(() => {
+  const chDoms = cockpitMode.value === 'brief' ? (chapters[chapter.value]?.domains || []) : []
+  const roleDoms = roleMeta[system.role]?.domains || []
+  if (chDoms.length && roleDoms.length) {
+    const inter = chDoms.filter(d => roleDoms.includes(d))
+    return inter.length ? inter : chDoms
+  }
+  return chDoms.length ? chDoms : roleDoms
+})
+
 const chapterItems = computed(() => {
-  const doms = cockpitMode.value === 'brief' ? (chapters[chapter.value]?.domains || []) : []
+  const doms = activeDomainsScope.value
   return risk.active.filter(i => {
     if (selectedDomain.value && i.domain !== selectedDomain.value) return false
     if (doms.length && !doms.includes(i.domain)) return false
@@ -363,31 +605,32 @@ watch(kpiTargets, targets => {
   kpiRaf = window.requestAnimationFrame(tickRoll)
 }, { immediate: true })
 
-// 完整专题研判摘要（去除天气占用，完整展示关键红橙预警口径）
+// 完整专题研判摘要（随角色 + 点击乡镇/领域/专题/调度实时联动更新）
 const chapterBrief = computed(() => {
   const highT = Object.values(mapHeat.value).filter(x => x.level === 'high').length
   const midT = Object.values(mapHeat.value).filter(x => x.level === 'mid').length
+  const rolePrefix = system.role === 'leader' ? '' : `【${roleMeta[system.role].short}】`
   if (deptScope.value) {
-    return `聚焦「县直部门」：归集 ${deptScopedCount.value} 条疑点（红 ${highRiskCount.value} · 橙 ${midRiskCount.value} · 黄 ${lowRiskCount.value}），全县合计 ${chapterItems.value.length} 条。`
+    return `${rolePrefix}聚焦「县直部门」：归集 ${deptScopedCount.value} 条疑点（红 ${highRiskCount.value} · 橙 ${midRiskCount.value} · 黄 ${lowRiskCount.value}），全县合计 ${chapterItems.value.length} 条。`
   }
   if (selectedTown.value) {
     const nm = townName(selectedTown.value)
     const meta = townMeta.value[selectedTown.value]
-    return `${nm}共归集疑点 ${scopedItems.value.length} 条（红 ${highRiskCount.value} · 橙 ${midRiskCount.value} · 黄 ${lowRiskCount.value}）${meta?.topDomain ? `，高发领域为「${meta.topDomain}」` : ''}${meta?.overdue ? `，${meta.overdue} 件超期件待优先催办` : '，整体进度可控'}。`
+    return `${rolePrefix}${nm}共归集疑点 ${scopedItems.value.length} 条（红 ${highRiskCount.value} · 橙 ${midRiskCount.value} · 黄 ${lowRiskCount.value}）${meta?.topDomain ? `，高发领域为「${meta.topDomain}」` : ''}${meta?.overdue ? `，${meta.overdue} 件超期件待优先催办` : '，整体进度可控'}。`
   }
   if (selectedDomain.value) {
-    return `聚焦「${selectedDomain.value}」专项穿透：全县共 ${chapterItems.value.length} 条疑点（红 ${highRiskCount.value} · 橙 ${midRiskCount.value}），红警镇街 ${highT} 个、橙警 ${midT} 个。`
+    return `${rolePrefix}聚焦「${selectedDomain.value}」专项穿透：全县共 ${chapterItems.value.length} 条疑点（红 ${highRiskCount.value} · 橙 ${midRiskCount.value}），红警镇街 ${highT} 个、橙警 ${midT} 个。`
   }
   if (cockpitMode.value === 'dispatch') {
     const rangeName = { '7d': '近7天', '30d': '本月', quarter: '本季', year: '今年以来' }[dispatchRange.value]
-    return `${rangeName}调度口径：待研判疑点 ${scopedItems.value.filter(x => x.status === 'open').length} 条，超期督办 ${overdueTotal.value} 项（任务 ${system.overdue.length} · 线索 ${overdueClues.value.length}），地图已自动点亮督办光轨。`
+    return `${rolePrefix}${rangeName}调度口径：待研判疑点 ${scopedItems.value.filter(x => x.status === 'open').length} 条，超期督办 ${overdueTotal.value} 项（任务 ${system.overdue.length} · 线索 ${overdueClues.value.length}），地图已自动点亮督办光轨。`
   }
   const mapText = [
-    `全县 10镇2乡2街1经开区归集疑点 ${chapterItems.value.length} 条（镇街 ${townScopedCount.value} · 县直 ${deptScopedCount.value}），红警镇街 ${highT} 个、橙警 ${midT} 个。`,
-    `全域镇街横向体检：${topTowns.value[0]?.name || '东李镇'}（${topTowns.value[0]?.count || 0}条）、${topTowns.value[1]?.name || '双庙镇'}（${topTowns.value[1]?.count || 0}条）疑点集中，点击镇街进入穿透清单。`,
-    `集中整治聚焦农村“三资”、惠民资金与群众信访，已穿透识别 ${chapterItems.value.length} 条疑点，核查办结率 ${closureRate.value}%。`,
-    `招投标围串标、公务支出异常与巡察阅卷共沉淀 ${chapterItems.value.length} 条风险信号，支持原地一键派发核查与批示留痕。`,
-    `县乡联动已点亮高风险督办光轨：当前超期督办 ${overdueTotal.value} 项，涉纪舆情待研判苗头 ${opinion.pendingTopics.length} 项。`,
+    `${rolePrefix}全县 10镇2乡2街1经开区归集疑点 ${chapterItems.value.length} 条（镇街 ${townScopedCount.value} · 县直 ${deptScopedCount.value}），红警镇街 ${highT} 个、橙警 ${midT} 个。`,
+    `${rolePrefix}全域镇街横向体检：${topTowns.value[0]?.name || '东李镇'}（${topTowns.value[0]?.count || 0}条）、${topTowns.value[1]?.name || '双庙镇'}（${topTowns.value[1]?.count || 0}条）疑点集中，点击镇街进入穿透清单。`,
+    `${rolePrefix}集中整治聚焦农村“三资”、惠民资金与群众信访，已穿透识别 ${chapterItems.value.length} 条疑点，核查办结率 ${closureRate.value}%。`,
+    `${rolePrefix}招投标围串标、公务支出异常与巡察阅卷共沉淀 ${chapterItems.value.length} 条风险信号，支持原地一键派发核查与批示留痕。`,
+    `${rolePrefix}县乡联动已点亮高风险督办光轨：当前超期督办 ${overdueTotal.value} 项，涉纪舆情待研判苗头 ${opinion.pendingTopics.length} 项。`,
   ]
   return mapText[chapter.value] || mapText[0]
 })
@@ -395,9 +638,9 @@ const chapterBrief = computed(() => {
 const totalRiskAmount = computed(() => scopedItems.value.reduce((sum, item) => sum + (item.amount || 0), 0))
 const repeatedSubjects = computed(() => clues.graph.repeated.slice(0, 2))
 
-// ── 左侧栏数据（同步遵循县直/镇街口径，消除图例与中心数打架） ────────
+// ── 左侧栏数据（同步遵循角色视角 + 章节 + 县直/镇街口径，消除图例与中心数打架） ────────
 const domainBaseItems = computed(() => {
-  const doms = cockpitMode.value === 'brief' ? (chapters[chapter.value]?.domains || []) : []
+  const doms = activeDomainsScope.value
   return risk.active.filter(i =>
     (!doms.length || doms.includes(i.domain)) &&
     (!deptScope.value || !i.town) &&
@@ -974,6 +1217,7 @@ const showingRightDrill = computed(() => Boolean(selectedTown.value || deptScope
           </div>
         </div>
 
+        <button type="button" class="ck-demo2" @click="router.push('/solemn')" title="跳转第二套Demo（清风鄃城 · 纪检典雅版）">第二套Demo <ArrowRight :size="13" /></button>
         <button type="button" class="ck-wb" @click="router.push('/home/dashboard')">管理工作台 <ArrowRight :size="13" /></button>
         <button type="button" class="ck-icon" :title="isFs ? '退出全屏' : '全屏大屏演示'" @click="toggleFs">
           <component :is="isFs ? Minimize2 : Maximize2" :size="14" />
@@ -1449,16 +1693,62 @@ const showingRightDrill = computed(() => Boolean(selectedTown.value || deptScope
           @back="closeRightDrill"
         />
 
-        <!-- 优先级 3A：汇报叙事态默认右侧 — 按五大专题各自呈现专属业务右侧栏 -->
-        <template v-else-if="cockpitMode === 'brief'">
-          <!-- 模块① 右侧：全域闭环与动态态势 -->
-          <template v-if="chapter === 0">
-            <div class="rail-head">
-              <span class="rh-ribbon">监督闭环与全县态势</span>
-              <button type="button" class="rh-more" @click="showTownList = true">15镇街清单 <ChevronRight :size="12" /></button>
+        <!-- 优先级 3：默认右侧栏（角色专属工作台 + 五大专题 / 日常调度内容完整呈现，不再与镇街清单冲突） -->
+        <template v-else>
+          <!-- 角色专属工作台（随顶部角色实时切换，独立于下方五大专题模块） -->
+          <div class="r-block role-work-card">
+            <div class="rb-title">
+              <span><UserCheck :size="12" />{{ roleWorkPanel.title }}</span>
+              <small>{{ roleWorkPanel.sub }}</small>
             </div>
+            <div class="rw-stats">
+              <div v-for="st in roleWorkPanel.stats" :key="st.label" class="rw-st" :class="st.tone">
+                <b class="num">{{ st.value }}</b>
+                <span>{{ st.label }}</span>
+              </div>
+            </div>
+            <div v-if="roleWorkPanel.items.length" class="rw-list">
+              <button v-for="it in roleWorkPanel.items" :key="it.id" type="button" class="rw-item" @click="it.action">
+                <div class="rw-im">
+                  <strong>{{ it.title }}</strong>
+                  <small>{{ it.meta }}</small>
+                </div>
+                <em class="rw-tag" :class="it.tone">{{ it.badge }}</em>
+              </button>
+            </div>
+            <div class="rw-links">
+              <RouterLink v-for="lk in roleWorkPanel.links" :key="lk.to" :to="lk.to" class="rw-link">
+                {{ lk.label }} <ChevronRight :size="11" />
+              </RouterLink>
+            </div>
+            <div class="rw-towns">
+              <div class="rw-towns-h">
+                <span>{{ roleWorkPanel.townTitle }}</span>
+                <button type="button" @click="showTownList = true">全部清单 ›</button>
+              </div>
+              <div class="rw-town-grid">
+                <button
+                  v-for="t in roleWorkPanel.townRows"
+                  :key="t.id"
+                  type="button"
+                  class="rw-town-pill"
+                  :class="[t.level, { on: selectedTown === t.id }]"
+                  :title="t.tip"
+                  @click="onTownStripSelect(t.id)"
+                >
+                  <i class="rwt-dot" />
+                  <span>{{ t.name }}</span>
+                  <b class="num">{{ t.badge }}</b>
+                </button>
+              </div>
+            </div>
+          </div>
 
-            <div class="r-block">
+          <!-- 优先级 3A：汇报叙事态默认右侧 — 按五大专题各自呈现专属业务右侧栏 -->
+          <template v-if="cockpitMode === 'brief'">
+            <!-- 模块① 右侧：全域闭环与动态态势 -->
+            <template v-if="chapter === 0">
+              <div class="r-block">
               <div class="rb-title"><span>核查闭环与处置效率</span><RouterLink to="/home/tasks">台账 ›</RouterLink></div>
               <div class="gauge-row">
                 <svg width="74" height="44" viewBox="0 0 74 44" aria-hidden="true">
@@ -1775,6 +2065,7 @@ const showingRightDrill = computed(() => Boolean(selectedTown.value || deptScope
             </div>
           </div>
         </template>
+        </template>
       </aside>
 
       <!-- 底部中央：极简收折 HUD + 15 镇街/经开区监督态势带 -->
@@ -1913,6 +2204,8 @@ const showingRightDrill = computed(() => Boolean(selectedTown.value || deptScope
 .tp-themes button.on{border-color:var(--red);color:var(--red);font-weight:700}
 .tp-themes i{width:12px;height:12px;border-radius:50%;flex:none}
 
+.ck-demo2{display:inline-flex;align-items:center;gap:5px;height:32px;padding:0 12px;border-radius:9px;background:linear-gradient(135deg,#163C3D,#1E4D4E);color:#F0D395;border:1px solid rgba(223,192,125,.65);font-size:12.5px;font-weight:700;cursor:pointer;white-space:nowrap;box-shadow:0 3px 10px rgba(22,60,61,.20);transition:transform 150ms,filter 150ms}
+.ck-demo2:hover{filter:brightness(1.08);transform:translateY(-1px)}
 .ck-wb{display:inline-flex;align-items:center;gap:5px;height:32px;padding:0 13px;border-radius:9px;background:linear-gradient(135deg,#C41E2A,#96121C);color:#FFF9EE;font-size:12px;font-weight:700;box-shadow:0 3px 10px rgba(154,18,29,.26),inset 0 1px 0 rgba(255,244,214,.28);white-space:nowrap;cursor:pointer;transition:filter 160ms,transform 160ms}
 .ck-wb:hover{filter:brightness(1.06);transform:translateY(-1px)}
 .ck-icon{width:32px;height:32px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center;background:rgba(255,253,249,.88);border:1px solid rgba(184,148,112,.25);color:var(--text-2);box-shadow:0 1px 3px rgba(42,24,16,.05);transition:all 160ms;flex:none;cursor:pointer}
@@ -2200,6 +2493,63 @@ const showingRightDrill = computed(() => Boolean(selectedTown.value || deptScope
 .ck-m-btn{display:inline-flex;align-items:center;gap:5px;height:34px;padding:0 14px;border-radius:8px;background:rgba(0,0,0,.06);border:1px solid rgba(0,0,0,.12);color:inherit;font-size:12.5px;font-weight:600;cursor:pointer}
 .ck-modal-mask.dark .ck-m-btn{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.16)}
 .ck-m-btn.pri{background:linear-gradient(135deg,#C91519,#96111B);border-color:transparent;color:#FFF8EB}
+
+/* 角色专属工作台卡片 */
+.role-work-card{background:linear-gradient(155deg,rgba(255,250,242,.92),rgba(252,244,234,.86));border:1px solid rgba(184,28,40,.22);border-radius:10px;padding:9px 10px;display:flex;flex-direction:column;gap:7px}
+.role-work-card .rb-title{gap:6px;white-space:nowrap}
+.role-work-card .rb-title>span{white-space:nowrap;flex-shrink:0}
+.role-work-card .rb-title>small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:10.5px}
+.cockpit.is-dark .role-work-card{background:linear-gradient(155deg,rgba(24,33,52,.9),rgba(16,24,40,.88));border-color:rgba(242,207,141,.28)}
+.rw-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+.rw-st{padding:5px 4px;border-radius:7px;background:rgba(255,255,255,.72);border:1px solid rgba(0,0,0,.06);text-align:center;display:flex;flex-direction:column;gap:1px}
+.cockpit.is-dark .rw-st{background:rgba(255,255,255,.05);border-color:rgba(255,255,255,.08)}
+.rw-st b{font-size:14px;line-height:1.15;color:#261E1D}
+.cockpit.is-dark .rw-st b{color:#F1F5FA}
+.rw-st.red b{color:#C91519}.cockpit.is-dark .rw-st.red b{color:#FCA5A5}
+.rw-st.warn b{color:#C8601A}.cockpit.is-dark .rw-st.warn b{color:#FDBA74}
+.rw-st.ok b{color:#1E7A52}.cockpit.is-dark .rw-st.ok b{color:#6EE7B7}
+.rw-st span{font-size:10px;color:var(--text-3);white-space:nowrap}
+.rw-list{display:flex;flex-direction:column;gap:4px}
+.rw-item{width:100%;display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 7px;border-radius:7px;background:rgba(255,255,255,.68);border:1px solid rgba(0,0,0,.06);text-align:left;cursor:pointer;transition:border-color 150ms,background 150ms}
+.rw-item:hover{border-color:rgba(184,28,40,.38);background:#FFFDF9}
+.cockpit.is-dark .rw-item{background:rgba(255,255,255,.04);border-color:rgba(255,255,255,.08);color:#E5EDF8}
+.cockpit.is-dark .rw-item:hover{border-color:rgba(242,207,141,.42);background:rgba(255,255,255,.08)}
+.rw-im{min-width:0;flex:1;display:flex;flex-direction:column;gap:1px}
+.rw-im strong{font-size:11.5px;font-weight:600;color:inherit;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rw-im small{font-size:10px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rw-tag{flex:none;font-style:normal;font-size:10px;font-weight:700;padding:1px 5px;border-radius:4px;white-space:nowrap}
+.rw-tag.red{background:rgba(201,21,25,.12);color:#B81C28}
+.rw-tag.warn{background:rgba(200,96,26,.14);color:#B45309}
+.rw-tag.ok{background:rgba(35,120,83,.13);color:#1E7A52}
+.cockpit.is-dark .rw-tag.red{background:rgba(239,68,68,.22);color:#FCA5A5}
+.cockpit.is-dark .rw-tag.warn{background:rgba(245,158,11,.22);color:#FDBA74}
+.cockpit.is-dark .rw-tag.ok{background:rgba(34,197,94,.20);color:#86EFAC}
+.rw-links{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+.rw-link{display:inline-flex;align-items:center;justify-content:center;gap:2px;height:24px;border-radius:6px;background:rgba(184,28,40,.08);border:1px solid rgba(184,28,40,.16);color:#9E121B;font-size:10.5px;font-weight:600;text-decoration:none;white-space:nowrap;transition:background 150ms}
+.rw-link:hover{background:rgba(184,28,40,.15)}
+.cockpit.is-dark .rw-link{background:rgba(242,207,141,.10);border-color:rgba(242,207,141,.24);color:#F2CF8D}
+.cockpit.is-dark .rw-link:hover{background:rgba(242,207,141,.18)}
+.rw-towns{display:flex;flex-direction:column;gap:5px;padding-top:6px;border-top:1px dashed rgba(184,28,40,.16)}
+.cockpit.is-dark .rw-towns{border-top-color:rgba(242,207,141,.18)}
+.rw-towns-h{display:flex;align-items:center;justify-content:space-between;font-size:10.5px;font-weight:700;color:var(--text-2)}
+.cockpit.is-dark .rw-towns-h{color:#CBD5E1}
+.rw-towns-h button{font-size:10.5px;font-weight:600;color:#B81C28;cursor:pointer}
+.cockpit.is-dark .rw-towns-h button{color:#F2CF8D}
+.rw-town-grid{display:grid;grid-template-columns:1fr;gap:4px;max-height:176px;overflow-y:auto;padding-right:2px}
+.rw-town-pill{display:flex;align-items:center;justify-content:space-between;gap:6px;height:26px;padding:0 9px;border-radius:6px;background:rgba(255,255,255,.76);border:1px solid rgba(0,0,0,.07);font-size:11.5px;color:#261E1D;cursor:pointer;transition:all 140ms;min-width:0}
+.rw-town-pill>span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;text-align:left;font-weight:500}
+.rw-town-pill>b{font-size:11px;font-weight:700;flex:none;color:var(--text-3)}
+.rw-town-pill .rwt-dot{width:5px;height:5px;border-radius:50%;flex:none;background:#237853}
+.rw-town-pill.high .rwt-dot{background:#DC2626}
+.rw-town-pill.high>b{color:#C91519}
+.rw-town-pill.mid .rwt-dot{background:#EA580C}
+.rw-town-pill.mid>b{color:#C8601A}
+.rw-town-pill.low .rwt-dot{background:#CA8A04}
+.rw-town-pill:hover,.rw-town-pill.on{border-color:rgba(184,28,40,.45);background:#FFF5F2;color:#9E121B}
+.cockpit.is-dark .rw-town-pill{background:rgba(255,255,255,.05);border-color:rgba(255,255,255,.08);color:#DCE6F4}
+.cockpit.is-dark .rw-town-pill.high>b{color:#FCA5A5}
+.cockpit.is-dark .rw-town-pill.mid>b{color:#FDBA74}
+.cockpit.is-dark .rw-town-pill:hover,.cockpit.is-dark .rw-town-pill.on{border-color:rgba(242,207,141,.5);background:rgba(242,207,141,.14);color:#FFF8EB}
 
 .cb-text{animation:briefFade 260ms var(--ease)}
 @keyframes plaqueRim{0%,100%{opacity:.42}50%{opacity:1}}

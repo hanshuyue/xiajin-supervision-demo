@@ -89,7 +89,20 @@ export const useCluesStore = defineStore('clues', () => {
     s.flow.push({ node: `处置方式：${disposition}`, time: s.dispositionAt, actor: system.user, note: note || `依规采取「${disposition}」方式处置` })
     system.log('clues', '确认', id, `线索处置方式定为「${disposition}」${note ? '：' + note : ''}`)
   }
+  function returnForSupplement(id: string, note: string) {
+    const s = ensure(id)
+    if (s.node > 1) s.node = 1
+    s.done = false
+    s.flow.push({ node: '退回补充核查', time: nowText(), actor: system.user, note: note || '核查材料不完整，退回承办单位补充核实' })
+    system.log('clues', '修改', id, note || '退回补充核查材料与谈话笔录')
+  }
+  function submitForApproval(id: string, note: string) {
+    const s = ensure(id)
+    if (s.node < 2) s.node = 2
+    s.flow.push({ node: '提交委领导/审理室终审', time: nowText(), actor: system.user, note: note || '初核完成，按三分离权限提交终审把关' })
+    system.log('clues', '流转', id, note || '提交委领导/审理室终审把关')
+  }
 
   registerSearch(() => list.value.map(c => ({ id: c.id, title: `${c.parsed.fields.accused.value || c.village} · ${c.parsed.fields.issue.value || '信访线索'}`, type: '信访线索', to: `/clues/ledger?id=${c.id}` })))
-  return { records, list, byId, pairs, invalid, graph, register, advance, decidePair, pairDecision, markInvalid, screen, setDisposition, states }
+  return { records, list, byId, pairs, invalid, graph, register, advance, decidePair, pairDecision, markInvalid, screen, setDisposition, returnForSupplement, submitForApproval, states }
 })

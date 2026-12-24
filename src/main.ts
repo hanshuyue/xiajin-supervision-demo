@@ -7,4 +7,11 @@ import { applyTheme } from './app/theme'
 
 applyTheme()
 
-createApp(App).use(createPinia()).use(router).mount('#app')
+const app = createApp(App).use(createPinia()).use(router)
+
+router.isReady()
+  .then(() => app.mount('#app'))
+  .catch(error => {
+    console.error('Unable to load the initial page', error)
+    window.dispatchEvent(new Event('app-startup-error'))
+  })
