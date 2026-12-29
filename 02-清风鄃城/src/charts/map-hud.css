@@ -1,0 +1,203 @@
+/* One dock owns the footprint; basemap and layer controls remain directly visible. */
+:is(.amap-wrap,.sandtable) .hud-bar.map-hud,.ck-map-tools-host .hud-bar.map-hud{display:grid;grid-template-columns:minmax(0,1fr);align-items:end;gap:5px;padding:8px 10px;border:1px solid var(--map-hud-border);border-radius:10px;background:var(--map-hud-bg);box-shadow:0 3px 16px #21111112;pointer-events:none;isolation:isolate}
+.map-hud.hud-bar>.camera-area{display:none}
+.map-hud.hud-bar>.hud-legend{display:flex;flex-direction:row;align-items:center;gap:10px;max-width:100%;padding:0 0 5px;border:0;border-bottom:1px solid var(--map-hud-border);border-radius:0;background:transparent;box-shadow:none;white-space:nowrap;overflow-x:auto;scrollbar-width:thin}
+.map-hud .hud-legend .hl-head,.map-hud .hud-legend .hl-ramp{flex:none;gap:6px;font-size:11px;white-space:nowrap}
+.map-hud.hud-bar>.map-settings-panel{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 8px;min-width:0;margin-left:0;width:100%;padding:0;border:0;background:transparent;box-shadow:none;pointer-events:auto;position:relative;overflow:visible}
+.map-hud .map-settings-row .hc-seg{display:flex;flex:none;gap:4px;width:auto;background:transparent;border:0;padding:0;box-shadow:none}
+.map-hud .map-settings-row .hc-seg button{height:27px;justify-content:flex-start;padding:0 7px;white-space:nowrap;color:var(--map-hud-ink);border:1px solid var(--map-hud-border);border-radius:6px;font-size:12px}
+.map-hud .map-settings-row .hc-seg button.on{color:#fff;background:var(--red);border-color:var(--red)}
+.map-hud .map-settings-row .hl-layers{display:flex;flex:none;gap:4px;padding:0;border:0}
+.map-hud .map-settings-row .hl-layers button{height:27px;min-height:27px;white-space:nowrap;padding:0 4px;background:var(--surface-2);border:1px solid transparent;color:var(--text-3);font-size:11px}
+.map-hud .map-settings-row .hl-layers button.on{background:var(--red-25);border-color:var(--red-line);color:var(--text);font-weight:600}
+.map-hud .map-settings-row .hl-layers button:not(.on) i{background:var(--text-3);opacity:.5}
+.map-navigation-dock{grid-column:2;grid-row:1 / 3;display:flex;gap:4px;padding:0 0 0 6px;border:0;border-left:1px solid var(--map-hud-border);border-radius:0;background:transparent;box-shadow:none}
+.map-hud .map-navigation-dock .map-pan-controls{border:0;border-radius:0;background:transparent;margin:0;padding:0}
+.map-zoom-tools{display:flex;flex-direction:column;justify-content:center;gap:4px;border-left:1px solid var(--map-hud-border);padding-left:4px}
+.map-zoom-tools button{display:grid;place-items:center;width:26px;height:27px;border:1px solid var(--map-hud-border);border-radius:5px;background:var(--surface-2);color:var(--map-hud-ink);font-size:17px}
+.map-zoom-tools button:hover{color:var(--red);border-color:var(--red)}
+.is-dark .hud-bar.map-hud,.ck-dark .hud-bar.map-hud,.hud-bar.map-hud.is-dark{--map-hud-bg:rgba(16,22,36,.94);--map-hud-border:rgba(232,204,154,.26);--map-hud-ink:#EEF4FB;--surface-2:rgba(255,255,255,.08);--red-25:rgba(242,207,141,.22);--red-line:rgba(242,207,141,.52);--text:#F8FAFC;--text-2:#CBD6E6;--text-3:#9FB0C7;color:#EEF4FB}
+.amap-wrap .amap-logo,.amap-wrap .amap-copyright{bottom:10px!important}
+.amap-wrap .amap-copyright{line-height:16px;min-height:16px}
+.amap-wrap .amap-town-pin{background:rgba(255,253,249,.76);border:1px solid rgba(184,28,40,.14);padding:3px 6px;backdrop-filter:blur(4px)}
+.amap-wrap.is-dark .amap-town-pin{background:rgba(18,24,38,.82);border-color:rgba(238,244,251,.18)}
+@media(max-width:760px){.map-hud.hud-bar>.hud-legend{display:none}.map-hud .map-settings-panel{width:100%;justify-content:flex-end}.map-hud .map-popover{right:-30px}}
+
+.map-hud .map-settings-row{grid-column:1;display:flex;align-items:center;gap:7px;min-width:0;overflow-x:auto;scrollbar-width:thin}.map-hud .map-settings-title,.map-hud .map-settings-label{flex:none;width:52px;font-size:11px;white-space:nowrap}.map-hud .map-settings-label{color:var(--text-2)}
+
+.map-hud .map-settings-row{scrollbar-color:var(--line-2) transparent}
+.map-hud .map-settings-row::-webkit-scrollbar{height:3px}
+.map-hud .map-settings-row::-webkit-scrollbar-thumb{background:var(--line-2);border-radius:3px}
+
+/* 驾驶舱极简收折 HUD：常驻一行轻盈胶囊（图例 + 图层/镜头按钮），释放近 90px 地图视野 */
+:is(.amap-wrap,.sandtable) .hud-bar.map-hud.is-compact-hud,.ck-map-tools-host .hud-bar.map-hud.is-compact-hud{
+  position:relative;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  padding:4px 8px;
+  border-radius:10px;
+  background:color-mix(in srgb,var(--map-hud-bg) 88%,transparent);
+  backdrop-filter:blur(12px);
+  -webkit-backdrop-filter:blur(12px);
+  pointer-events:auto;
+  overflow:visible;
+}
+.hud-bar.map-hud.is-compact-hud>.hud-legend{
+  padding:0;
+  border-bottom:0;
+  gap:8px;
+  flex:1;
+  min-width:0;
+  overflow:hidden;
+  scrollbar-width:none;
+}
+.hud-bar.map-hud.is-compact-hud>.hud-legend::-webkit-scrollbar{display:none}
+.hud-bar.map-hud.is-compact-hud .hl-head,.hud-bar.map-hud.is-compact-hud .hl-ramp{gap:6px;font-size:11px;flex:none}
+.hud-bar.map-hud .hl-counts em{font-style:normal}
+.hud-bar.map-hud .hl-counts .hl-short{display:none;align-items:center;gap:5px}
+.hud-bar.map-hud .hl-counts .hl-short i{display:inline-block;width:7px;height:7px;border-radius:2px;margin-right:2px;vertical-align:-1px}
+.hud-bar.map-hud .hl-counts .hl-short i.h{background:#C91519}
+.hud-bar.map-hud .hl-counts .hl-short i.m{background:#DF792B}
+.hud-bar.map-hud.is-compact-hud .hl-counts .hl-full{display:none}
+.hud-bar.map-hud.is-compact-hud .hl-counts .hl-short{display:inline-flex}
+@media(max-width:1280px){
+  .hud-bar.map-hud.is-compact-hud .hl-ramp{display:none}
+}
+@media(max-width:1080px){
+  .hud-bar.map-hud.is-compact-hud .hl-head strong{display:none}
+}
+.hud-bar.map-hud.is-compact-hud .hud-compact-bar{
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  flex:none;
+}
+.hud-bar.map-hud.is-compact-hud .hc-pill{
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  height:26px;
+  padding:0 10px;
+  border-radius:6px;
+  background:var(--surface-2);
+  border:1px solid var(--map-hud-border);
+  color:var(--map-hud-ink);
+  font-size:11.5px;
+  font-weight:600;
+  white-space:nowrap;
+  cursor:pointer;
+  transition:all 150ms;
+}
+.hud-bar.map-hud.is-compact-hud .hc-pill:hover,
+.hud-bar.map-hud.is-compact-hud .hc-pill.on{
+  background:var(--red);
+  border-color:var(--red);
+  color:#FFF8EB;
+}
+.hud-bar.map-hud.is-compact-hud .hc-mini-nav{
+  display:inline-flex;
+  align-items:center;
+  gap:2px;
+  padding:2px;
+  border-radius:7px;
+  background:var(--surface-2);
+  border:1px solid var(--map-hud-border);
+}
+.hud-bar.map-hud.is-compact-hud .hc-mini-nav button{
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:3px;
+  height:22px;
+  min-width:22px;
+  padding:0 5px;
+  border-radius:5px;
+  color:var(--map-hud-ink);
+  font-size:11px;
+  font-weight:600;
+  cursor:pointer;
+  transition:all 140ms;
+}
+.hud-bar.map-hud.is-compact-hud .hc-mini-nav button:hover,
+.hud-bar.map-hud.is-compact-hud .hc-mini-nav button.on{
+  background:var(--red-25);
+  color:var(--red);
+}
+.ck-dark .hud-bar.map-hud.is-compact-hud .hc-mini-nav button:hover,
+.ck-dark .hud-bar.map-hud.is-compact-hud .hc-mini-nav button.on,
+.is-dark .hud-bar.map-hud.is-compact-hud .hc-mini-nav button:hover,
+.is-dark .hud-bar.map-hud.is-compact-hud .hc-mini-nav button.on{
+  background:rgba(242,207,141,.18);
+  color:#F2CF8D;
+}
+.hud-bar.map-hud.is-compact-hud>.map-settings-panel{
+  position:absolute;
+  right:0;
+  bottom:calc(100% + 8px);
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:8px;
+  width:min(452px,calc(100vw - 32px));
+  padding:11px 12px;
+  border-radius:11px;
+  background:var(--map-hud-bg);
+  border:1px solid var(--map-hud-border);
+  box-shadow:0 14px 36px rgba(20,12,12,.22);
+  backdrop-filter:blur(14px);
+  -webkit-backdrop-filter:blur(14px);
+  z-index:45;
+}
+.hud-bar.map-hud.is-compact-hud>.map-settings-panel .map-settings-row{
+  align-items:flex-start;
+  overflow-x:visible;
+}
+.hud-bar.map-hud.is-compact-hud>.map-settings-panel .map-settings-title,
+.hud-bar.map-hud.is-compact-hud>.map-settings-panel .map-settings-label{
+  padding-top:5px;
+}
+.hud-bar.map-hud.is-compact-hud>.map-settings-panel .hc-seg{
+  flex:1;
+  flex-wrap:wrap;
+  gap:4px;
+}
+.hud-bar.map-hud.is-compact-hud>.map-settings-panel .hc-seg button{
+  height:26px;
+  padding:0 9px;
+  font-size:11.5px;
+}
+.hud-bar.map-hud.is-compact-hud>.map-settings-panel .hl-layers{
+  flex:1;
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:4px;
+}
+.hud-bar.map-hud.is-compact-hud>.map-settings-panel .hl-layers button{
+  height:26px;
+  min-height:26px;
+  padding:0 5px;
+  justify-content:center;
+  font-size:11px;
+}
+.hud-bar.map-hud.is-compact-hud>.map-settings-panel .map-navigation-dock{
+  grid-column:1;
+  grid-row:auto;
+  align-items:center;
+  justify-content:space-between;
+  padding:7px 0 0;
+  border-left:0;
+  border-top:1px solid var(--map-hud-border);
+}
+.hud-bar.map-hud.is-compact-hud>.map-settings-panel .map-zoom-tools{
+  flex-direction:row;
+  border-left:0;
+  padding-left:0;
+}
+.ck-dark .hud-bar.map-hud.is-compact-hud>.map-settings-panel,
+.is-dark .hud-bar.map-hud.is-compact-hud>.map-settings-panel,
+.hud-bar.map-hud.is-dark.is-compact-hud>.map-settings-panel{
+  background:rgba(14,20,34,.97);
+  border-color:rgba(242,207,141,.32);
+  box-shadow:0 16px 40px rgba(0,0,0,.55);
+}

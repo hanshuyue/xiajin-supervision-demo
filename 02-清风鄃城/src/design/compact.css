@@ -1,0 +1,64 @@
+#app {
+/* 窄屏保留导航、席位切换和退出，业务视图区独立滚动。 */
+@media(max-width:1050px){
+  :is(.wb-system,.cmd-system,.ss-system) :is(.wt-brand,.tb-brand,.ss-brand){display:none}
+  :is(.wb-system,.cmd-system,.ss-system) :is(.wb-topbar,.cmd-topbar,.ss-topbar){height:48px;padding:0 10px}
+  :is(.wb-system,.cmd-system,.ss-system) :is(.tb-actions,.wt-actions){width:100%}
+  :is(.wb-system,.cmd-system) .logout{margin-left:auto}
+  :is(.wb-system,.cmd-system,.ss-system) :is(.ws-label,.sb-label,.ssb-lbl,.ws-right,.sb-right){display:none}
+  :is(.wb-system,.cmd-system,.ss-system) :is(.ws-seats,.tb-seats,.ssb-list){overflow-x:auto;white-space:nowrap;min-width:0}
+  :is(.ws-seats,.tb-seats,.ssb-list) button{flex:none}
+  :is(.wb-system,.cmd-system,.ss-system) :is(.wb-body,.cmd-body,.ss-body){flex-direction:column}
+  :is(.wb-system,.cmd-system,.ss-system) :is(.wb-rail,.cmd-rail,.ss-rail){width:100%;height:auto;flex:none;padding:5px 8px;overflow:visible}
+  :is(.wb-rail,.cmd-rail,.ss-rail) :is(.wr-quick,.rail-badge,.rail-foot,.rail-metrics,.sr-head,.sr-foot){display:none}
+  :is(.wb-rail,.cmd-rail,.ss-rail) :is(.wr-nav,.rail-nav,.sr-nav){display:flex;flex-direction:row;gap:5px;overflow-x:auto}
+  :is(.wr-nav,.rail-nav,.sr-nav) :is(button,.srn-item){white-space:nowrap;flex:none;width:auto;min-height:32px;padding:4px 8px}
+  :is(.wr-nav,.rail-nav) :is(small,.wrn-ic,.rn-ic,em){display:none!important}
+  .wb-system .wb-main,.ss-system .ss-main{padding:10px;overflow:auto}
+  .cmd-system .bm-kpi-strip{display:flex;overflow:auto;gap:5px}
+  .bm-kpi-strip .bmk-card{flex:0 0 136px}
+  .cmd-system .bmk-sub,.cmd-system .cf-ver{display:none}
+  .cmd-system .bm-stage{--ck-map-right:10px!important;--ck-map-left:10px!important}
+  .cmd-system .bm-drawer{right:6px;width:min(316px,94vw);bottom:6px}
+}
+@media(max-width:720px){
+  :is(.cmd-topbar,.wb-topbar,.ss-topbar) :is(.tb-btn,.wt-btn,.ss-btn):not(.logout,.primary,.pri) span,
+  .ss-topbar .ss-icon,.cmd-footer .cf-tag,.cmd-topbar .tb-icon[title="恢复初始演示数据"]{display:none}
+  .ss-topbar .ss-btn:not(.logout,.pri){display:none}
+  :is(.ss-topbar,.cmd-topbar,.wb-topbar) :is(.ss-actions,.tb-actions,.wt-actions){gap:4px}
+  :is(.ss-topbar,.cmd-topbar,.wb-topbar) :is(.ss-btn,.tb-btn,.wt-btn){padding:0 7px}
+  .wb-system .wb-banner{flex-direction:column;padding:14px;align-items:stretch}
+  .wb-system .wbb-copy,.wb-system .wt-search{min-width:0;width:100%;flex:auto}
+  .wb-system .wm-toolbar,.wb-system .wp-head,.wb-system .wbl-row,.wb-system .wb-foot{flex-wrap:wrap;height:auto}
+  .wb-system .wb-life,.wb-system .wb-kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .wb-system .wbl-main{flex-basis:65%;min-width:0}
+  .wb-system .wb-modal,.ss-system .ss-modal{max-width:94vw;max-height:88dvh;overflow:auto}
+  .wb-system .wp-tabs{display:flex;flex-wrap:wrap}
+  .cmd-system .matrix-grid{grid-template-columns:1fr}
+  .cmd-system .bm-left-dock{left:6px}
+  .cmd-system .county-footer{max-height:130px;overflow:auto}
+  .ss-system .ss-main .page{min-width:0;width:100%;max-width:100%}
+  .ss-main .page > *{min-width:0;max-width:100%;overflow-x:auto}
+  .ss-main :is(.intake-grid,.intake-grid .meta,.record-filters,.ai-layout,.ai-layout.ev){grid-template-columns:minmax(0,1fr);width:100%;min-width:0}
+  .ss-main .intake-grid > *{min-width:0;max-width:100%;overflow-x:auto}
+  .ss-main .intake-grid :is(.src-row,.meta),.ss-main .record-filters{display:flex;flex-wrap:wrap}
+  .ss-main .record-filters label,.ss-main .intake-grid .meta>div{flex:1 1 150px;min-width:0}
+  .ss-main .ai-layout .rail{position:static;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+  .ss-main .ai-layout .rail :is(.rh,.vers,.empty){grid-column:1/-1}
+  .ss-main .ai-layout .rail .scene{padding:8px 3px;justify-content:center}
+  .ss-main .ai-layout .rail :is(.scene small,.si,.empty){display:none}
+  .ss-main .ai-layout .evidence{grid-column:1;position:static}
+  .ss-main .ai-layout :is(.ah,.engine-bar,.actions){flex-wrap:wrap}
+  .wb-system .weekline{flex-wrap:nowrap;overflow:auto;white-space:nowrap;padding:6px 0}
+  .wb-system .weekline>*{flex:none}
+  .wb-system .wb-body .wb-main{min-width:0;width:100%;box-sizing:border-box}
+  .wb-system .wb-main>*{min-width:0;max-width:100%}
+  .wb-system .wb-main .wbm-grid{grid-template-columns:1fr}
+  .cmd-system .bm-left-bar{max-width:76vw;flex-wrap:wrap}
+  .cmd-system .bm-qsearch{width:135px;min-width:0}
+  .cmd-system .bm-left-toggle{white-space:nowrap}
+  .cmd-system .brf-doc{width:96vw;max-height:94dvh}
+  .cmd-system .brf-foot{flex-wrap:wrap;height:auto}
+  .ss-system .ss-main .ss-foot{flex-wrap:wrap}
+}
+}
