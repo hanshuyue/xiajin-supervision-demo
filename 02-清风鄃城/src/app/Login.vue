@@ -4,7 +4,9 @@ import { ref, inject, onMounted, onBeforeUnmount } from 'vue'
 import { loadCockpit } from './router'
 import { preloadAmap, loadAmap } from './amap'
 import { useRoute, useRouter } from 'vue-router'
-import { Eye, EyeOff, LockKeyhole, UserRound, ArrowRight, ShieldCheck, Check } from 'lucide-vue-next'
+import LoginClock from './LoginClock.vue'
+import LakeView from './LakeView.vue'
+import { Shield, Eye, EyeOff, LockKeyhole, UserRound, ArrowRight, ShieldCheck, Check } from 'lucide-vue-next'
 import { useSessionStore } from '@/stores/session'
 import { useSystemStore } from '@/stores/system'
 
@@ -45,9 +47,44 @@ onBeforeUnmount(() => {
   window.clearTimeout(timer)
 })
 
+const glass = ref<HTMLFormElement>()
+let frame = 0
+function trackLight(event: PointerEvent) {
+  if(event.pointerType!=='mouse' || frame || !matchMedia('(min-width:901px) and (prefers-reduced-motion:no-preference)').matches) return
+  frame=requestAnimationFrame(()=>{
+    frame=0
+    if(!glass.value) return
+    const box=glass.value.getBoundingClientRect()
+    glass.value.style.setProperty('--light-x',event.clientX-box.left+'px')
+    glass.value.style.setProperty('--light-y',event.clientY-box.top+'px')
+  })
+}
+function resetLight(){
+  cancelAnimationFrame(frame)
+  frame=0
+}
+onBeforeUnmount(resetLight)
+
 function clearError() {
   error.value = ''
   invalidField.value = undefined
+}
+const sendWave=inject<(x:number,y:number)=>void>('loginWave')
+const button=ref<HTMLButtonElement>()
+// 退出时复用同一波源，直接以当前屏幕上的登录按钮为终点。
+onMounted(()=>{
+  if(!sceneOpen.value || !button.value) return
+  const box=button.value.getBoundingClientRect()
+  sendWave?.(box.left+box.width/2,box.top+box.height/2)
+})
+const splash=ref({key:0,x:0,y:0,size:0})
+function ripple(event:MouseEvent){
+  if(!button.value || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  const box=button.value.getBoundingClientRect()
+  // 键盘提交时以按钮中心为波源。
+  const x=event.detail ? event.clientX-box.left : box.width/2
+  const y=event.detail ? event.clientY-box.top : box.height/2
+  splash.value={key:splash.value.key+1,x,y,size:2*Math.hypot(Math.max(x,box.width-x),box.height)}
 }
 async function submit() {
   if (phase.value || submitting.value) return
@@ -84,7 +121,18 @@ async function submit() {
   try {
     if (returnTo === '/cockpit' || target?.name === 'cockpit') void loadAmap()
     const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (motion) {
+      const box=button.value?.getBoundingClientRect()
+      const wave=splash.value
+      if(box) sendWave?.(box.left+(wave.key?wave.x:box.width/2),box.top+(wave.key?wave.y:box.height/2))
+      await new Promise(resolve => window.setTimeout(resolve, 460))
+    }
     const scene = motion ? playScene?.() : undefined
+    // 先绘制转场首帧，避免路由挂载阻塞按钮水波与山水的交接。
+    if (scene && !document.hidden) await new Promise<void>(resolve=>{
+      const fallback=window.setTimeout(resolve,100)
+      requestAnimationFrame(()=>requestAnimationFrame(()=>{clearTimeout(fallback); resolve()}))
+    })
     // 登录通过后，驾驶舱在转场背后立即挂载。
     const [failure] = await Promise.all([route.name === 'login' && router.replace(returnTo), scene])
     if (failure) {
@@ -101,21 +149,18 @@ async function submit() {
 
 
 <template>
-  <main class="login" :inert="sceneOpen">
-    <svg class="currents" viewBox="0 0 1600 260" preserveAspectRatio="none" aria-hidden="true">
-      <g v-for="i in 16" :key="i">
-        <path :d="`M-20 ${58+i*6} C 350 ${340-i*10}, 600 ${30+i*7}, 935 ${130+i*5} S 1380 ${210-i*10}, 1620 ${30+i*9}`"
-          :class="{ beam: i===6 || i===13 }" pathLength="100" />
-      </g>
-    </svg>
+  <main @pointermove="trackLight" @pointerleave="resetLight" class="login" :class="{departing:phase}" :inert="sceneOpen">
+    <LakeView />
     <section class="hero" aria-label="清风夏津">
       <h1>清风夏津<span aria-hidden="true">廉政</span></h1>
       <p>夏津县纪检监察智慧监督平台</p>
 
     </section>
-    <form class="panel" aria-labelledby="login-title" novalidate @submit.prevent="submit" @input="clearError">
+    <form ref="glass" class="panel" aria-labelledby="login-title" novalidate @submit.prevent="submit" @input="clearError">
+      <LoginClock />
       <header>
         <h2 id="login-title">账号登录</h2>
+        <span class="scan" aria-hidden="true"><Shield :size="44" :stroke-width="1.3"/><Check v-if="phase" :size="21"/><LockKeyhole v-else :size="17"/></span>
       </header>
       <p class="org">夏津县纪委监委</p>
         <div class="field">
@@ -146,7 +191,9 @@ async function submit() {
         </label>
         <p v-if="error" id="login-error" role="alert">{{ error }}</p>
       </div>
-        <button class="submit" :class="{ ok: phase }" type="submit" :disabled="Boolean(phase) || submitting">
+        <button ref="button" @click="ripple" class="submit" :class="{ ok: phase }" type="submit" :disabled="Boolean(phase) || submitting">
+          <span v-if="splash.key" :key="splash.key" class="splash" aria-hidden="true"
+            :style="{left:splash.x+'px',top:splash.y+'px',width:splash.size+'px'}"/>
           <template v-if="phase"><span class="ok-mark"><Check :size="16" :stroke-width="3" aria-hidden="true" /></span>登录成功，正在进入</template>
           <template v-else-if="submitting">正在登录</template>
           <template v-else>登 录<ArrowRight :size="18" aria-hidden="true" /></template>
@@ -175,27 +222,12 @@ async function submit() {
   padding:54px 0;
   isolation:isolate;
   overflow:hidden;
-  background:#edf2eb url('../assets/login/lake.png') center / cover no-repeat;
+  background:#fbefda;
 }
-.login::before {
-  content:''; position:absolute; inset:0; z-index:-1;
-  background:linear-gradient(110deg,transparent 20%,#effefa21 54%,#9cdcd849),
-    linear-gradient(0deg,#0f635945,transparent 22%);
-}
-.currents {
-  position:absolute;bottom:0;left:0;width:100%;height:24%;z-index:-1;
-  fill:none;stroke:#e4fffb80;stroke-width:.8;
-}
-.beam {stroke:#f6ffda;stroke-width:2;stroke-dasharray:5 95;filter:drop-shadow(0 0 3px #4dfbe1)}
-@media(prefers-reduced-motion:no-preference){
-  .beam {animation:flow 8s linear infinite}
-  g:nth-child(13) .beam {animation-delay:-4s}
-  @keyframes flow {to{stroke-dashoffset:-100}}
-}
-.hero {text-align:center;transform:translate(3%,-17vh)}
+.hero {text-align:center;transform:translate(9%,-17.3vh)}
 h1 {
   display:flex;align-items:center;justify-content:center;
-  font:normal clamp(72px,7.4vw,142px)/1.16 STXingkai,STKaiti,KaiTi,serif;
+  font:normal clamp(68px,min(7.4vw,12vh),142px)/1.16 STXingkai,STKaiti,KaiTi,serif;
   letter-spacing:.055em;color:#083f3b;
 }
 h1 span {
@@ -207,24 +239,37 @@ h1 span {
 .hero p::before,.hero p::after {content:'';width:3em;height:1px;background:linear-gradient(90deg,transparent,#459a91)}
 .hero p::after {transform:rotate(180deg)}
 .panel {
-  width:min(440px,90%);
+  width:clamp(370px,31vw,490px);max-width:94%;position:relative;
   padding:clamp(32px,3.1vw,48px);
-  transform:translateX(-6%);
-  background:linear-gradient(135deg,#ffffffed,#f1fcf7cd);
+  transform:translateX(-4%);
+  background:linear-gradient(140deg,#dcf5ebdd,#ffffffea 31%,#f6fffcce 65%,#d8f4e9ce);
   backdrop-filter:blur(22px);
-  border:1px solid #fff;
-  box-shadow:0 22px 68px #143e3921,0 3px 12px #15393108;
+
   border-radius:24px;
-  border-top:3px solid #ffffff;
+  border:2px solid #ffffff99;box-shadow:0 18px 48px #16594c24,0 0 16px #ffffff85,inset 0 0 18px #ffffff64;
 }
 header,.entry,.options,.remember,.submit,footer,.visibility {display:flex;align-items:center}
 header,.options {justify-content:space-between}
 h2 {font-size:28px;letter-spacing:.04em;line-height:1.35}
+header{position:relative}
+.scan{display:grid;place-items:center;color:#157f73;opacity:.72;position:absolute;right:2px;top:2px;transition:color .3s,opacity .3s}
+.scan svg{grid-area:1/1}
+.panel:focus-within .scan{opacity:1;color:#009e88}
+.panel::before{content:'';position:absolute;top:-2px;left:7%;width:31%;height:2px;background:linear-gradient(90deg,transparent,#ffffff66,#fff,#ffffff66,transparent);box-shadow:0 0 9px 1px #ffffffdb}
 .org {color:#59736f;margin:6px 0 30px;letter-spacing:.08em}
 .field + .field {margin-top:20px}
 .field label {display:block;font-weight:600;margin-bottom:8px}
-.entry {height:52px;padding-left:16px;gap:12px;border:1px solid #d5e2df;border-radius:11px;background:#ffffffdb;color:#66817e;transition:.2s}
-.entry:focus-within {border-color:var(--accent);box-shadow:0 0 0 3px #08857716;color:var(--accent)}
+.panel::after{
+  content:'';position:absolute;inset:-2px;pointer-events:none;border-radius:inherit;padding:2px;
+  background:radial-gradient(150px circle at var(--light-x,0px) var(--light-y,0px),#fff,#ffffffce 45%,transparent),linear-gradient(145deg,#ffffffed,#ffffff22 44%,#ffffffae 62%,#ffffff50);
+  mask:linear-gradient(black 0 0) content-box,linear-gradient(black 0 0);
+  mask-composite:exclude;
+}
+.scan::before{content:'';position:absolute;inset:-20px;border-radius:50%;background:radial-gradient(#49ebba4a,transparent 69%);z-index:-1}
+.entry::after{position:absolute;content:'';bottom:-1px;left:5%;width:90%;height:2px;background:linear-gradient(90deg,transparent,#53e6cb,transparent);transform:scaleX(0);pointer-events:none}
+.entry:focus-within:not(.invalid)::after{transform:scaleX(1)}
+.entry {position:relative;height:52px;padding-left:16px;gap:12px;border:1px solid #d5e2df;border-radius:11px;background:#ffffffdb;color:#66817e;transition:.2s}
+.entry:focus-within {border-color:#128d7c;box-shadow:0 0 0 2px #ffffffa8,0 6px 16px #12bd9a2e;color:var(--accent)}
 .entry.invalid {border-color:#c45242}
 .entry svg {width:19px;height:19px;stroke-width:1.8}
 .entry input {flex:1;min-width:0;height:100%;background:transparent;border:0;outline:0;color:#183936;font-size:15px;padding:0}
@@ -235,16 +280,19 @@ h2 {font-size:28px;letter-spacing:.04em;line-height:1.35}
 .remember {gap:8px;cursor:pointer}
 .remember input {margin:0;width:15px;height:15px;accent-color:var(--accent)}
 #login-error {color:#aa382e}
-.submit {justify-content:center;gap:12px;height:52px;width:100%;background:linear-gradient(105deg,#108778,#056258);color:white;font-size:16px;font-weight:600;border-radius:11px;box-shadow:0 7px 18px #12675f29;transition:.2s}
+.submit {justify-content:center;gap:12px;height:52px;width:100%;position:relative;overflow:hidden;border:1px solid #ecfffb;background:linear-gradient(168deg,#0ba993,#04776b 53%,#004943);color:white;font-size:16px;font-weight:600;border-radius:11px;box-shadow:0 7px 18px #12675f29;transition:.2s}
+.submit::before{content:'';position:absolute;inset:0;width:38%;transform:translateX(-140%) skewX(-29deg);background:linear-gradient(90deg,transparent,#dceaff24 25%,#f5fcff87 48%,#ffffffb3 51%,#e0edff44 62%,transparent);pointer-events:none}
+.splash{position:absolute;pointer-events:none;aspect-ratio:1;translate:-50% -50%;border-radius:50%;opacity:0;background:radial-gradient(circle closest-side,#fff1 24%,#c8e6ff44 65%,#f8ffff99 78%,transparent 80%,#ffffff55 95%,#fff 98%,transparent)}
 .submit:hover {filter:brightness(1.06)}
 .submit:active {transform:translateY(1px)}
 footer {justify-content:center;gap:6px;margin-top:24px;font-size:13px;color:#637b78}
 small {position:absolute;bottom:18px;right:3%;font-size:12px;color:#365e58;letter-spacing:.08em;text-shadow:0 1px 3px white}
 @media(max-width:900px){
   .login {grid-template-columns:100%;align-content:center;gap:16px;padding:60px 0 54px}
-  .login {background-position:23% center;gap:30px}
-  .panel {transform:none}
-  .hero {transform:none;text-shadow:0 1px 8px #fff}
+  .login {gap:30px}
+  .panel {transform:none;width:min(420px,90%)}
+  .hero {transform:none;text-shadow:0 1px 8px #fff;background:radial-gradient(ellipse,#fff2dcdd 22%,transparent 72%)}
+  .scan{transform:scale(.8);transform-origin:top right}
   h1 {font-size:clamp(42px,12vw,68px)}
   .hero p {font-size:min(15px,4vw);letter-spacing:.12em;gap:.5em;white-space:nowrap;margin:4px 0}
   h1 span {text-shadow:none}
@@ -253,14 +301,23 @@ small {position:absolute;bottom:18px;right:3%;font-size:12px;color:#365e58;lette
   .entry input {font-size:16px}
   small {right:auto;background:#ffffffbc;padding:2px 10px;border-radius:6px}
 }
+@media(min-width:901px) and (max-width:1100px){.panel{transform:translateX(0)}}
 @media(max-height:700px){
   .panel {padding-block:24px}
   .org, .options {margin-bottom:16px}
   footer,.field + .field {margin-top:14px}
 }
 @media(prefers-reduced-motion:no-preference){
-  .login::after{content:'';position:absolute;pointer-events:none;z-index:-1;inset:55% -18% 16%;background:radial-gradient(ellipse,#fffdf496,transparent 65%);animation:mist 24s ease-in-out infinite alternate}
-  @keyframes mist{from{transform:translateX(-18%);opacity:.28}to{transform:translateX(15%);opacity:.64}}
+  .entry::after{transition:transform .36s ease-out}
+  .scan::before{animation:breathe 4s ease-in-out infinite alternate}
+  @keyframes breathe{from{opacity:.32;transform:scale(.78)}to{opacity:1;transform:scale(1)}}
+  .panel::before{animation:edge 9s ease-in-out infinite}
+  @keyframes edge{0%,100%{opacity:0;transform:translateX(0)}15%,52%{opacity:1}65%,99%{transform:translateX(177%);opacity:0}}
+  .submit:is(:hover,:focus-visible):not(:disabled)::before{animation:shine .83s cubic-bezier(.22,.58,.44,1)}
+  .splash{animation:spread .73s cubic-bezier(.18,.56,.48,1)}
+  @keyframes spread{from{scale:.025;opacity:1}45%{opacity:.74}to{scale:1.1;opacity:0}}
+  @keyframes shine{to{transform:translateX(335%) skewX(-29deg)}}
+  .departing :is(.hero,.panel,small){opacity:0;translate:0 -6px;transition:opacity .32s .14s,translate .32s .14s}
   .submit{transition:box-shadow .25s,transform .25s}
   .submit:hover:not(:disabled){transform:translateY(-2px);box-shadow:0 9px 24px #07574644}
 }

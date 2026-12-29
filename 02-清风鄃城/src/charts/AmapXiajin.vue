@@ -3,6 +3,7 @@ import './map-hud.css'
 import { fitProjectedMap } from './map-screen-fit'
 import { computed, inject, onActivated, onBeforeUnmount, onMounted, onDeactivated, ref, watch } from 'vue'
 import { Radio, LoaderCircle, ChevronRight, MapPin, Layers, RotateCcw, Plus, Minus, RefreshCw } from 'lucide-vue-next'
+import { outline as previewOutline, borders as previewBorders } from '@/app/loginGeometry'
 import { loadAmap } from '@/app/amap'
 import { towns, divisionLabel, townName } from '@/mock/geo'
 import {
@@ -208,13 +209,13 @@ let roadNetLayer: any = null
 let amapBuildingsLayer: any = null
 let amapBuildingsDark: boolean | null = null
 let buildingGl: AmapBuildingLayerHandle | null = null
-const sceneOpen = inject('sceneOpen', ref(false))
+const sceneVisible = inject('sceneVisible', ref(false))
 let deactivated = false
 function syncAnimation() {
-  if (deactivated || sceneOpen.value) buildingGl?.pause()
+  if (deactivated || sceneVisible.value) buildingGl?.pause()
   else buildingGl?.resume()
 }
-watch(sceneOpen, syncAnimation)
+watch(sceneVisible, syncAnimation)
 let countyBackdrop: any = null
 let countyHalo: any = null
 let countyBorder: any = null
@@ -1179,6 +1180,7 @@ function redrawOverlays() {
 
 async function initMap() {
   const AMap = await loadAmap()
+  if (disposing) return
   if (!AMap || !mapEl.value) {
     emit('fallback')
     return
@@ -1326,7 +1328,13 @@ watch(orbiting, on => {
 })
 
 onMounted(() => {
-  void initMap()
+  if (sceneVisible.value) {
+    const stop=watch(sceneVisible,active=>{
+      if(active || disposing) return
+      stop()
+      void initMap()
+    },{flush:'post'})
+  } else void initMap()
   if (props.showWeather) void loadWeather(weatherLocId.value, false)
   document.addEventListener('click', onDocClickHud)
 })
@@ -1366,10 +1374,16 @@ onBeforeUnmount(() => {
     <div v-if="mode !== 'amap-road'" class="amap-horizon" :class="{ fullbleed }" aria-hidden="true" />
 
     <!-- 加载过渡提示 -->
+    <Transition name="preview">
     <div v-if="!ready" class="amap-loading">
+      <svg class="county-preview" viewBox="-30 -30 732 458" aria-hidden="true">
+        <path :d="previewOutline" fill="currentColor" fill-opacity=".12" stroke="currentColor" stroke-width="2"/>
+        <path :d="previewBorders" stroke="currentColor" fill="none"/>
+      </svg>
       <LoaderCircle :size="18" class="spin" />
-      <span>正在载入夏津县高德地图 真实地图底图…</span>
+      <span>正在加载夏津县地图…</span>
     </div>
+    </Transition>
 
     <!-- 气象胶囊与夏津县天气预报查询浮窗（常驻可查） -->
     <Teleport v-if="showWeather" defer :to="weatherTarget || 'body'" :disabled="!weatherTarget">
@@ -1556,7 +1570,12 @@ onBeforeUnmount(() => {
 .amap-wrap.is-dark .amap-horizon{background:linear-gradient(180deg,#0A101C 0%,rgba(10,16,28,.62) 56%,transparent 100%);opacity:.88}
 .amap-wrap.is-dark .amap-horizon.fullbleed{background:linear-gradient(180deg,#0A101C 0%,#0A101C 34%,rgba(10,16,28,.64) 68%,transparent 100%);opacity:.94}
 
-.amap-loading{position:absolute;inset:0;z-index:8;display:flex;align-items:center;justify-content:center;gap:8px;background:rgba(243,240,235,.82);color:var(--text-2);font-size:13px;font-weight:500;backdrop-filter:blur(4px)}
+@media(prefers-reduced-motion:no-preference){
+  .preview-leave-active{transition:opacity .36s ease-out;pointer-events:none}
+  .preview-leave-to{opacity:0}
+}
+.county-preview{position:absolute;width:52%;height:70%;color:#53a799;opacity:.5;pointer-events:none;z-index:-1}
+.amap-loading{position:absolute;inset:0;z-index:8;display:flex;align-items:center;justify-content:center;gap:8px;background:rgba(243,240,235,.82);color:var(--text-2);font-size:13px;font-weight:500;}
 .amap-wrap.is-dark .amap-loading{background:rgba(10,16,28,.82);color:#DDE6F3}
 .spin{animation:spin 1s linear infinite}
 

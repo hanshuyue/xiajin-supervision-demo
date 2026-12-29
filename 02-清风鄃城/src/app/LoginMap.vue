@@ -1,17 +1,8 @@
 <script setup lang="ts">
-import { towns } from '@/mock/geo'
-import { REAL_GEO_BOUNDS as bounds, realTownCentersLngLat, realCountyOutlineLngLat, realInternalBordersLngLat, type LngLatPoint } from '@/mock/xiajin-boundaries'
-
+import { outline, borders, nodes } from './loginGeometry'
 const props = defineProps<{ exiting: boolean }>()
 const delay = (i:number) => (props.exiting ? .08 + i*.018 : .55 + i*.046) + 's'
 
-function project([lng,lat]: LngLatPoint) {
-  return [Math.round((lng-bounds.minLng)*1320),Math.round((bounds.maxLat-lat)*1060)]
-}
-const path = (points: LngLatPoint[]) => 'M'+points.map(project).join('L')
-const outline = path(realCountyOutlineLngLat)+'Z'
-const borders = realInternalBordersLngLat.map(path).join(' ')
-const nodes = towns.filter(t=>t.kind!=='开发区').map(t=>project(realTownCentersLngLat[t.id]!)).sort((a,b)=>a[0]-b[0])
 // 同一路径同时用于弧线和运动轨迹，登录时汇聚，退出时沿原路返回。
 function flight(x:number, y:number) {
   const lift = 36 + Math.abs(x-336)*.39

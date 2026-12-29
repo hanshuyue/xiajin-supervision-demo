@@ -2007,6 +2007,8 @@ export function createAmapBuildingLayer(
   function visibility() { syncAnimLoop() }
   document.addEventListener('visibilitychange', visibility)
   let lastAnimPush = 0
+  let pendingSample = false
+  let drawInterval = 20
 
   const bindVao = (v: any) => {
     if (!glRef) return
@@ -2018,12 +2020,19 @@ export function createAmapBuildingLayer(
     try { map.render?.() } catch { /* noop */ }
   }
 
-  // ~50fps 丝滑驱动物理活水波纹、县界星轨与督办飞线，拖拽缩放时自动暂停保流畅
+  // 只对主动发起的特效重绘采样。慢帧后给指针响应和页面导航留出时间。
   const animLoop = (ts: number) => {
     if (paused || destroyed || document.hidden || interacting || !hasAnimatedFx()) { animRaf = 0; return }
     animRaf = window.requestAnimationFrame(animLoop)
-    if (ts - lastAnimPush >= 20) {
+    if (pendingSample) {
+      pendingSample = false
+      const cost = ts - lastAnimPush
+      if (cost > 45 && cost < 500) drawInterval = Math.min(240, cost * 1.65)
+      else drawInterval = Math.max(20, drawInterval * .72)
+    }
+    if (ts - lastAnimPush >= drawInterval) {
       lastAnimPush = ts
+      pendingSample = true
       refresh()
     }
   }
