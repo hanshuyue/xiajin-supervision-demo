@@ -964,7 +964,7 @@ function selectOfflineRisk(item: RiskItem) {
 .hl-ramp{display:flex;align-items:center;gap:9px;font-size:11px}
 .hl-ramp span{display:inline-flex;align-items:center;gap:4px}
 .hl-ramp i{width:10px;height:6px;border-radius:2px}
-.hl-ramp .h{background:#C91519}.hl-ramp .m{background:#DF792B}.hl-ramp .l{background:#E5BD54}.hl-ramp .n{background:#237853}
+.hl-ramp .h{background:#c32939}.hl-ramp .m{background:#e87c23}.hl-ramp .l{background:#E5BD54}.hl-ramp .n{background:#17805a}
 .hl-layers{display:flex;flex-wrap:wrap;gap:4px;padding-top:4px;border-top:1px solid var(--line)}
 .sandtable.is-dark .hl-layers{border-color:rgba(255,255,255,.10)}
 .hl-layers button{display:inline-flex;align-items:center;gap:4px;height:21px;padding:0 7px;border-radius:4px;font-size:10.5px;color:var(--text-3);background:var(--surface-2);border:1px solid transparent;transition:all 160ms}

@@ -8,7 +8,16 @@ export function readMapViewport(element: HTMLElement, fullbleed = false): MapVie
   const box = element.getBoundingClientRect()
   const width = box.width || element.clientWidth || 480, height = box.height || element.clientHeight || 350
   let left = 16, top = 16, right = width - 16, bottom = height - 16
-  const stage = fullbleed ? element.closest('.ck-stage') : element
+  const cockpit = element.closest('.bm-stage')
+  if(cockpit){
+    const dock=cockpit.querySelector('.bm-left-dock')
+    const drawer=cockpit.querySelector('.bm-drawer')
+    if(dock) left=Math.max(left,dock.getBoundingClientRect().right-box.left+10)
+    if(drawer) right=Math.min(right,drawer.getBoundingClientRect().left-box.left-10)
+    top=100
+    bottom=height-32
+  }
+  const stage = cockpit ? null : fullbleed ? element.closest('.ck-stage') : element
   for (const overlay of stage?.querySelectorAll<HTMLElement>(overlays) || []) {
     const style = getComputedStyle(overlay), rect = overlay.getBoundingClientRect()
     if (style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity) === 0 || !rect.width || !rect.height) continue
@@ -53,7 +62,7 @@ export function observeMapViewport(element: HTMLElement, fullbleed: boolean, onC
     settlingUntil = Date.now() + 360
     schedule()
   })
-  const cockpit = element.closest('.cockpit')
+  const cockpit = element.closest('.bm-stage,.cockpit')
   if (cockpit) mutation?.observe(cockpit, { attributes: true, attributeFilter: ['class'] })
   notify()
   return () => { clearTimeout(timer); resize?.disconnect(); mutation?.disconnect() }

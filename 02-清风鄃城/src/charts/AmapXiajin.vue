@@ -105,6 +105,23 @@ const compassNeedleRef = ref<SVGGElement | null>(null)
 const telemetryCoordRef = ref<HTMLSpanElement | null>(null)
 const telemetryPoseRef = ref<HTMLElement | null>(null)
 const ready = ref(false)
+const sceneOpen = inject('sceneOpen',ref(false))
+const painted = ref(false)
+let preRenderTimer = 0
+let previewTimeout = 0
+let paintFrame = 0
+function revealMap(){
+  if(disposing || painted.value || paintFrame) return
+  window.clearTimeout(previewTimeout)
+  map?.off('complete',revealMap)
+  // 等首批瓦片实际提交到画布，避免预览撤下后露出白底。
+  paintFrame=requestAnimationFrame(()=>{
+    paintFrame=requestAnimationFrame(()=>{
+      painted.value=true
+      paintFrame=0
+    })
+  })
+}
 const orbiting = ref(false)
 const basemapSwitching = ref(false)
 let basemapTimer: number | null = null
@@ -558,7 +575,7 @@ function fitCounty(tilt = DEFAULT_MAP_TILT, smooth = true) {
     map.setRotation(0, true)
     cameraTilt.value = targetTilt; cameraBearing.value = 0
   }
-  fitGeography(countyOutlineLngLat, 13, { bearing: 0, tilt: targetTilt }, smooth)
+  fitGeography(countyOutlineLngLat, 13, { bearing: 0, tilt: Math.min(targetTilt,28) }, smooth)
 }
 
 
@@ -990,11 +1007,11 @@ function redrawOverlays() {
 
   // 3. 10 镇 2 乡 2 街道 + 1 省级经济开发区无框轻注记（持久化复用，只做内容/显隐增量更新）
   if (focusRing) { map.remove(focusRing); focusRing = null }
-  const showTownPins = layers.value.pins && !props.selected
+  const showTownPins = layers.value.pins && !props.selectedVillage && !props.focusedRiskId
   const newMarkers: any[] = []
   for (const c of geoCells.value) {
     const existing = townMarkerMap.get(c.id)
-    if (!showTownPins) {
+    if (!showTownPins || (props.selected && props.selected !== c.id)) {
       if (existing?.visible) {
         existing.mk.hide?.()
         existing.visible = false
@@ -1005,11 +1022,12 @@ function redrawOverlays() {
     const lv = c.info.level || 'none'
     const kindCls = c.kind === '开发区' ? 'is-edz' : c.kind === '街道' ? 'is-sub' : ''
     const dotClr = c.kind === '开发区' ? (dark ? '#34D399' : '#0F766E') : pinDot(c.info.level)
-    const label = isSel ? c.name : c.short
+    const label = c.kind==='开发区' && !isSel ? '经开区' : c.name
     const badge = c.info.count > 0 ? `<sup class="ap-cnt ${lv}">${c.info.count}</sup>` : ''
-    const content = `<div class="amap-town-pin ${kindCls} ${isSel ? 'sel' : ''} ${dark ? 'dark' : ''} lv-${lv}"><span class="ap-pt" style="--pt:${dotClr}"><i class="ap-dot"></i></span><span class="ap-nm">${label}</span>${badge}</div>`
+    const content = `<div data-town="${c.id}" data-kind="${c.kind}" class="amap-town-pin ${kindCls} ${isSel ? 'sel' : ''} ${dark ? 'dark' : ''} lv-${lv}"><span class="ap-pt" style="--pt:${dotClr}"><i class="ap-dot"></i></span><span class="ap-nm">${label}</span>${badge}</div>`
     const zIndex = isSel ? 130 : c.kind === '开发区' ? 105 : 90
     if (existing) {
+      if (existing.lastZ !== zIndex) existing.mk.setPosition(isSel ? c.center : c.pinPos)
       if (existing.lastHtml !== content) {
         existing.mk.setContent(content)
         existing.lastHtml = content
@@ -1024,7 +1042,7 @@ function redrawOverlays() {
       }
     } else {
       const mk = new AMapRef.Marker({
-        position: c.pinPos,
+        position: isSel ? c.center : c.pinPos,
         content,
         anchor: 'center',
         offset: new AMapRef.Pixel(0, 0),
@@ -1176,6 +1194,8 @@ function redrawOverlays() {
     })
     map.add(hqMarker)
   }
+  if(showAddr) hqMarker.show()
+  else hqMarker.hide()
 }
 
 async function initMap() {
@@ -1220,6 +1240,9 @@ async function initMap() {
       dragEnable: false, zoomEnable: true, rotateEnable: true, pitchEnable: true, keyboardEnable: false,
       jogEnable: true, animateEnable: true,
     })
+    map.on('complete',revealMap)
+    // 弱网或部分瓦片失败时，允许查看已绘制的图层。
+    previewTimeout=window.setTimeout(revealMap,2600)
     lastFeaturesKey = 'bg,road,building'
     unbindMouseCamera = bindMapMouseCamera(mapEl.value, map, {
       rotateWithLeft: () => mouseRotate.value,
@@ -1328,12 +1351,15 @@ watch(orbiting, on => {
 })
 
 onMounted(() => {
-  if (sceneVisible.value) {
-    const stop=watch(sceneVisible,active=>{
-      if(active || disposing) return
+  // 在入场水波之后、山水尚未淡出时预绘真实底图；动态特效仍等转场结束。
+  if(sceneOpen.value){
+    const start=()=>{
+      clearTimeout(preRenderTimer)
       stop()
-      void initMap()
-    },{flush:'post'})
+      if(!disposing) void initMap()
+    }
+    const stop=watch(sceneOpen,active=>{if(!active) start()})
+    preRenderTimer=window.setTimeout(start,260)
   } else void initMap()
   if (props.showWeather) void loadWeather(weatherLocId.value, false)
   document.addEventListener('click', onDocClickHud)
@@ -1342,6 +1368,10 @@ onActivated(() => { deactivated = false; syncAnimation(); if (!usableViewport())
 onDeactivated(() => { deactivated = true; cancelCameraAnim(); orbiting.value = false; syncAnimation() })
 onBeforeUnmount(() => {
   disposing = true
+  clearTimeout(preRenderTimer)
+  clearTimeout(previewTimeout)
+  cancelAnimationFrame(paintFrame)
+  map?.off('complete',revealMap)
   cancelCameraAnim()
   if (basemapTimer) clearTimeout(basemapTimer)
   document.removeEventListener('click', onDocClickHud)
@@ -1375,7 +1405,7 @@ onBeforeUnmount(() => {
 
     <!-- 加载过渡提示 -->
     <Transition name="preview">
-    <div v-if="!ready" class="amap-loading">
+    <div v-if="!ready || !painted" class="amap-loading" role="status">
       <svg class="county-preview" viewBox="-30 -30 732 458" aria-hidden="true">
         <path :d="previewOutline" fill="currentColor" fill-opacity=".12" stroke="currentColor" stroke-width="2"/>
         <path :d="previewBorders" stroke="currentColor" fill="none"/>
@@ -1571,11 +1601,11 @@ onBeforeUnmount(() => {
 .amap-wrap.is-dark .amap-horizon.fullbleed{background:linear-gradient(180deg,#0A101C 0%,#0A101C 34%,rgba(10,16,28,.64) 68%,transparent 100%);opacity:.94}
 
 @media(prefers-reduced-motion:no-preference){
-  .preview-leave-active{transition:opacity .36s ease-out;pointer-events:none}
+  .preview-leave-active{transition:opacity .58s cubic-bezier(.32,0,.24,1);pointer-events:none}
   .preview-leave-to{opacity:0}
 }
 .county-preview{position:absolute;width:52%;height:70%;color:#53a799;opacity:.5;pointer-events:none;z-index:-1}
-.amap-loading{position:absolute;inset:0;z-index:8;display:flex;align-items:center;justify-content:center;gap:8px;background:rgba(243,240,235,.82);color:var(--text-2);font-size:13px;font-weight:500;}
+.amap-loading{position:absolute;inset:0;z-index:8;display:flex;align-items:center;justify-content:center;gap:8px;background:radial-gradient(ellipse at center,#f9fcf9,#e0efea);color:var(--text-2);font-size:13px;font-weight:500;}
 .amap-wrap.is-dark .amap-loading{background:rgba(10,16,28,.82);color:#DDE6F3}
 .spin{animation:spin 1s linear infinite}
 
@@ -1621,7 +1651,7 @@ onBeforeUnmount(() => {
 .hl-ramp{display:flex;align-items:center;gap:8px;font-size:10.5px}
 .hl-ramp span{display:inline-flex;align-items:center;gap:3px}
 .hl-ramp i{width:9px;height:5px;border-radius:2px}
-.hl-ramp .h{background:#C91519}.hl-ramp .m{background:#DF792B}.hl-ramp .l{background:#E5BD54}.hl-ramp .n{background:#237853}
+.hl-ramp .h{background:#c32939}.hl-ramp .m{background:#e87c23}.hl-ramp .l{background:#E5BD54}.hl-ramp .n{background:#17805a}
 .hl-layers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;padding-top:4px;border-top:1px solid var(--line)}
 .amap-wrap.is-dark .hl-layers{border-color:rgba(255,255,255,.12)}
 .hl-layers button{display:inline-flex;align-items:center;justify-content:center;gap:3px;height:20px;padding:0 5px;border-radius:4px;font-size:10px;color:var(--text-3);background:var(--surface-2);border:1px solid transparent;transition:all 160ms;white-space:nowrap}
@@ -1749,4 +1779,21 @@ onBeforeUnmount(() => {
 .amap-wrap.is-dark :deep(.amap-logo){background:rgba(16,24,40,.66);border:1px solid rgba(242,207,141,.18);padding:2px 6px;border-radius:5px;box-shadow:0 2px 8px rgba(0,0,0,.38);backdrop-filter:blur(4px)}
 .amap-wrap.is-dark :deep(.amap-logo img){opacity:.92;filter:brightness(1.32) contrast(1.06)}
 .amap-wrap.is-dark :deep(.amap-copyright){color:rgba(226,236,248,.86)!important;text-shadow:0 1px 3px rgba(0,0,0,.85)}
+:deep(.amap-town-pin:not(.dark):not(.sel)){
+  color:#095c51;background:#e1f7f2f2;border-color:#75b9a9;box-shadow:0 1px 4px #143a3633;
+  padding:2px 5px;line-height:15px;border-radius:6px;font-size:12px
+}
+:deep(.amap-town-pin.is-sub:not(.dark):not(.sel)){background:#e4f1ff;color:#204e88;border-color:#81abd4}
+:deep(.amap-town-pin.is-edz:not(.dark):not(.sel)){background:#fff1d3;border-color:#dfb866}
+:deep(.amap-town-pin.is-edz:not(.dark):not(.sel) .ap-nm){color:#854e10}
+:deep(.amap-town-pin[data-kind="乡"]:not(.dark):not(.sel)){background:#edf6dd;color:#395d20;border-color:#a6bf83}
+:deep(.amap-town-pin.sel){background:#09675e;border-color:white}
+:deep(.amap-town-pin[data-town="baita"]:not(.sel)){translate:-10px 4px}
+:deep(.amap-town-pin[data-town="chengdong"]:not(.sel)){translate:4px -5px}
+:deep(.amap-town-pin[data-town="qingyuan"]:not(.sel)){translate:-11px -4px}
+:deep(.amap-town-pin[data-town="xinqiao"]:not(.sel)){translate:10px 4px}
+@container (max-width:1080px){
+  :deep(.amap-town-pin:not(.sel) .ap-cnt){display:none}
+  :deep(.amap-town-pin:not(.dark):not(.sel)){font-size:11px;padding:1px 3px;gap:2px}
+}
 </style>

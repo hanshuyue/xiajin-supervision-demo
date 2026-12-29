@@ -74,7 +74,7 @@ watch(focusedItem, item => {
   selectedVillage.value = item.village || ''
 })
 
-const mapScopeMode = ref<'hq' | 'county'>(selectedTown.value || focusedRiskId.value ? 'county' : 'hq')
+const mapScopeMode = ref<'hq' | 'county'>('county')
 const mapDrawerOpen = ref(!!router.currentRoute.value.meta.screen || window.innerWidth > 900)
 const mapLeftFloatOpen = ref(window.innerWidth >= 1180)
 const leftFloatTab = ref<'domain' | 'trend' | 'forms'>('domain')
@@ -199,7 +199,7 @@ const topKpis = computed(() => {
     { label: selectedDomain.value || '全域监督疑点', value: mapItems.value.length, unit: '条', sub: townMatrix.value.filter(t=>t.count).length+' 个属地有疑点', tone: 'chrome', click: () => { activeBay.value = 'matrix' } },
     { label: '红色高危预警', value: highRiskCount.value, unit: '条', sub: `橙色预警 ${midRiskCount.value} 条`, tone: 'red', click: () => { activeBay.value = 'matrix' } },
     { label: '待处置信访', value: pendingClues.value.length, unit: '件', sub: `超期交办 ${overdueClues.value.length} 件`, tone: 'warn', click: () => { void router.push('/screen/xinfang') } },
-    { label: '穿透涉及资金', value: totalAmountWan.value, unit: '万', sub: `在办案卷 ${cs.cases.length} 件`, tone: 'gold', click: () => { void router.push('/screen/jiandu') } },
+    { label: '穿透涉及资金', value: totalAmountWan.value, unit: '万', sub: `在办案卷 ${cs.cases.length} 件`, tone: 'blue', click: () => { void router.push('/screen/jiandu') } },
     { label: '核查闭环办结', value: closureRate.value, unit: '%', sub: `已结 ${doneTasks.value.length}/${system.tasks.length} 项`, tone: 'ok', click: () => { void router.push('/screen/leader') } },
   ]
 })
@@ -1008,6 +1008,16 @@ function openAi(subject?: string) {
               </div>
             </aside>
           </div>
+          <nav class="town-ribbon" aria-label="全县总览与15镇街快速定位">
+            <button type="button" data-kind="总览" title="返回全县总览"
+              :aria-pressed="!selectedTown && !focusedRiskId"
+              @click="stopTour(); selectTown(''); mapScopeMode='county'; drawerTab='overview'; mapDrawerOpen=true">总览</button>
+            <button v-for="town in towns" :key="town.id" :data-kind="town.kind" type="button"
+              :aria-pressed="selectedTown===town.id" :title="town.name" :aria-label="town.name"
+              @click="stopTour(); selectTown(selectedTown===town.id?'':town.id); mapDrawerOpen=true">
+              <span>{{town.name}}</span><b>{{town.short}}</b>
+            </button>
+          </nav>
         </section>
 
         <!-- 舱②：15 镇街/经开区全景纪检体检矩阵（3×5 深度档案卡片 + 筛选搜索 + 体检详情弹窗） -->
@@ -1468,20 +1478,26 @@ function openAi(subject?: string) {
   z-index:20;
 }
 .bmk-card{
-  padding:7px 11px;border-radius:6px;text-align:left;cursor:pointer;min-width:0;
-  background:var(--surface);border:1px solid var(--border-soft);border-top:2.5px solid var(--chrome);
-  box-shadow:0 2px 8px rgba(20,50,52,.06);
+  --accent-kpi:#087c82;--wash:#32b6b3;
+  padding:7px 11px;border-radius:7px;text-align:left;cursor:pointer;min-width:0;
+  background:linear-gradient(113deg,color-mix(in srgb,var(--wash) 17%,var(--surface)),color-mix(in srgb,var(--wash) 5%,var(--surface)) 72%,color-mix(in srgb,var(--wash) 11%,var(--surface)));
+  border:1px solid color-mix(in srgb,var(--wash) 24%,var(--border-soft));border-top:2px solid var(--accent-kpi);
+  box-shadow:inset 0 1px #ffffff85,0 2px 7px #1432340c;
   display:flex;flex-direction:column;justify-content:space-between;gap:3px;
-  transition:transform 150ms ease,border-color 150ms,box-shadow 150ms;
+  transition:border-color .18s,box-shadow .18s;
 }
-.bmk-card:hover{transform:translateY(-1px);border-color:var(--gold);box-shadow:0 6px 16px rgba(20,50,52,.11)}
-.bmk-card.tone-red{border-top-color:#C91519}.bmk-card.tone-warn{border-top-color:#D97706}
-.bmk-card.tone-gold{border-top-color:var(--gold)}.bmk-card.tone-ok{border-top-color:#187552}
+.bmk-card.tone-red{--accent-kpi:#bb2835;--wash:#f3747c}
+.bmk-card.tone-warn{--accent-kpi:#ae510c;--wash:#ffab49}
+.bmk-card.tone-gold{--accent-kpi:#946413;--wash:#eebb4d}
+.bmk-card.tone-blue{--accent-kpi:#315da3;--wash:#679de9}
+.bmk-card.tone-ok{--accent-kpi:#11734e;--wash:#45c890}
+.bmk-card:is(:hover,:focus-visible){border-color:var(--accent-kpi);box-shadow:0 3px 12px color-mix(in srgb,var(--wash) 24%,transparent)}
 .bmk-lbl{font-size:11.5px;font-weight:700;color:var(--ink-2);white-space:nowrap}
 .bmk-val-row{display:flex;align-items:baseline;justify-content:space-between;gap:6px;min-width:0}
 .bmk-card strong{font-size:20px;line-height:1.1;color:var(--ink);letter-spacing:-.02em;white-space:nowrap;flex:none}
-.bmk-card.tone-red strong{color:#C91519}.bmk-card.tone-warn strong{color:#C8601A}
-.bmk-card.tone-gold strong{color:#A07424}.bmk-card.tone-ok strong{color:#187552}
+.bmk-card strong{color:color-mix(in srgb,var(--accent-kpi) 88%,var(--ink))}
+.bmk-card .bmk-lbl{color:color-mix(in srgb,var(--accent-kpi) 40%,var(--ink))}
+.bmk-card .bmk-sub{color:var(--ink-2)}
 .bmk-card strong small{font-size:11px;font-weight:500;color:var(--ink-3);margin-left:2px}
 .bmk-sub{font-style:normal;font-size:10px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .bmk-drawer-btn{
@@ -1494,6 +1510,30 @@ function openAi(subject?: string) {
 .bmk-drawer-btn:hover{border-color:var(--crimson);color:var(--crimson)}
 
 /* 下方纯净三维地图舞台（顶部 36px 留给 HUD 实用条，控件全部下移至 52px，零压边、零遮挡） */
+.town-ribbon{
+  display:flex;align-items:stretch;flex:none;overflow-x:auto;scrollbar-width:thin;
+  padding:5px 10px;gap:3px;background:var(--surface);border-top:1px solid var(--border-soft);
+  container-type:inline-size;
+}
+.town-ribbon button{
+  --town-tint:#ccece4;--town-ink:#12665b;
+  flex:1 0 52px;white-space:nowrap;height:30px;border-radius:5px;
+  color:var(--town-ink);font-size:12px;font-weight:600;
+  background:linear-gradient(120deg,color-mix(in srgb,var(--town-tint) 52%,white),var(--town-tint));
+  border:1px solid color-mix(in srgb,var(--town-ink) 14%,var(--town-tint));
+  transition:border-color .16s,box-shadow .16s;
+}
+.town-ribbon button[data-kind="总览"]{--town-tint:#c2dada;--town-ink:#104a49;font-weight:700}
+.town-ribbon button[data-kind="街道"]{--town-tint:#d4e7fa;--town-ink:#285988}
+.town-ribbon button[data-kind="开发区"]{--town-tint:#f8e5bd;--town-ink:#865918}
+.town-ribbon button[data-kind="乡"]{--town-tint:#e0edce;--town-ink:#48682a}
+.town-ribbon button:is(:hover,:focus-visible){border-color:var(--town-ink);box-shadow:inset 0 -2px var(--town-ink)}
+.town-ribbon button[aria-pressed=true]{background:linear-gradient(110deg,#08796d,#11544f);color:white;border-color:#11544f;box-shadow:none}
+.town-ribbon b{display:none}
+@container (max-width:1540px){
+  .town-ribbon span{display:none}
+  .town-ribbon b{display:inline;font-weight:600}
+}
 .bm-stage{
   flex:1;min-height:0;position:relative;overflow:hidden;
   --ck-map-left:16px;--ck-map-right:16px;--ck-map-top:52px;--ck-attribution-bottom:20px;

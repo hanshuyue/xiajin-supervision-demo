@@ -16,7 +16,7 @@ provide('loginWave',(x:number,y:number)=>{
 })
 const sceneOpen = ref(false)
 provide('sceneOpen', sceneOpen)
-// 离场淡出阶段仍在合成全屏动画，等图层移除再启动三维渲染。
+// 离场淡出阶段仍在合成全屏动画，底图可预绘，等图层移除再启动连续特效。
 const sceneVisible=ref(false)
 provide('sceneVisible',sceneVisible)
 function afterScene(){
