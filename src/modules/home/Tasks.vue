@@ -174,14 +174,14 @@ const sourcePath = (t: { module: string; feature: string; sourceId: string }) =>
       </div>
       <UiEmpty v-if="!rows.length" :icon="ClipboardList" title="暂无匹配任务" text="可调整状态、关键词、承办或期限筛选。"><UiButton size="sm" @click="resetFilters">查看全部任务</UiButton></UiEmpty>
       <div v-else class="tbl-wrap"><table class="tbl">
-        <thead><tr><th style="width:34px"><input type="checkbox" :checked="allSelected" aria-label="全选当前任务" @change="toggleSelectAll" /></th><th>任务编号</th><th>任务</th><th>来源</th><th>关注级别</th><th>承办</th><th>期限</th><th>办理状态 / 时限</th><th>操作</th></tr></thead>
+        <thead><tr><th style="width:34px"><input type="checkbox" :checked="allSelected" aria-label="全选当前任务" @change="toggleSelectAll" /></th><th class="nowrap">任务编号</th><th>任务</th><th class="nowrap">来源</th><th class="nowrap">关注级别</th><th class="nowrap">承办</th><th class="nowrap">期限</th><th class="nowrap">办理状态 / 时限</th><th class="nowrap">操作</th></tr></thead>
         <tbody><tr v-for="t in rows" :key="t.id" :class="{ active: openId === t.id }" style="cursor:pointer" @click="openId = t.id">
           <td @click.stop><input type="checkbox" :checked="selectedIds.includes(t.id)" :aria-label="`勾选任务 ${t.id}`" @change="toggleSelect(t.id)" /></td>
-          <td class="num link">{{ t.id }}</td><td><strong>{{ t.title }}</strong><div class="muted sub">{{ t.createdAt }} 创建<span v-if="system.urgeOf(t.id, t.sourceId)" class="urge-pill">已催{{ system.urgeOf(t.id, t.sourceId)!.count }}次</span><span v-if="system.directivesFor(t.id, t.sourceId).length" class="dir-pill">有批示</span></div></td>
-          <td>{{ moduleOf(t.module)?.short }}<div class="muted sub">{{ t.sourceLabel }}</div></td>
-          <td><RiskBadge :level="t.level" /></td><td>{{ t.assignee }}</td>
-          <td class="num" :class="{ over: t.status === '处理中' && t.deadline < today() }">{{ t.deadline }}</td>
-          <td><UiTag :tone="t.status === '已完成' ? 'green' : t.deadline < today() ? 'red' : 'blue'" dot>{{ t.status }}</UiTag><div v-if="t.status === '处理中'" class="sub" :class="{ over: t.status === '处理中' && t.deadline < today() }">{{ taskTimeState(t, today()) }}</div></td><td><UiButton size="sm" :aria-label="`查看任务 ${t.id}`" @click.stop="openId = t.id">{{ t.status === '处理中' ? '办理' : '查看' }}</UiButton></td>
+          <td class="num link nowrap">{{ t.id }}</td><td class="task-title-cell"><strong>{{ t.title }}</strong><div class="muted sub">{{ t.createdAt }} 创建<span v-if="system.urgeOf(t.id, t.sourceId)" class="urge-pill">已催{{ system.urgeOf(t.id, t.sourceId)!.count }}次</span><span v-if="system.directivesFor(t.id, t.sourceId).length" class="dir-pill">有批示</span></div></td>
+          <td class="nowrap">{{ moduleOf(t.module)?.short }}<div class="muted sub">{{ t.sourceLabel }}</div></td>
+          <td class="nowrap"><RiskBadge :level="t.level" /></td><td class="nowrap">{{ t.assignee }}</td>
+          <td class="num nowrap" :class="{ over: t.status === '处理中' && t.deadline < today() }">{{ t.deadline }}</td>
+          <td class="nowrap"><UiTag :tone="t.status === '已完成' ? 'green' : t.deadline < today() ? 'red' : 'blue'" dot>{{ t.status }}</UiTag><div v-if="t.status === '处理中'" class="sub" :class="{ over: t.status === '处理中' && t.deadline < today() }">{{ taskTimeState(t, today()) }}</div></td><td class="nowrap"><UiButton size="sm" :aria-label="`查看任务 ${t.id}`" @click.stop="openId = t.id">{{ t.status === '处理中' ? '办理' : '查看' }}</UiButton></td>
         </tr></tbody>
       </table></div>
     </UiCard>
@@ -254,6 +254,8 @@ const sourcePath = (t: { module: string; feature: string; sourceId: string }) =>
 </template>
 <style scoped>
 .note{font-size:13px}
+.nowrap{white-space:nowrap}
+.task-title-cell{min-width:200px}
 .link{color:var(--red);font-weight:600}
 .sub{font-size:12px}
 .over{color:var(--risk-high);font-weight:600}

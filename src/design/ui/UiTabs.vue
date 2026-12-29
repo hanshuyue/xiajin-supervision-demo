@@ -12,7 +12,7 @@ defineEmits<{ 'update:modelValue': [value: string] }>()
   </nav>
 </template>
 <style scoped>
-.ui-tabs{display:flex;gap:3px;padding:3px;background:var(--surface-3);border:1px solid var(--line);border-radius:var(--r-sm);width:max-content;max-width:100%;overflow-x:auto}
+.ui-tabs{display:flex;flex-wrap:wrap;gap:3px;padding:3px;background:var(--surface-3);border:1px solid var(--line);border-radius:var(--r-sm);max-width:100%}
 .tab{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 14px;border-radius:calc(var(--r-sm) - 2px);font-size:13.5px;color:var(--text-2);white-space:nowrap;transition:background var(--dur),color var(--dur),box-shadow var(--dur)}
 .tab:hover{color:var(--text)}
 .tab.active{background:var(--surface);color:var(--red);font-weight:600;box-shadow:0 1px 3px rgba(30,20,18,.10)}

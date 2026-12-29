@@ -62,7 +62,7 @@ const sync = [['信访系统', '2026-11-07 08:00'], ['谈话函询台账', '2026
           </div>
         </div>
         <dl class="stats">
-          <div v-for="s in stats" :key="s.label" :class="{ warn: s.warn }"><dt>{{ s.label }}</dt><dd><b class="num">{{ s.value }}</b><span v-if="s.unit">{{ s.unit }}</span></dd></div>
+          <div v-for="s in stats" :key="s.label" :class="{ warn: s.warn }"><dt>{{ s.label }}</dt><dd><b class="num" :class="{ 'is-date': String(s.value).length >= 8 }">{{ s.value }}</b><span v-if="s.unit">{{ s.unit }}</span></dd></div>
         </dl>
         <div class="tag-rows">
           <div v-if="attention.length" class="tag-row"><span class="tag-label">关注事项</span><div class="tags"><UiTag v-for="t in attention" :key="t.key" :tone="t.tone" dot>{{ t.label }}</UiTag></div></div>
@@ -108,7 +108,7 @@ const sync = [['信访系统', '2026-11-07 08:00'], ['谈话函询台账', '2026
   </div>
 </template>
 <style scoped>
-.ar{display:grid;grid-template-columns:272px minmax(0,1fr);gap:16px;align-items:start}
+.ar{display:grid;grid-template-columns:256px minmax(0,1fr);gap:16px;align-items:start}
 
 /* 名录 */
 .roster{position:sticky;top:16px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r-md);box-shadow:var(--shadow-1);overflow:hidden;display:flex;flex-direction:column;max-height:calc(100vh - 140px)}
@@ -141,12 +141,13 @@ const sync = [['信访系统', '2026-11-07 08:00'], ['谈话函询台账', '2026
 .name-row h2{font-size:22px;font-weight:700;letter-spacing:.02em}
 .ident p{font-size:13px;color:var(--text-3);margin-top:4px}
 .stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:20px 0 0;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface-2)}
-.stats>div{padding:12px 16px;min-width:0}
+.stats>div{padding:12px 14px;min-width:0;overflow:hidden}
 .stats>div+div{border-left:1px solid var(--line)}
-.stats dt{font-size:12px;color:var(--text-3)}
-.stats dd{margin-top:4px;display:flex;align-items:baseline;gap:4px;white-space:nowrap}
-.stats b{font-size:22px;font-weight:600;color:var(--text);line-height:1.2}
-.stats dd span{font-size:12px;color:var(--text-3)}
+.stats dt{font-size:12px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.stats dd{margin-top:4px;display:flex;align-items:baseline;gap:4px;min-width:0;white-space:nowrap;overflow:hidden}
+.stats b{font-size:clamp(16px,1.4vw,21px);font-weight:600;color:var(--text);line-height:1.25}
+.stats b.is-date{font-size:clamp(14px,1.15vw,17px);letter-spacing:-.01em}
+.stats dd span{font-size:12px;color:var(--text-3);flex:none}
 .stats .warn b{color:var(--risk-mid)}
 .tag-rows{display:flex;flex-direction:column;gap:10px;margin-top:16px}
 .tag-row{display:flex;gap:12px;align-items:flex-start}
@@ -158,8 +159,8 @@ const sync = [['信访系统', '2026-11-07 08:00'], ['谈话函询台账', '2026
 
 /* 主体 */
 .body{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:16px;align-items:start}
-.filters{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}
-.filters button{height:28px;padding:0 10px;border-radius:14px;border:1px solid var(--line-2);font-size:13px;color:var(--text-2);display:inline-flex;align-items:center;gap:6px;background:var(--surface);transition:background .18s,color .18s,border-color .18s}
+.filters{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:14px}
+.filters button{height:28px;padding:0 9px;border-radius:14px;border:1px solid var(--line-2);font-size:12.5px;color:var(--text-2);display:inline-flex;align-items:center;gap:4px;background:var(--surface);white-space:nowrap;transition:background .18s,color .18s,border-color .18s}
 .filters button span{font-size:12px;color:var(--text-3)}
 .filters button:hover:not(:disabled):not(.on){border-color:var(--red-line);color:var(--red)}
 .filters button.on{background:var(--red);border-color:var(--red);color:#fff}
@@ -185,6 +186,6 @@ const sync = [['信访系统', '2026-11-07 08:00'], ['谈话函询台账', '2026
 .body :deep(.doc-page){padding:36px 32px 44px;font-size:15px}
 
 @media(max-width:1600px){.body{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:1100px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.stats>div:nth-child(3){border-left:0}.stats>div:nth-child(n+3){border-top:1px solid var(--line)}}
-@media(max-width:900px){.ar{grid-template-columns:minmax(0,1fr)}.roster{position:static;max-height:320px}}
+@media(max-width:1360px){.ar{grid-template-columns:236px minmax(0,1fr)}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.stats>div:nth-child(3){border-left:0}.stats>div:nth-child(n+3){border-top:1px solid var(--line)}}
+@media(max-width:1024px){.ar{grid-template-columns:minmax(0,1fr)}.roster{position:static;max-height:300px}}
 </style>

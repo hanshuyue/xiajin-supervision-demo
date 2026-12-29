@@ -337,7 +337,8 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', onKey); document.r
 .main-foot{margin-top:24px;padding-top:12px;border-top:1px solid var(--line);font-size:12px;color:var(--text-3);text-align:center}
 @media(max-width:1600px){.user-copy{display:none}}
 @media(max-width:1520px){.topbar{gap:6px;padding:0 12px}.brand span{display:none}.tn{padding:0 7px;gap:4px;font-size:12.5px}.tc-name{display:none}.theme-chip{padding:0 8px}}
-@media(max-width:1460px){.tn>svg{display:none}.tn{padding:0 7px;height:32px}.ai-btn{padding:0 10px;font-size:12.5px}}
+@media(max-width:1460px){.tn>svg{display:none}.tn{padding:0 6px;height:32px;font-size:12px}.ai-btn{padding:0 9px;font-size:12.5px}.demo2-btn{padding:0 9px;font-size:12px}}
+@media(max-width:1320px){.topbar{gap:4px;padding:0 10px}.brand strong{font-size:14.5px;letter-spacing:.03em}.tn{padding:0 5px;font-size:11.5px}.top-actions{gap:4px}.demo2-btn{padding:0 8px;font-size:11.5px}.ai-btn{padding:0 8px;font-size:12px}.main{padding:16px 18px 14px}}
 @media(min-width:1700px){.main{padding:24px 36px 18px}}
 .shell.is-presenting{grid-template-columns:minmax(0,1fr);grid-template-rows:1fr}
 .shell.is-presenting .topbar,.shell.is-presenting .nav,.shell.is-presenting .main-foot{display:none}

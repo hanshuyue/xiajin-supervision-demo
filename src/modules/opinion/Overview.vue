@@ -268,7 +268,7 @@ function onDonutSelect(label: string) {
           <RouterLink to="/opinion/alerts" class="k4-item accent">
             <span>待研判苗头</span>
             <strong class="num">{{ store.pendingTopics.length }}<small>项</small></strong>
-            <em>红色 {{ store.highPendingCount }} · 橙色 {{ store.midPendingCount }}</em>
+            <em>红色 {{ store.highPendingCount }} · 橙色 {{ store.midPendingCount }}<template v-if="store.pendingTopics.length > store.highPendingCount + store.midPendingCount"> · 一般 {{ store.pendingTopics.length - store.highPendingCount - store.midPendingCount }}</template></em>
           </RouterLink>
           <RouterLink to="/opinion/alerts" class="k4-item">
             <span>跨库自动印证</span>

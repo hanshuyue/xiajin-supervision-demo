@@ -362,7 +362,13 @@ export const useOpinionStore = defineStore('opinion', () => {
     if (!pendingTopics.value.length) {
       return `近 14 日属地公开监测平稳，${activeTopics.value.length} 个活跃话题均已完成人工研判分流，系统持续保持公开渠道巡检。`
     }
-    return `近 14 日汇集属地公开信息 ${recentPosts.value.length} 条，聚类 ${activeTopics.value.length} 个活跃话题；现有 ${pendingTopics.value.length} 项待研判（红色 ${highPendingCount.value} · 橙色 ${midPendingCount.value}），其中 ${crossMatchedTopics.value.length} 项已与信访/监督库自动印证${clarifyReady ? `，另有 ${clarifyReady} 起疑似不实传言具备核实澄清条件` : ''}。`
+    const otherPendingCount = Math.max(0, pendingTopics.value.length - highPendingCount.value - midPendingCount.value)
+    const levelBreakdown = [
+      `红色 ${highPendingCount.value}`,
+      `橙色 ${midPendingCount.value}`,
+      ...(otherPendingCount > 0 ? [`一般 ${otherPendingCount}`] : []),
+    ].join(' · ')
+    return `近 14 日汇集属地公开信息 ${recentPosts.value.length} 条，聚类 ${activeTopics.value.length} 个活跃话题（${crossMatchedTopics.value.length} 项已与信访/监督库自动印证）；现有 ${pendingTopics.value.length} 项待研判（${levelBreakdown}）${clarifyReady ? `，另有 ${clarifyReady} 起疑似不实传言具备核实澄清条件` : ''}。`
   })
 
   // ───────── 四大人工分流闭环动作（全部真写库 + 审计留痕） ─────────

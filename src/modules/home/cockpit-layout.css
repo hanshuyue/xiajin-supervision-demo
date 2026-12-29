@@ -9,8 +9,8 @@ html:has(.cockpit),body:has(.cockpit){overflow:hidden;max-width:100%;scrollbar-g
 .cockpit.cockpit .ck-bottom-dock .ck-bottom-strip{position:static;display:block;pointer-events:auto;min-width:0}
 .cockpit.cockpit .ck-bottom-strip .town-strip{flex-direction:row}
 .cockpit.cockpit .ck-bottom-strip .ts-grid{display:flex;overflow-x:auto;scrollbar-width:thin;scrollbar-color:var(--line-2) transparent}
-.cockpit.cockpit .ck-bottom-strip .ts-cell{flex:1 0 58px}
-.cockpit.cockpit .ck-bottom-strip .ts-all{width:86px;flex-direction:column;gap:1px}
+.cockpit.cockpit .ck-bottom-strip .ts-cell{flex:1 1 54px;min-width:48px}
+.cockpit.cockpit .ck-bottom-strip .ts-all{width:82px;flex-direction:column;gap:1px}
 
 .ck-map-tools-host{min-width:0;margin-left:calc(var(--ck-map-left) - 14px);margin-right:calc(var(--ck-map-right) - 14px);pointer-events:none}
 .cockpit.cockpit .ck-bottom-dock .ck-map-tools-host>.hud-bar{position:relative;left:auto;right:auto;bottom:auto;width:100%}
@@ -44,14 +44,16 @@ html:has(.cockpit),body:has(.cockpit){overflow:hidden;max-width:100%;scrollbar-g
 }
 
 @media(max-width:1360px){
-  .cockpit{--ck-left-width:252px;--ck-right-width:264px}
-  .cockpit.cockpit .ck-plaque{height:36px;padding:0 14px 0 10px}
-  .cockpit.cockpit .plaque-title{font-size:13.5px;gap:6px}
-  .cockpit.cockpit .ck-kpis{gap:6px}
-  .cockpit.cockpit .ck-kpi{padding:6px 8px 5px}
-  .cockpit.cockpit .ck-kpi strong{font-size:20px}
+  .cockpit{--ck-left-width:248px;--ck-right-width:258px}
+  .cockpit.cockpit .ck-plaque{height:36px;padding:0 12px 0 10px}
+  .cockpit.cockpit .plaque-title{font-size:13px;gap:5px}
+  .cockpit.cockpit .ck-kpis{gap:5px}
+  .cockpit.cockpit .ck-kpi{padding:5px 7px 4px}
+  .cockpit.cockpit .ck-kpi strong{font-size:19px}
   .cockpit.cockpit .k-head{font-size:11px;gap:3px}
-  .cockpit.cockpit .k-sub,.cockpit.cockpit .k-sub-split{font-size:10.5px}
+  .cockpit.cockpit .k-sub,.cockpit.cockpit .k-sub-split{font-size:10px}
+  .cockpit.cockpit .ck-bottom-strip .ts-cell{flex:1 1 46px;min-width:44px;padding:4px 3px}
+  .cockpit.cockpit .ck-bottom-strip .ts-all{width:72px}
 }
 
 /* 仅在 1140px 以下极窄分屏才折行顶栏与 KPI */

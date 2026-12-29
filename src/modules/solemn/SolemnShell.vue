@@ -139,7 +139,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
     </div>
 
     <div class="ss-body">
-      <aside class="ss-rail">
+      <aside v-if="activeModule && route.name !== 'solemn.forbidden'" class="ss-rail">
         <div class="sr-head">
           <span class="srh-ic"><component :is="navModule.icon" :size="16" /></span>
           <div>
@@ -317,4 +317,17 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown))
 .ss-modal>div{display:flex;justify-content:flex-end;gap:8px}
 .ss-mbtn{height:30px;padding:0 12px;border-radius:4px;border:1px solid var(--line-2);background:var(--surface-2);font-size:12px;font-weight:600;cursor:pointer}
 .ss-mbtn.pri{background:var(--crimson);border-color:transparent;color:#FFF8EB}
+
+@media(max-width:1420px){
+  .ss-topbar{padding:0 10px;gap:7px}
+  .ss-brand small,.ss-chop{display:none}
+  .ss-brow strong{font-size:14px;letter-spacing:.03em}
+  .smn-item{padding:0 5px;font-size:11px}
+  .ss-btn{padding:0 7px;font-size:11px}
+}
+@media(max-width:1300px){
+  .smn-item>svg{display:none}
+  .ss-rail{width:190px;padding:10px 8px}
+  .ss-main{padding:14px 16px 20px}
+}
 </style>
